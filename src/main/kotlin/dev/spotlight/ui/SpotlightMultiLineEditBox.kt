@@ -11,7 +11,6 @@ import net.minecraft.client.gui.narration.NarrationElementOutput
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.renderer.RenderType
 import net.minecraft.network.chat.Component
-import net.minecraft.util.StringUtil
 import java.util.function.Consumer
 
 internal class SpotlightMultiLineEditBox(
@@ -78,7 +77,7 @@ internal class SpotlightMultiLineEditBox(
         active && state.keyPressed(keyCode)
 
     override fun charTyped(character: Char, modifiers: Int): Boolean {
-        if (!active || !visible || !isFocused || !StringUtil.isAllowedChatCharacter(character)) return false
+        if (!active || !visible || !isFocused || !net.minecraft.SharedConstants.isAllowedChatCharacter(character)) return false
         state.insertText(character.toString())
         return true
     }
