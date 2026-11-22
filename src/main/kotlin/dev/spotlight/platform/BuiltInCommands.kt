@@ -8,6 +8,7 @@ import dev.spotlight.commands.registerItemArchive
 import dev.spotlight.commands.registerMods
 import dev.spotlight.commands.registerWiki
 import dev.spotlight.commands.registerChat
+import dev.spotlight.commands.registerEmoji
 
 
 import dev.spotlight.commands.registerUnbreakable
@@ -119,6 +120,7 @@ internal fun registerBuiltIns() {
     registerMods()
     registerWiki()
     registerChat()
+    registerEmoji()
 
     registerHeads()
     registerCustomEnchantments()
