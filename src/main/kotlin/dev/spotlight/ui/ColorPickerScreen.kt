@@ -139,6 +139,7 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, private v
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.renderBackground(graphics, mouseX, mouseY, delta)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
@@ -152,6 +153,7 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, private v
         listOf("Red", "Green", "Blue").forEachIndexed { index, label -> graphics.themeText(font, catalogText(label), channels[index].x, fieldY + 25, ink) }
         graphics.themeText(font, catalogClip(font, error ?: "RGB only · Tab: navigate · Arrows: nudge", panelWidth), left, fieldY + 64,
             SpotlightTheme.color(if (error == null) 0xFF9DADC3 else 0xFFFFB4A9))
+        menuEnd(graphics)
     }
 
     private inner class Surface(private val isHue: Boolean, x: Int, y: Int, width: Int, height: Int) :

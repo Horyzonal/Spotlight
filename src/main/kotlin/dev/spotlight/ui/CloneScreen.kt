@@ -61,6 +61,7 @@ class CloneScreen(private val parent: Screen?) : Screen(catalogText("clone")) {
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.renderBackground(graphics, mouseX, mouseY, delta)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
@@ -84,5 +85,6 @@ class CloneScreen(private val parent: Screen?) : Screen(catalogText("clone")) {
                 SpotlightTheme.color(if (y == 172 && error != null) 0xFFFFB4A9 else 0xFFF2F5FC))
         }
         catalogHints(graphics, font, width, height, "Tab Next control · Enter Activate · $primaryModifierLabel+Enter Start · Esc Back")
+        menuEnd(graphics)
     }
 }
