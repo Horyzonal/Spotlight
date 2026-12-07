@@ -18,6 +18,13 @@ object ClientItemStorage {
         private set
     private var archiveStopped = false
     private var previousObserved = emptyList<ItemStack>()
+    private var archivedIds: Set<String> = emptySet()
+    private var archivedRevision = -1L
+    private fun currentArchiveIds(): Set<String> {
+        val rev = store().revision()
+        if (rev != archivedRevision) { archivedRevision = rev; archivedIds = store().sectionKeys("Archive") }
+        return archivedIds
+    }
     fun initialize() { try { vault.revision() } catch (e: Exception) { failure = "Vault unavailable: ${e.message}. Original preserved." } }
     private fun store(): ItemVault { check(failure == null) { failure.orEmpty() }; return vault }
     fun revision() = store().revision()
@@ -293,10 +300,13 @@ object ClientItemStorage {
         try {
             val player = requireNotNull(client.player)
             val observed = (0 until player.inventory.containerSize).map { player.inventory.getItem(it) } + player.containerMenu.slots.map { it.item } + listOf(player.containerMenu.carried)
-            if (observed.size == previousObserved.size && observed.indices.all { ItemStack.matches(observed[it], previousObserved[it]) }) return
-            val saved = archive()
+            val sameSize = observed.size == previousObserved.size
+            if (sameSize && observed.indices.all { ItemStack.matches(observed[it], previousObserved[it]) }) return
+            val saved = currentArchiveIds()
             val additions = linkedMapOf<String, CompoundTag>()
-            observed.filter { !it.isEmpty && !it.componentsPatch.isEmpty }.forEach { stack ->
+            observed.forEachIndexed { index, stack ->
+                if (stack.isEmpty || stack.componentsPatch.isEmpty) return@forEachIndexed
+                if (sameSize && ItemStack.matches(stack, previousObserved[index])) return@forEachIndexed
                 val raw = encode(stack.copy())
                 val id = digest(raw)
                 if (id !in saved) additions[id] = raw

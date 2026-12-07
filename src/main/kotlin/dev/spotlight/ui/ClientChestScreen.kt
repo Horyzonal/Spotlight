@@ -1,6 +1,7 @@
 package dev.spotlight.ui
 
 import dev.spotlight.platform.ClientItemStorage
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
@@ -71,15 +72,16 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
             require(pages.isNotEmpty()) { "No saved page matches" }
             minecraft.setScreen(PageMatchesScreen(this, pages) { page = it; query = "" })
         } }
-        button("Rename", 4) { requirePage(); prompt("Page name", ClientItemStorage.page(page).getStringOr("Name", "")) { ClientItemStorage.renamePage(page, it) } }
-        button("Export .nbt", 5) { requirePage(); prompt("Export vanilla chest NBT", "page-$page.nbt", "Local exports folder · never overwrites") { ClientItemStorage.exportPage(page, it) } }
-        button("Import .nbt", 6) { requirePage(); prompt("Import vanilla chest NBT", "page-$page.nbt", "Local exports folder · empty page required") { ClientItemStorage.importPage(page, it) } }
+        button("Rename", 4) { requirePage(); prompt("Page name", ClientItemStorage.page(page).getStringOr("Name", "")) { ClientItemStorage.renamePage(page, it); notifySpotlight("Page renamed") } }
+        button("Export .nbt", 5) { requirePage(); prompt("Export vanilla chest NBT", "page-$page.nbt", "Local exports folder · never overwrites") { ClientItemStorage.exportPage(page, it); notifySpotlight("Page exported") } }
+        button("Import .nbt", 6) { requirePage(); prompt("Import vanilla chest NBT", "page-$page.nbt", "Local exports folder · empty page required") { ClientItemStorage.importPage(page, it); notifySpotlight("Page imported") } }
         button("Revisions", 7) { minecraft.setScreen(RevisionScreen(this)) }
-        button("Copy held (real → local)", 8) { if (loadedRevision != ClientItemStorage.revision()) reload(); local.copySource(requireNotNull(minecraft.player).mainHandItem); notice = "Held item copied; real inventory unchanged" }
+        button("Copy held (real → local)", 8) { if (loadedRevision != ClientItemStorage.revision()) reload(); local.copySource(requireNotNull(minecraft.player).mainHandItem); notice = "Held item copied; real inventory unchanged"; notifySpotlight(notice) }
         button("Obtain cursor (Creative)", 9) {
             val raw = requireNotNull(ClientItemStorage.cursor()) { "Pick up a local item first" }
             ClientItemStorage.give(listOf(raw))
             notice = "Creative copy requested; local cursor retained"
+            notifySpotlight(notice)
         }
         button("Clear search", 10) { query = ""; search.value = ""; reload() }
         button("Close", 11) { onClose() }
@@ -155,6 +157,7 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
         }
     }
     override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        menuBegin(g)
         super.render(g, mouseX, mouseY, delta)
         val label = if (query.isBlank()) "Page $page · ${runCatching { ClientItemStorage.page(page).getStringOr("Name", "") }.getOrDefault("")}" else "${matches.size} matches · ${offset / 54 + 1} · click opens source"
         g.drawString(font, catalogClip(font, label, layout.sidebarWidth), layout.sidebarLeft, topPos - 13, 0xFFFFFFFF.toInt(), false)
@@ -166,6 +169,7 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
             if (mouseY in topPos + 182 until topPos + imageHeight) g.setTooltipForNextFrame(catalogText("$notice · Real inventory unchanged · cursor saved on close"), mouseX, mouseY)
         }
         hoveredSlot?.takeIf { it.index in local.unavailable }?.let { g.setTooltipForNextFrame(catalogText("Unavailable item · raw NBT preserved · slot locked"), mouseX, mouseY) }
+        menuEnd(g)
     }
 }
 
@@ -250,11 +254,13 @@ abstract class StorageScreen(private val parent: Screen?, title: String) : Scree
         protected fun gridSlot(x: Double, y: Double): Int? = storageGridSlot(width, height, left, gridTop, x, y)
     override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(g)
         g.enableScissor(0, 26, width, maxOf(26, height - 20))
         super.render(g, if (contentContains(mouseX.toDouble(), mouseY.toDouble())) mouseX else -1, if (contentContains(mouseX.toDouble(), mouseY.toDouble())) mouseY else -1, delta)
         g.disableScissor()
         g.themeText(font, title, left, 10, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, catalogClip(font, notice, (width - 20).coerceAtLeast(1)), 10, height - 12, SpotlightTheme.color(0xFFFFB4A9))
+        menuEnd(g)
     }
 }
 
@@ -301,7 +307,7 @@ internal class RevisionScreen(parent: Screen) : StorageScreen(parent, "Vault rev
     private var offset = 0
     override fun build() {
         val history = ClientItemStorage.history().reversed()
-        history.drop(offset).take(8).forEach { name -> row(name) { minecraft.setScreen(StorageConfirmationScreen(this) { attempt { ClientItemStorage.restoreRevision(name); rebuild() } }) } }
+        history.drop(offset).take(8).forEach { name -> row(name) { minecraft.setScreen(StorageConfirmationScreen(this) { attempt { ClientItemStorage.restoreRevision(name); notifySpotlight("Revision restored"); rebuild() } }) } }
         row("Previous", "Next", "Back") { when (it) { 0 -> offset = (offset - 8).coerceAtLeast(0); 1 -> if (offset + 8 < history.size) offset += 8; 2 -> onClose() }; rebuild() }
     }
 }

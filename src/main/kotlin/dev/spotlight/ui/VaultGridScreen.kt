@@ -2,6 +2,7 @@ package dev.spotlight.ui
 
 import com.mojang.blaze3d.platform.InputConstants
 import dev.spotlight.platform.ClientItemStorage
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
@@ -39,7 +40,8 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
         cursorY += 24
     }
     protected fun searchItems(items: List<Pair<String, CompoundTag>>) = searchVaultItems(searchQuery, items) {
-        runCatching { ClientItemStorage.decode(it).hoverName.string }.getOrDefault("")
+        if (searchNames.size > 4096) searchNames.clear()
+        searchNames.getOrPut(it) { runCatching { ClientItemStorage.decode(it).hoverName.string }.getOrDefault("") }
     }
     private data class Cell(val widget: CopySlot, val slot: Int, val player: Boolean, val raw: CompoundTag?)
     private val cells = mutableListOf<Cell>()
@@ -51,6 +53,9 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
     private var pointerX = 0
     private var pointerY = 0
     private var inventorySnapshot = emptyList<ItemStack>()
+    private var cursorRevision = -1L
+    private var cursorStack: ItemStack? = null
+    private val searchNames = mutableMapOf<CompoundTag, String>()
     override fun tick() {
         super.tick()
         val inventory = minecraft.player?.inventory ?: return
@@ -98,9 +103,11 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
                 check(!copySource) { "Archive originals read-only; copy into Client chest" }
                 edit { it.insertCopy(raw) }
                 notice = "Inventory copied into local page; real items unchanged"
+                notifySpotlight(notice)
             } else {
                 ClientItemStorage.give(listOf(raw))
                 notice = "Creative copy requested; saved original unchanged"
+                notifySpotlight(notice)
             }
         } else if (cell.player) {
             val held = ClientItemStorage.cursor()
@@ -109,6 +116,7 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
                 check(rawSource == null) { "Occupied inventory slot; overwrite blocked" }
                 ClientItemStorage.giveToEmptySlot(held, cell.slot)
                 notice = "Creative copy requested; local cursor retained"
+                notifySpotlight(notice)
             }
         } else if (copySource) {
             cell.raw?.let { raw -> edit { it.copy(raw, right) } }
@@ -158,6 +166,7 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
                 val raw = hit.raw ?: return@attempt
                 ClientItemStorage.giveToEmptySlot(raw, event.key() - InputConstants.KEY_1)
                 notice = "Hotbar copy requested; occupied slots blocked; no swap"
+                notifySpotlight(notice)
             }
             return hit != null
         }
@@ -171,10 +180,17 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
         super.onClose()
     }
     override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        menuBegin(g)
         super.render(g, mouseX, mouseY, delta)
-        val raw = runCatching { ClientItemStorage.cursor() }.getOrNull() ?: return
-        val stack = runCatching { ClientItemStorage.decode(raw) }.getOrNull() ?: return
+        val revision = runCatching { ClientItemStorage.revision() }.getOrNull() ?: return menuEnd(g)
+        if (revision != cursorRevision) {
+            cursorRevision = revision
+            val raw = runCatching { ClientItemStorage.cursor() }.getOrNull()
+            cursorStack = raw?.let { runCatching { ClientItemStorage.decode(it) }.getOrNull() }
+        }
+        val stack = cursorStack ?: return menuEnd(g)
         g.renderFakeItem(stack, mouseX - 8, mouseY - 8)
         g.renderItemDecorations(font, stack, mouseX - 8, mouseY - 8)
+        menuEnd(g)
     }
 }

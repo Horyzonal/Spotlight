@@ -124,6 +124,7 @@ class UuidScreen(private val parent: Screen?) : Screen(catalogText("uuid")) {
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         super.render(graphics, mouseX, mouseY, delta)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
         results.drop(offset).take(count).forEachIndexed { index, entry ->
@@ -133,5 +134,6 @@ class UuidScreen(private val parent: Screen?) : Screen(catalogText("uuid")) {
         error?.let { graphics.themeText(font, catalogClip(font, it, panelWidth), left, (height - 62).coerceAtLeast(0), SpotlightTheme.color(0xFFFFB4A9)) }
         graphics.disableScissor()
         catalogHints(graphics, font, width, height, "↑↓ Select · Tab Cycle · Enter Copy UUID · Esc Back")
+        menuEnd(graphics)
     }
 }

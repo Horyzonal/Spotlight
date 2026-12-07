@@ -91,6 +91,10 @@ object CraftingRecipes {
 
     private var localLoading: CompletableFuture<LocalRecipeIndex.Loaded>? = null
 
+    private var mergedViews: List<CraftingRecipeView> = emptyList()
+    private var mergedLocal: ServerSnapshot? = null
+    private var mergedServer: ServerSnapshot? = null
+
     private fun syncSession(client: Minecraft) {
         if (session !== client.connection || serverSession !== client.singleplayerServer) {
             session = client.connection
@@ -232,11 +236,12 @@ object CraftingRecipes {
         skipped = emptyMap()
         skipped = localSnapshot.unsupported + snapshot.unsupported
 
-        val views = (localSnapshot.views + snapshot.views).map { view -> view.copy(
-            ingredients = view.ingredients.map { alternatives -> alternatives.map { it.copy() } }, result = view.result.copy(),
-            stationItems = view.stationItems.map { it.copy() }, fuel = view.fuel.map { it.copy() },
-        ) }
-        return mergeRecipeViews(views)
+        if (mergedLocal !== localSnapshot || mergedServer !== snapshot) {
+            mergedViews = mergeRecipeViews(localSnapshot.views + snapshot.views)
+            mergedLocal = localSnapshot
+            mergedServer = snapshot
+        }
+        return mergedViews
     }
 
     internal fun resolve(id: String, display: RecipeDisplay, source: RecipeSource, context: ContextMap,

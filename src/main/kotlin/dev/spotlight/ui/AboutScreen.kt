@@ -35,6 +35,7 @@ class AboutScreen(private val parent: Screen?) : Screen(catalogText("About Spotl
 
     override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(g)
         g.fill(left, top, left + panelWidth, top + 220, SpotlightTheme.color(0xFF202630))
         g.blit(RenderPipelines.GUI_TEXTURED, Identifier.parse("spotlight:textures/gui/pfp.png"), left + 12, top + 12,
             0f, 0f, 64, 64, 800, 800, 800, 800)
@@ -42,5 +43,6 @@ class AboutScreen(private val parent: Screen?) : Screen(catalogText("About Spotl
         g.themeText(font, "Made by Horyzon", left + 88, top + 38, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, "Version ${metadata.version.friendlyString}", left + 88, top + 56, SpotlightTheme.color(0xFF9DADC3))
         super.render(g, mouseX, mouseY, delta)
+        menuEnd(g)
     }
 }

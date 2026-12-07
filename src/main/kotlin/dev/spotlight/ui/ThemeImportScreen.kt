@@ -165,6 +165,7 @@ class ThemeImportScreen(private val parent: ThemesScreen) : Screen(catalogText("
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         super.render(graphics, mouseX, mouseY, delta)
         graphics.themeText(font, title, left, 10, SpotlightTheme.color(0xFFF2F5FC))
         graphics.themeText(font, catalogClip(font, if (fileMode) "Name (optional; uses file header)" else "Name (required)", panelWidth), left, 51, SpotlightTheme.color(0xFF9DADC3))
@@ -177,6 +178,7 @@ class ThemeImportScreen(private val parent: ThemesScreen) : Screen(catalogText("
                 graphics.fill(x, previewY, x + cell - 2, previewY + 12, config.color(token.defaultArgb))
             }
         }
+        menuEnd(graphics)
     }
 }
 

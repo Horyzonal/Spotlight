@@ -158,7 +158,9 @@ class CatalogScreen(private val parent: Screen) : Screen(catalogText("Selection 
     override fun onClose() { minecraft.setScreen(parent) }
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         super.render(graphics, mouseX, mouseY, delta)
         catalogHints(graphics, font, width, height, "↑↓ Select · Enter Copy ID · Tab Next · Esc Back")
+        menuEnd(graphics)
     }
 }

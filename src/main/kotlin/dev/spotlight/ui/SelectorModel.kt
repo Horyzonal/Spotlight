@@ -33,7 +33,7 @@ internal data class SelectorModel(val base: String, val options: List<SelectorOp
     fun set(key: String, value: String): SelectorModel {
         require(key.matches(Regex("[a-z_]+"))) { "Invalid selector flag" }
         require(value.isNotBlank()) { "Enter flag value" }
-        
+
         val parsed = parse("$base[$key=$value]")
         require(parsed.options.size == 1) { "Enter one flag value" }
         val index = options.indexOfFirst { it.key == key }
@@ -47,7 +47,7 @@ internal data class SelectorModel(val base: String, val options: List<SelectorOp
             require(text.length >= 2 && text[0] == '@' && text[1] in "seapr") { "Choose vanilla selector" }
             if (text.length == 2) return SelectorModel(text, emptyList())
             require(text[2] == '[' && text.last() == ']') { "Close selector brackets" }
-            val parts = mutableListOf<SelectorOption>()
+            val rawParts = mutableListOf<String>()
             val stack = ArrayDeque<Char>()
             var quote: Char? = null
             var escaped = false
@@ -63,21 +63,28 @@ internal data class SelectorModel(val base: String, val options: List<SelectorOp
                     '[', '{', '(' -> stack.addLast(c)
                     ']', '}', ')' -> require(stack.removeLastOrNull() == when (c) { ']' -> '['; '}' -> '{'; else -> '(' }) { "Unbalanced selector value" }
                     ',' -> if (stack.isEmpty()) {
-                        parts += option(text.substring(start, i))
+                        rawParts += text.substring(start, i)
                         start = i + 1
                     }
                     '\\' -> error("Escape only inside quoted values")
                 }
             }
             require(quote == null && !escaped && stack.isEmpty()) { "Unbalanced selector value" }
-            if (start < text.lastIndex) parts += option(text.substring(start, text.lastIndex))
-            else require(parts.isEmpty()) { "Trailing comma" }
-            return SelectorModel(text.take(2), parts)
+            if (start < text.lastIndex) rawParts += text.substring(start, text.lastIndex)
+            else require(rawParts.isEmpty()) { "Trailing comma" }
+            val merged = mutableListOf<String>()
+            for (raw in rawParts) {
+                val prev = merged.lastOrNull()
+                if (prev != null && '=' !in raw && prev.substringBefore('=').trim() in listOf("tag", "tags")) merged[merged.lastIndex] = "$prev,$raw"
+                else merged += raw
+            }
+            return SelectorModel(text.take(2), merged.map { option(it) })
         }
 
         private fun option(raw: String): SelectorOption {
             val key = raw.substringBefore('=').trim()
             require('=' in raw && key.matches(Regex("[a-z_]+")) && raw.substringAfter('=').isNotBlank()) { "Expected flag=value" }
+            if (key == "tag" || key == "tags") require(raw.substringAfter('=').split(',').all { it.isNotBlank() }) { "Empty tag in list" }
             return SelectorOption(key, raw)
         }
     }
