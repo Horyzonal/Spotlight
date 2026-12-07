@@ -1,6 +1,7 @@
 package dev.spotlight.ui
 
 import dev.spotlight.platform.ClientItemStorage
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.screens.Screen
 
 class KitScreen(parent: Screen? = null) : StorageScreen(parent, "Saved kits · exact inventory snapshots") {
@@ -8,10 +9,10 @@ class KitScreen(parent: Screen? = null) : StorageScreen(parent, "Saved kits · e
     private var selected: String? = null
     private var query = ""
     override fun build() {
-        row("Save inventory as kit", "Back") { if (it == 0) prompt("New kit name", hint = "Saves inventory and equipment copies; existing names never overwritten") { ClientItemStorage.saveKit(it) } else onClose() }
+        row("Save inventory as kit", "Back") { if (it == 0) prompt("New kit name", hint = "Saves inventory and equipment copies; existing names never overwritten") { ClientItemStorage.saveKit(it); notifySpotlight("Saved kit $it") } else onClose() }
         row("Search kits", "Last restore backup") { index ->
             if (index == 0) prompt("Search kit names", query) { query = it; offset = 0; rebuild() }
-            else ClientItemStorage.restoreLastKitBackup()
+            else { ClientItemStorage.restoreLastKitBackup(); notifySpotlight("Restored last kit backup") }
         }
         val kits = ClientItemStorage.kits().entries.filter { query.isBlank() || it.value.getString("Name").contains(query, true) }.sortedBy { it.value.getString("Name") }
         kits.drop(offset).take(4).forEach { (id, kit) -> row(kit.getString("Name")) { selected = id; rebuild() } }
@@ -46,7 +47,7 @@ class KitScreen(parent: Screen? = null) : StorageScreen(parent, "Saved kits · e
                     net.minecraft.network.chat.Component.literal("Overwrites this saved kit with your current inventory, armor and offhand. Your inventory and kit hotkeys stay unchanged."),
                     net.minecraft.network.chat.Component.literal("Replace saved kit"), net.minecraft.network.chat.Component.literal("Cancel")))
             }
-            row("Restore kit (Creative; overwrites slots)") { ClientItemStorage.restoreKit(id) }
+            row("Restore kit (creative; overwrites slots)") { ClientItemStorage.restoreKit(id); notifySpotlight("Kit restore requested") }
             row("Delete kit") {
                 minecraft!!.setScreen(net.minecraft.client.gui.screens.ConfirmScreen({ accepted ->
                     minecraft!!.setScreen(this)
@@ -55,6 +56,7 @@ class KitScreen(parent: Screen? = null) : StorageScreen(parent, "Saved kits · e
                         selected = null
                         offset = 0
                         notice = "Saved kit deleted"
+                        notifySpotlight(notice)
                         rebuild()
                     }
                 }, net.minecraft.network.chat.Component.literal("Delete kit: ${kit.getString("Name")}?"),

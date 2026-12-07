@@ -172,6 +172,7 @@ class SelectorScreen(
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.renderBackground(graphics, mouseX, mouseY, delta)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         graphics.themeText(font, catalogText("Entity selector · edit flags, then apply"), left, top + 5, SpotlightTheme.color(0xFFF2F5FC))
         val message = error ?: "Preserves other flags · type, distance, limit, sort, name, team, tag…"
         graphics.themeText(font, catalogClip(font, message, panelWidth), left, height - 80, SpotlightTheme.color(0xFFFFC0A0))
@@ -179,6 +180,7 @@ class SelectorScreen(
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.render(graphics, mouseX, mouseY, delta)
-        catalogHints(graphics, font, width, height, "↑↓ Choices · Enter Choose / Set · ${primaryModifierLabel}+Enter Apply · Tab Next · Esc Back")
+        catalogHints(graphics, font, width, height, "↑↓ choices · Enter choose / set · ${primaryModifierLabel}+Enter apply · Tab Next · Esc Back")
+        menuEnd(graphics)
     }
 }
