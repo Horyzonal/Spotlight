@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants
 import dev.spotlight.core.Entry
 import dev.spotlight.core.Fuzzy
 import dev.spotlight.platform.CustomEnchantments
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.components.Button
@@ -87,7 +88,9 @@ class EnchantEditorScreen(private val parent: Screen?) : Screen(catalogText("Cus
         val value = CustomEnchantments.parseLevel(levelText) ?: return
         notice = try {
             val item = CustomEnchantments.apply(holder, value)
-            "Added ${holder.value().description().string} $value to $item (requested; server may reject)"
+            val message = "Added ${holder.value().description().string} $value to $item (requested; server may reject)"
+            notifySpotlight(message)
+            message
         } catch (error: Exception) {
             error.message ?: error.javaClass.simpleName
         }
@@ -159,8 +162,10 @@ class EnchantEditorScreen(private val parent: Screen?) : Screen(catalogText("Cus
     }
 
     override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        menuBegin(g)
         super.render(g, mouseX, mouseY, delta)
         g.themeText(font, title.string, 12, 12, -1)
+        menuEnd(g)
     }
 
     private inner class Form : ScrollContainerWidget(0, 34, 100, 100, catalogText("Custom enchantment controls")) {

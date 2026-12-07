@@ -490,7 +490,7 @@ tasks.register('releaseCheck') {
                 }
             }
             def mixins = metadata.getArray('mixins')
-            if (mixins == null || mixins.size() != 1 || mixins.getTable(0).getString('config') != 'spotlight.mixins.json') {
+            if (mixins == null || mixins.size() != 2 || (0..<mixins.size()).collect { mixins.getTable(it).getString('config') }.sort() != ['spotlight-optional.mixins.json', 'spotlight.mixins.json']) {
                 throw new GradleException('Release mixin registration mismatch')
             }
             (0..<mixins.size()).each { index ->

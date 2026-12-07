@@ -146,6 +146,7 @@ class MusicPlayerScreen(private val parent: Screen?) : Screen(catalogText("Music
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.renderBackground(graphics, mouseX, mouseY, delta)
         graphics.fill(0, 0, width, height, background)
+        menuBegin(graphics)
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
@@ -156,5 +157,6 @@ class MusicPlayerScreen(private val parent: Screen?) : Screen(catalogText("Music
         text("Client-only · Selected track loops · ↑↓ Select", bottom - 64, muted)
         text("Native background music suspended while player owns music", bottom - 50, muted)
         text(status.ifEmpty { "${list.children().size} loaded music matches" }, bottom - 36, foreground)
+        menuEnd(graphics)
     }
 }

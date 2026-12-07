@@ -1,6 +1,7 @@
 package dev.spotlight.ui
 
 import dev.spotlight.platform.ClientItemStorage
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.screens.Screen
 
 class ArchiveScreen(parent: Screen? = null) : VaultGridScreen(parent, "Item archive · newest unique first") {
@@ -19,7 +20,7 @@ class ArchiveScreen(parent: Screen? = null) : VaultGridScreen(parent, "Item arch
     override fun build() {
         searchBox { offset = 0 }
         row("Resume capture", "Back") {
-            if (it == 0) { ClientItemStorage.resumeArchive(); notice = "Capture resumed" } else onClose()
+            if (it == 0) { ClientItemStorage.resumeArchive(); notice = "Capture resumed"; notifySpotlight(notice) } else onClose()
         }
         val entries = searchItems(ClientItemStorage.archiveNewest())
         offset = offset.coerceAtMost(((entries.size - 1).coerceAtLeast(0) / 54) * 54)
@@ -33,6 +34,7 @@ class ArchiveScreen(parent: Screen? = null) : VaultGridScreen(parent, "Item arch
             1 -> { if (offset + 54 < entries.size) offset += 54; rebuild() }
             2 -> prompt("Copy visible archive entries to empty chest page", "1") { value ->
                 ClientItemStorage.copyArchivePage(value.toInt(), visible.map { entry -> entry.second })
+                notifySpotlight("Copied archive to chest page $value")
             }
         } }
     }
