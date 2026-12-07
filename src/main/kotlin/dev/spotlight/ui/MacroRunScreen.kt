@@ -333,6 +333,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.renderBackground(graphics, mouseX, mouseY, delta)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         val heading = arguments.getOrNull(index)?.let { "${macro.name} · ${index + 1}/${arguments.size} · ${it.name}: ${it.type.name.lowercase()}" }
             ?: "${macro.name} · Could not run"
         graphics.themeText(font, catalogClip(font, heading, panelWidth), left, 20, SpotlightTheme.color(0xFFF2F5FC))
@@ -347,5 +348,6 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
             catalogClip(font, "${arguments[index].name} suggestions · ↑↓ Select · Ctrl+Space Fill", panelWidth),
             left, optionsY - 12, SpotlightTheme.color(0xFF9DADC3))
 
+        menuEnd(graphics)
     }
 }

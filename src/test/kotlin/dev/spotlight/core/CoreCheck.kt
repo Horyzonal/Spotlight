@@ -62,6 +62,7 @@ fun main() {
     model.pickItem(stone)
     check(model.stage == Stage.ITEM_ACTIONS)
     for (value in listOf(1, 64, 2304)) check(parseQuantity(value.toString()) == value)
+    check(parseQuantity("6400", 6400) == 6400 && parseQuantity("6401", 6400) == null)
     for (text in listOf("", "0", "-1", "+1", "2305", "1.5", " 1", "1 ", "١", "99999999999999999999")) {
         check(parseQuantity(text) == null) { "Accepted invalid quantity: $text" }
     }

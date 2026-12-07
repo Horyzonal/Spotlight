@@ -4,6 +4,7 @@
 package dev.spotlight.platform
 
 import net.minecraft.SharedConstants
+import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.AccountProfileKeyPairManager
 import java.io.ByteArrayInputStream
@@ -13,15 +14,19 @@ import java.security.PrivateKey
 import java.security.PublicKey
 
 import java.util.UUID
+import java.util.Base64
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import javax.crypto.Cipher
 
 internal object EncryptedChat {
     private const val PACKET_HEADER = "CCΕNC:"
+    internal const val TEST_PACKET_HEADER = PACKET_HEADER + "TEST:"
     private const val MAX_DECOMPRESSED = 65536
     // Offline/self-chat fallback; never substitutes for another player's profile key.
     private val selfKeys by lazy { KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair() }
+    private val devEnvironment get() = runCatching { FabricLoader.getInstance().isDevelopmentEnvironment }.getOrDefault(true)
+    private val testingAllowed get() = devEnvironment && System.getProperty("spotlight.visualPing") != null
 
     fun isPacket(text: String): Boolean = PACKET_HEADER in text
 
@@ -30,6 +35,7 @@ internal object EncryptedChat {
         if (client.player?.uuid == player) return null
         val info = client.connection?.onlinePlayers?.firstOrNull { it.profile.id == player }
             ?: return "Recipient is offline"
+        if (testingAllowed) return null
         return if (info.chatSession?.profilePublicKey()?.data()?.key() == null)
             "Recipient has no Minecraft chat public key" else null
     }
@@ -40,11 +46,14 @@ internal object EncryptedChat {
         val recipient = connection.onlinePlayers.firstOrNull { it.profile.name.equals(player, ignoreCase = true) }
             ?: error("Player is no longer online")
         val self = recipient.profile.id == client.player?.uuid
-        val publicKey = recipient.chatSession?.profilePublicKey()?.data()?.key()
-            ?: (if (self) ownKeys()?.publicKey()?.data()?.key() ?: selfKeys.public else null)
-            ?: error("Recipient has no Minecraft chat public key")
-        val encoded = encodeBytes(encryptPayload(packMessage(text), publicKey))
-        val command = "msg $player $PACKET_HEADER$encoded"
+        val testing = testingAllowed
+        val encoded = if (testing) Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8)) else {
+            val publicKey = recipient.chatSession?.profilePublicKey()?.data()?.key()
+                ?: (if (self) ownKeys()?.publicKey()?.data()?.key() ?: selfKeys.public else null)
+                ?: error("Recipient has no Minecraft chat public key")
+            encodeBytes(encryptPayload(packMessage(text), publicKey))
+        }
+        val command = "msg $player ${if (testing) TEST_PACKET_HEADER else PACKET_HEADER}$encoded"
         require(command.length < SharedConstants.MAX_CHAT_LENGTH) {
             "Encrypted message is too long for Minecraft chat (${command.length}/${SharedConstants.MAX_CHAT_LENGTH - 1} characters)"
         }
@@ -53,6 +62,12 @@ internal object EncryptedChat {
     }
 
     fun receive(text: String): String? {
+        if (devEnvironment && text.startsWith(TEST_PACKET_HEADER))
+            return runCatching {
+                val bytes = Base64.getDecoder().decode(text.removePrefix(TEST_PACKET_HEADER))
+                require(bytes.size <= 32767)
+                String(bytes, Charsets.UTF_8)
+            }.getOrNull()
         val privateKey = ownKeys()?.privateKey() ?: selfKeys.private
         val packet = text.substringAfter(PACKET_HEADER)
         return runCatching { unpackMessage(decryptPayload(decodeBytes(packet), privateKey)) }.getOrNull()
@@ -147,14 +162,20 @@ internal object EncryptedChat {
         return result
     }
 
-    private fun mapCodepoint(point: Int): Int = when {
-        point < 0xD800 -> when (point) { 167 -> 32; 127 -> 33; else -> point }
-        else -> point + 0x800
+    private fun mapCodepoint(point: Int): Int {
+        var p = point + 1
+        if (p >= 127) p++
+        if (p >= 167) p++
+        if (p >= 0xD800) p += 0x800
+        return p
     }
 
-    private fun unmapCodepoint(point: Int): Int = when {
-        point < 0xD800 -> when (point) { 32 -> 167; 33 -> 127; else -> point }
-        else -> point - 0x800
+    private fun unmapCodepoint(point: Int): Int {
+        var p = point
+        if (p >= 0xE000) p -= 0x800
+        if (p >= 168) p--
+        if (p >= 128) p--
+        return p - 1
     }
 
     private fun gzip(bytes: ByteArray): ByteArray = ByteArrayOutputStream().also { out ->

@@ -19,9 +19,34 @@ data class CommandSuggestion(
 
 internal fun validatedSlash(text: String): String {
     require(validCommandText(text)) { "Command must start with /, contain no control characters, and fit 32767 characters after /" }
-    return text.substring(1).trimEnd(' ').also {
+    return collapseCommandSpaces(text.substring(1)).trimEnd(' ').also {
         require(it.isNotBlank() && !it.startsWith('/')) { "Enter one slash command" }
     }
+}
+
+internal fun collapseCommandSpaces(text: String): String {
+    val sb = StringBuilder(text.length)
+    var quote = 0.toChar()
+    var escaped = false
+    var space = false
+    for (c in text) {
+        if (quote != 0.toChar()) {
+            sb.append(c)
+            when {
+                escaped -> escaped = false
+                c == '\\' -> escaped = true
+                c == quote -> quote = 0.toChar()
+            }
+            space = false
+            continue
+        }
+        when {
+            c == '"' || c == '\'' -> { quote = c; sb.append(c); space = false }
+            c == ' ' -> { if (!space) sb.append(c); space = true }
+            else -> { sb.append(c); space = false }
+        }
+    }
+    return sb.toString()
 }
 
 internal fun validCommandText(text: String): Boolean =
@@ -67,16 +92,22 @@ internal fun commandTokenStart(text: String): Int {
     return start
 }
 
+private val commandMatchLowerCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+private fun commandMatchLower(text: String): String {
+    if (commandMatchLowerCache.size > 8192) commandMatchLowerCache.clear()
+    return commandMatchLowerCache.getOrPut(text) { text.lowercase() }
+}
+
 internal fun commandMatch(query: String, value: String): Int {
-    val q = query.lowercase()
-    val v = value.lowercase()
+    val q = commandMatchLower(query)
+    val v = commandMatchLower(value)
     if (q.isEmpty() || v == q) return 0
     if (v.startsWith(q) || v.substringAfter(':').startsWith(q)) return 1
     if (q in v) return 2
     var cursor = 0
     for (c in v) if (cursor < q.length && c == q[cursor]) cursor++
     if (cursor == q.length) return 3
-    
+
     val word = v.substringAfter(':')
     if (kotlin.math.abs(q.length - word.length) > 1) return Int.MAX_VALUE
     var i = 0
