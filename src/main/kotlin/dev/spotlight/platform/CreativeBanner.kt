@@ -104,6 +104,14 @@ object CreativeBanner {
         inventory.setChanged()
     }
 
+    fun patterns(stack: ItemStack): List<BannerLayer> = layers(stack)
+
+    fun inventoryBanners(): List<ItemStack> {
+        val inventory = requireNotNull(Minecraft.getInstance().player) { "Join a world first" }.inventory
+        return (0 until inventory.containerSize).map { inventory.getItem(it) }
+            .filter { !it.isEmpty && (it.item is BannerItem || it.item === Items.SHIELD) }
+    }
+
     fun baseColor(stack: ItemStack): DyeColor {
         require(!stack.isEmpty && (stack.item is BannerItem || stack.item === Items.SHIELD)) {
             "Hold a banner or shield in your main hand"

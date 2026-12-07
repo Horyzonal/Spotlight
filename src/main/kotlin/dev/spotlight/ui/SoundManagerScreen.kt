@@ -174,8 +174,13 @@ class SoundManagerScreen(private val parent: Screen?) : Screen(catalogText("Soun
         return super.keyPressed(event.key(), event.scancode(), event.modifiers())
     }
     override fun onClose() { minecraft!!.setScreen(parent) }
-    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun renderBackground(graphics: GuiGraphics) {
+        super.renderBackground(graphics)
         graphics.fill(0, 0, width, height, background)
+        menuBegin(graphics)
+    }
+
+    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.render(graphics, mouseX, mouseY, delta)
         if (manual) {
             graphics.themeText(font, catalogClip(font, "Volume 0–1", panelWidth / 2), left, bottom - 74, foreground)
@@ -185,5 +190,6 @@ class SoundManagerScreen(private val parent: Screen?) : Screen(catalogText("Soun
         }
         val invalid = manual && (soundNumber(volumeText, 0f..1f) == null || soundNumber(pitchText, 0.5f..2f) == null)
         graphics.themeText(font, catalogClip(font, if (invalid) "Volume 0–1; pitch 0.5–2 required" else status.ifEmpty { "${list.children().size} matches" }, panelWidth), left, bottom - 36, if (invalid) errorColor else foreground)
+        menuEnd(graphics)
     }
 }

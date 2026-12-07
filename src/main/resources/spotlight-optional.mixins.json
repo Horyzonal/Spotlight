@@ -1,0 +1,7 @@
+{
+  "required": false,
+  "package": "dev.spotlight.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": ["CommandKeyMixin", "VanillaOptionReadsMixin"],
+  "injectors": { "defaultRequire": 0 }
+}

@@ -5,6 +5,7 @@ import dev.spotlight.core.Macro
 import dev.spotlight.core.MacroCompletion
 import dev.spotlight.core.MacroTemplates
 import dev.spotlight.platform.MacroRuntime
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.FittingMultiLineTextWidget
@@ -92,6 +93,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
         if (error != null) return
         try {
             MacroRuntime.store().put(Macro(macro?.id ?: UUID.randomUUID().toString(), name.trim(), template))
+            notifySpotlight("Saved macro ${name.trim()}")
             onClose()
         } catch (failure: Exception) { error = failure.message ?: failure.javaClass.simpleName }
     }
@@ -99,7 +101,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
     private fun delete() {
         val saved = macro ?: return
         minecraft!!.setScreen(ConfirmSpotlightScreen(this, "Delete ${saved.name}?", "This removes the saved macro. This cannot be undone.") {
-            try { MacroRuntime.store().remove(saved.id); onClose() }
+            try { MacroRuntime.store().remove(saved.id); notifySpotlight("Deleted macro ${saved.name}"); onClose() }
             catch (failure: Exception) { error = failure.message ?: failure.javaClass.simpleName }
         })
     }
@@ -267,6 +269,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
     override fun onClose() { minecraft!!.setScreen(parent) }
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         graphics.themeText(font, catalogText("Macro name"), left, 17, SpotlightTheme.color(0xFFF2F5FC))
         graphics.themeText(font, catalogClip(font, error ?: "Command template · one command; line breaks rejected", panelWidth), left, 54,
                     if (error != null) SpotlightTheme.color(0xFFFFB4A9) else SpotlightTheme.color(0xFF9DADC3))
@@ -296,5 +299,6 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
                 popupX + 6, bottom - 12, SpotlightTheme.color(0xFF9DADC3))
             graphics.disableScissor()
         }
+        menuEnd(graphics)
     }
 }

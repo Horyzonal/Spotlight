@@ -7,7 +7,7 @@ import dev.spotlight.core.SpotlightSettings
 import dev.spotlight.core.LocationStore
 import dev.spotlight.core.LocationAdapter
 import net.minecraft.network.chat.Component
-import net.minecraft.client.gui.components.toasts.SystemToast
+
 import net.minecraft.world.level.storage.LevelResource
 import java.security.MessageDigest
 import java.util.UUID
@@ -53,9 +53,16 @@ object Spotlight {
         registeredCommands.add(command)
     }
 
-    fun items(): List<Entry> = BuiltInRegistries.ITEM.filter { it != Items.AIR }.map { item ->
-        val id = BuiltInRegistries.ITEM.getKey(item).toString()
-        Entry("item:$id", ItemStack(item).hoverName.string, id, id)
+    @Volatile private var itemCache: Pair<Any, List<Entry>>? = null
+    fun items(): List<Entry> {
+        val key = Triple(BuiltInRegistries.ITEM, BuiltInRegistries.ITEM.entrySet().size, Minecraft.getInstance()?.options?.languageCode)
+        itemCache?.let { if (it.first == key) return it.second }
+        val entries = BuiltInRegistries.ITEM.filter { it != Items.AIR }.map { item ->
+            val id = BuiltInRegistries.ITEM.getKey(item).toString()
+            Entry("item:$id", ItemStack(item).hoverName.string, id, id)
+        }
+        itemCache = key to entries
+        return entries
     }
 
     fun stack(id: String): ItemStack {
@@ -73,7 +80,7 @@ object Spotlight {
     var requestedQuery: String? = null
 
     var spotlightSettings: SpotlightSettings? = null
-        private set
+        internal set
     var spotlightSettingsError: String? = null
         private set
 
@@ -96,9 +103,16 @@ object Spotlight {
     }
     fun locations(): LocationStore = savedLocations
     fun entities(): List<Entry> = entityEntries()
-    fun blocks(): List<Entry> = BuiltInRegistries.BLOCK.map { block ->
-        val id = BuiltInRegistries.BLOCK.getKey(block).toString()
-        Entry("block:$id", block.name.string, id, id)
+    @Volatile private var blockCache: Pair<Any, List<Entry>>? = null
+    fun blocks(): List<Entry> {
+        val key = Triple(BuiltInRegistries.BLOCK, BuiltInRegistries.BLOCK.entrySet().size, Minecraft.getInstance()?.options?.languageCode)
+        blockCache?.let { if (it.first == key) return it.second }
+        val entries = BuiltInRegistries.BLOCK.map { block ->
+            val id = BuiltInRegistries.BLOCK.getKey(block).toString()
+            Entry("block:$id", block.name.string, id, id)
+        }
+        blockCache = key to entries
+        return entries
     }
     fun locationEntries(): List<Entry> = if (worldUnavailable() != null) emptyList() else locations().list(scope()).map {
         Entry("location:${it.id}", it.name, "${it.dimension} · ${it.x}, ${it.y}, ${it.z}", it.id)
@@ -123,7 +137,16 @@ object Spotlight {
 
     fun dispatch(command: SpotlightCommand) {
         command.unavailable()?.let { error(it) }
-        if (command.input == CommandInput.NONE) command.execute(CommandContext()) else openCommand(command.id)
+        if (command.input == CommandInput.NONE) run(command, CommandContext()) else openCommand(command.id)
+    }
+
+    fun run(command: SpotlightCommand, context: CommandContext) {
+        val before = dev.spotlight.ui.ToastManager.shown
+        val screenBefore = Minecraft.getInstance().screen
+        command.execute(context)
+        if (dev.spotlight.ui.ToastManager.shown == before && Minecraft.getInstance().screen === screenBefore) {
+            notifySpotlight("${command.title} completed")
+        }
     }
 
     fun macroCommands(): List<SpotlightCommand> = MacroRuntime.commands()
@@ -133,7 +156,7 @@ object Spotlight {
         val command = allCommands().firstOrNull { it.id == id } ?: error("Unknown command: $id")
         if (id.startsWith("server:") || id.startsWith("macro:")) {
             command.unavailable()?.let { error(it) }
-            command.execute(CommandContext())
+            run(command, CommandContext())
         } else {
             requestedCommandId = id
             open()
@@ -166,9 +189,7 @@ object Spotlight {
 
 
 internal fun notifySpotlight(message: String) {
-    val client = Minecraft.getInstance()
-    SystemToast.add(client.toasts, SystemToast.SystemToastIds.PERIODIC_NOTIFICATION,
-        Component.literal("Spotlight"), Component.literal(message))
+    dev.spotlight.ui.ToastManager.show("Spotlight", message)
 }
 
 private fun <T> loadStore(name: String, create: (java.nio.file.Path) -> T): T {
