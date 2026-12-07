@@ -92,11 +92,13 @@ class WikiScreen(private val parent: Screen?) : Screen(catalogText("Minecraft Wi
     }
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         graphics.themeText(font, title, left, 12, SpotlightTheme.color(0xFFF2F5FC))
         graphics.themeText(font, catalogClip(font, "Search sends only typed terms to minecraft.wiki; no inventory or coordinates.", panelWidth), left, 28, SpotlightTheme.color(0xFF9DADC3))
         graphics.themeText(font, catalogClip(font, status, panelWidth), left, height - 72, SpotlightTheme.color(0xFFF2F5FC))
         super.render(graphics, mouseX, mouseY, delta)
         if (mouseY in 26..40) graphics.setTooltipForNextFrame(catalogText("Only Search / Enter sends typed terms to https://minecraft.wiki/api.php. No keystroke requests, API key, inventory or coordinates. Links require confirmation."), mouseX, mouseY)
         if (mouseY in height - 74..height - 60) graphics.setTooltipForNextFrame(catalogText(status), mouseX, mouseY)
+        menuEnd(graphics)
     }
 }

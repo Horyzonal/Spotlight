@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class VisualPingTestingMixin {
     @Inject(method = "usesAuthentication", at = @At("HEAD"), cancellable = true)
     private void spotlight$disableAuthenticationForVisualPing(CallbackInfoReturnable<Boolean> cir) {
-        if (System.getProperty("spotlight.visualPing") != null) cir.setReturnValue(false);
+        if (!net.minecraftforge.fml.loading.FMLEnvironment.production
+            && System.getProperty("spotlight.visualPing") != null) cir.setReturnValue(false);
     }
 }

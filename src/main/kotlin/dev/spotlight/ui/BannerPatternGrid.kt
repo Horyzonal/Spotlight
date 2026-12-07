@@ -26,24 +26,25 @@ internal class BannerPatternGrid(
     private var cachedPatterns = emptyList<Holder.Reference<BannerPattern>>()
     private var cachedBase: DyeColor? = null
     private var cachedDye: DyeColor? = null
+    private var cachedLayers: List<BannerLayer> = emptyList()
     var selected: Holder.Reference<BannerPattern>? = null
     private var canAdd = true
 
-    fun configure(patterns: List<Holder.Reference<BannerPattern>>, base: DyeColor, dye: DyeColor, additionsAllowed: Boolean) {
+    fun configure(patterns: List<Holder.Reference<BannerPattern>>, base: DyeColor, dye: DyeColor, layers: List<BannerLayer>, additionsAllowed: Boolean) {
         if (canAdd != additionsAllowed) {
             canAdd = additionsAllowed
             tiles.forEach { it.setTooltip(Tooltip.create(if (canAdd) it.message else catalogText("Cannot add: layer limit ${CreativeBanner.MAX_LAYERS} or registry unavailable"))) }
         }
-        if (patterns == cachedPatterns && base == cachedBase && dye == cachedDye) return
+        if (patterns == cachedPatterns && base == cachedBase && dye == cachedDye && layers == cachedLayers) return
         cachedPatterns = patterns
         cachedBase = base
         cachedDye = dye
+        cachedLayers = layers.toList()
         setFocused(null as GuiEventListener?)
         tiles.clear()
-
         patterns.forEach { pattern ->
             val layer = BannerLayer(pattern, dye)
-            tiles += Tile(pattern, listOf(layer), layer.description().string)
+            tiles += Tile(pattern, layers + listOf(layer), layer.description().string)
         }
         setScrollAmount(0.0)
     }
@@ -100,9 +101,9 @@ internal class BannerPatternGrid(
 
     override fun renderWidget(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         layoutTiles()
-        graphics.enableScissor(x, y, right, bottom)
+        graphics.enableScissor(x, y - 8, right, bottom)
         val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
-        tiles.filter { it.bottom > y && it.y < bottom }.forEach {
+        tiles.filter { it.bottom > y - 8 && it.y < bottom }.forEach {
             it.render(graphics, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
         }
         graphics.disableScissor()
@@ -128,9 +129,9 @@ internal class BannerPatternGrid(
             val state = if (selected == pattern) 1 else if (isHoveredOrFocused) 2 else 0
             graphics.blit(ResourceLocation("textures/gui/container/loom.png"), x, y, width, height,
                 (state * 14).toFloat(), 166f, 14, 14, 256, 256)
-            val bannerWidth = minOf(16, (width - 4).coerceAtLeast(0))
+            val bannerWidth = minOf(14, (width - 6).coerceAtLeast(0))
             if (bannerWidth > 0) graphics.renderBanner(flag, requireNotNull(cachedBase), preview,
-                x + (width - bannerWidth) / 2, y + 4, x + (width + bannerWidth) / 2, y + 36)
+                x + (width - bannerWidth) / 2, y + 6, x + (width + bannerWidth) / 2, y + 6 + bannerWidth * 2)
         }
         override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
     }

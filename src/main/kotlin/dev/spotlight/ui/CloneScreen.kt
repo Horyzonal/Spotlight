@@ -58,8 +58,13 @@ class CloneScreen(private val parent: Screen?) : Screen(catalogText("clone")) {
 
     override fun onClose() { minecraft!!.setScreen(parent) }
 
-    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun renderBackground(graphics: GuiGraphics) {
+        super.renderBackground(graphics)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
+    }
+
+    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.render(graphics, mouseX, mouseY, delta)
         val lines = listOf(
             4 to "clone · choose mask and behavior",
@@ -80,5 +85,6 @@ class CloneScreen(private val parent: Screen?) : Screen(catalogText("clone")) {
                 SpotlightTheme.color(if (y == 172 && error != null) 0xFFFFB4A9 else 0xFFF2F5FC))
         }
         catalogHints(graphics, font, width, height, "Tab Next control · Enter Activate · $primaryModifierLabel+Enter Start · Esc Back")
+        menuEnd(graphics)
     }
 }

@@ -4,6 +4,7 @@ import dev.spotlight.platform.CommandInput
 import net.minecraft.client.Minecraft
 import dev.spotlight.platform.Spotlight
 import dev.spotlight.platform.worldUnavailable
+import dev.spotlight.platform.notifySpotlight
 
 import dev.spotlight.platform.CommandContext
 
@@ -12,6 +13,14 @@ import net.minecraft.world.item.ItemStack
 internal fun registerGive() {
 
     registerCommand("creative_give", "Give item in Creative", "Requires Creative and enough inventory space", CommandInput.ITEM_QUANTITY, ::creativeUnavailable, ::creativeGive)
+    registerCommand("command_give", "Give item via command", "Uses /give; requires operator permission on the server", CommandInput.ITEM_QUANTITY, ::worldUnavailable, ::commandGive)
+}
+
+private fun commandGive(context: CommandContext) {
+    worldUnavailable()?.let { error(it) }
+    val id = requireNotNull(context.itemId) { "Choose an item" }
+    Spotlight.executeSlash("/give @s $id ${context.quantity}")
+    notifySpotlight("Requested ${context.quantity} × $id via /give")
 }
 
 private fun creativeUnavailable(): String? = worldUnavailable() ?: when {
@@ -57,4 +66,5 @@ private fun creativeGive(context: CommandContext) {
         gameMode.handleCreativeModeItemAdd(stack.copy(), if (slot < 9) slot + 36 else slot)
     }
     inventory.setChanged()
+    notifySpotlight("Gave ${context.quantity} × ${incoming.hoverName.string}")
 }

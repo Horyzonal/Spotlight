@@ -12,13 +12,15 @@ class TetrisGame(private val seed: Long = 0L, initialBoard: IntArray? = null) {
         J(listOf(0 to 0, 0 to 1, 1 to 1, 2 to 1), 3),
         L(listOf(2 to 0, 0 to 1, 1 to 1, 2 to 1), 3);
 
-        fun cells(rotation: Int): List<Pair<Int, Int>> {
-            var result = shape
-            if (this != O) repeat(Math.floorMod(rotation, 4)) {
-                result = result.map { (x, y) -> size - 1 - y to x }
+        private val rotations: List<List<Pair<Int, Int>>> by lazy {
+            List(4) { r ->
+                var result = shape
+                if (this != O) repeat(r) { result = result.map { (x, y) -> size - 1 - y to x } }
+                result
             }
-            return result
         }
+
+        fun cells(rotation: Int): List<Pair<Int, Int>> = rotations[Math.floorMod(rotation, 4)]
     }
 
     private var random = Random(seed)
@@ -47,6 +49,11 @@ class TetrisGame(private val seed: Long = 0L, initialBoard: IntArray? = null) {
         private set
     private var ticks = 0
     val activeCells: List<Pair<Int, Int>> get() = piece.cells(rotation).map { (dx, dy) -> x + dx to y + dy }
+
+    fun renderBoard(target: IntArray) {
+        tiles.copyInto(target)
+        if (!gameOver) for ((dx, dy) in piece.cells(rotation)) target[(y + dy) * WIDTH + (x + dx)] = piece.ordinal + 1
+    }
 
     init {
         if (initialBoard != null) require(initialBoard.size == tiles.size && initialBoard.all { it in 0..7 })
@@ -92,7 +99,7 @@ class TetrisGame(private val seed: Long = 0L, initialBoard: IntArray? = null) {
     fun rotate(): Boolean {
         if (gameOver || paused) return false
         val next = (rotation + 1) % 4
-        
+
         for ((dx, dy) in listOf(0 to 0, -1 to 0, 1 to 0, -2 to 0, 2 to 0, 0 to -1, 0 to -2)) {
             if (canPlace(piece, x + dx, y + dy, next)) {
                 x += dx

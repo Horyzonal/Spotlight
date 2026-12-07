@@ -106,6 +106,7 @@ legacyForge {
 mixin {
     add sourceSets.main, 'spotlight.refmap.json'
     config 'spotlight.mixins.json'
+    config 'spotlight-optional.mixins.json'
 }
 
 tasks.register('coreCheck', JavaExec) {
@@ -389,7 +390,7 @@ tasks.withType(Jar).configureEach {
 
 tasks.named('jar') {
     from('LICENSE', 'THIRD_PARTY_NOTICES', 'docs/licenses/clientcommands-LICENSE.txt')
-    manifest.attributes('MixinConfigs': 'spotlight.mixins.json')
+    manifest.attributes('MixinConfigs': 'spotlight.mixins.json,spotlight-optional.mixins.json')
 }
 
 tasks.register('releaseCheck') {

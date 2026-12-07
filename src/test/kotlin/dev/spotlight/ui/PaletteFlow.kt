@@ -7,7 +7,7 @@ fun main() {
     itemFirst.chooseItem("minecraft:stone", false)
     check(itemFirst.state.stage == PaletteStage.ACTIONS)
     itemFirst.chooseCommand("test:give", true, true)
-    check(itemFirst.state.stage == PaletteStage.QUANTITY && itemFirst.state.query == "1")
+    check(itemFirst.state.stage == PaletteStage.QUANTITY && itemFirst.state.query == "")
     check(itemFirst.back() && itemFirst.state.itemId == "minecraft:stone")
     check(itemFirst.back() && itemFirst.state.query == "stone")
     check(!itemFirst.back())
@@ -21,7 +21,7 @@ fun main() {
         check(flow.state.stage == stage && flow.state.itemId == null)
         check(flow.back())
     }
-    check(parseGive("/give") == GiveArguments("@s", "", "1"))
+    check(parseGive("/give") == GiveArguments("@s", "", ""))
     check(parseGive("/give stone 32") == GiveArguments("@s", "stone", "32"))
     check(parseGive("/give\tstone 32") == GiveArguments("@s", "stone", "32"))
     check(parseGive("/giveaway stone") == null)

@@ -33,6 +33,8 @@ class VisualPingScreen(private val parent: Screen?) : Screen(catalogText("Visual
     private var top = 0
     private var panelWidth = 0
     private var panelHeight = 0
+    private val testBase = System.getProperty("spotlight.visualPing")?.toIntOrNull()?.takeIf { it >= 0 }
+    private val fallbackSkin by lazy { minecraft!!.skinManager.getInsecureSkinLocation(minecraft!!.user.gameProfile) }
 
     override fun isPauseScreen() = false
 
@@ -50,7 +52,6 @@ class VisualPingScreen(private val parent: Screen?) : Screen(catalogText("Visual
     }
 
     private fun refreshLatency() {
-        val testBase = System.getProperty("spotlight.visualPing")?.toIntOrNull()?.takeIf { it >= 0 }
         if (testBase != null) {
             latency = fluctuatingVisualPing(testBase, ticks)
             return
@@ -77,6 +78,7 @@ class VisualPingScreen(private val parent: Screen?) : Screen(catalogText("Visual
         val muted = SpotlightTheme.color(0xFF9DADC3)
         val accent = SpotlightTheme.color(0xFF81B8FF)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         graphics.fill(left, top, left + panelWidth, top + panelHeight, SpotlightTheme.color(0xFF161D29))
         graphics.renderOutline(left, top, panelWidth, panelHeight, SpotlightTheme.color(0xFF415877))
         graphics.themeCenteredText(font, catalogText("VISUAL PING"), width / 2, top + 14, muted)
@@ -93,7 +95,7 @@ class VisualPingScreen(private val parent: Screen?) : Screen(catalogText("Visual
 
         val info = minecraft!!.player?.let { minecraft!!.connection?.getPlayerInfo(it.uuid) }
         if (info != null) PlayerFaceRenderer.draw(graphics, info.skinLocation, clientX - 24, routeY - 48, 48)
-        else PlayerFaceRenderer.draw(graphics, minecraft!!.skinManager.getInsecureSkinLocation(minecraft!!.user.gameProfile), clientX - 24, routeY - 48, 48)
+        else PlayerFaceRenderer.draw(graphics, fallbackSkin, clientX - 24, routeY - 48, 48)
         graphics.themeCenteredText(font, catalogText("client"), clientX, routeY + 12, foreground)
         graphics.fill(serverX - 24, routeY - 48, serverX + 24, routeY, SpotlightTheme.color(0xFF202630))
         graphics.renderOutline(serverX - 24, routeY - 48, 48, 48, accent)
@@ -123,6 +125,7 @@ class VisualPingScreen(private val parent: Screen?) : Screen(catalogText("Visual
         val trips = if (lastLatency >= 0) "Round trips: $roundTrips · Last: $lastLatency ms" else "Round trips: $roundTrips"
         graphics.themeCenteredText(font, catalogText(trips), width / 2, top + 182, muted)
         super.render(graphics, mouseX, mouseY, delta)
+        menuEnd(graphics)
     }
 
 }

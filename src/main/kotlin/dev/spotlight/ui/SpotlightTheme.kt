@@ -32,7 +32,15 @@ object SpotlightTheme {
 
     fun isDefault(): Boolean = config == Theme.defaults
 
-    fun color(defaultArgb: Long): Int = config.color(defaultArgb)
+    @Volatile private var entranceAlpha = 1f
+
+    internal fun setEntranceAlpha(alpha: Float) { entranceAlpha = alpha }
+
+    fun color(defaultArgb: Long): Int {
+        val argb = config.color(defaultArgb)
+        val a = entranceAlpha
+        return if (a >= 1f) argb else Anim.lerpColor(argb and 0x00FFFFFF, argb, a)
+    }
 
     fun textShadow(): Boolean = shadow
 

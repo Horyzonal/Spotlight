@@ -10,6 +10,8 @@ class SnakeGame(private val seed: Long, val width: Int = 20, val height: Int = 1
 
     private var random = Random(seed)
     private val body = mutableListOf<Cell>()
+    private val freeCells = IntArray(width * height)
+    private val occupied = BooleanArray(width * height)
     val snake: List<Cell> get() = body.toList()
     var food: Cell? = null
         private set
@@ -64,7 +66,7 @@ class SnakeGame(private val seed: Long, val width: Int = 20, val height: Int = 1
         val head = body.first()
         val next = Cell(head.x + direction.dx, head.y + direction.dy)
         val grows = next == food
-        
+
         if (next.x !in 0 until width || next.y !in 0 until height ||
             body.take(if (grows) body.size else body.size - 1).contains(next)) {
             gameOver = true
@@ -78,9 +80,15 @@ class SnakeGame(private val seed: Long, val width: Int = 20, val height: Int = 1
     }
 
     private fun spawnFood() {
-        val free = (0 until width * height).map { Cell(it % width, it / width) }.filter { it !in body }
-        food = if (free.isEmpty()) null else free[random.nextInt(free.size)]
-        won = free.isEmpty()
+        occupied.fill(false)
+        for (part in body) occupied[part.y * width + part.x] = true
+        var count = 0
+        for (i in occupied.indices) if (!occupied[i]) freeCells[count++] = i
+        food = if (count == 0) null else {
+            val index = freeCells[random.nextInt(count)]
+            Cell(index % width, index / width)
+        }
+        won = count == 0
         gameOver = won
     }
 }
