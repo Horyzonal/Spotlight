@@ -2,6 +2,7 @@ package dev.spotlight.ui
 
 import dev.spotlight.platform.ClientItemStorage
 import dev.spotlight.platform.HeadDatabase
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.nbt.CompoundTag
 
@@ -25,7 +26,7 @@ class PlayerSkullScreen(parent: Screen? = null) : StorageScreen(parent, "Get pla
         } }
         grid(raw?.let { mapOf(0 to it) } ?: emptyMap())
         row("Give skull", "Head database") { when (it) {
-            0 -> { ClientItemStorage.give(listOf(requireNotNull(raw) { "Resolve a player first" })); notice = "Creative copy requested" }
+            0 -> { ClientItemStorage.give(listOf(requireNotNull(raw) { "Resolve a player first" })); notice = "Creative copy requested"; notifySpotlight(notice) }
             1 -> minecraft.setScreen(HeadDatabaseScreen(this))
         } }
         text("Give needs Creative mode and free inventory capacity; never replaces slots.")

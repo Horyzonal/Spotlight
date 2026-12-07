@@ -27,8 +27,16 @@ class SpotlightClient : ClientModInitializer {
         RegionSelection.initialize()
 
 
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(Identifier.parse("spotlight:toasts")) { graphics, _ ->
+            val client = net.minecraft.client.Minecraft.getInstance()
+            if (client.screen == null)
+                dev.spotlight.ui.ToastManager.render(graphics, client.font, client.window.guiScaledWidth, client.window.guiScaledHeight)
+        }
         net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
             dev.spotlight.ui.InventoryStorageButtons.attach(screen)
+            net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterExtract(screen).register { s, graphics, _, _, _ ->
+                dev.spotlight.ui.ToastManager.render(graphics, net.minecraft.client.Minecraft.getInstance().font, s.width, s.height)
+            }
         }
 
         FabricLoader.getInstance().getEntrypoints("spotlight", SpotlightExtension::class.java)

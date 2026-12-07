@@ -20,7 +20,6 @@ internal fun paletteShortcut(key: Int, control: Boolean, shift: Boolean, alt: Bo
 
         else -> null
     }
-    if (key == InputConstants.KEY_TAB) return PaletteShortcut.CYCLE_TABS
     if (shift) return when (key) {
         InputConstants.KEY_A -> PaletteShortcut.ALIAS
         InputConstants.KEY_H -> PaletteShortcut.HOTKEY

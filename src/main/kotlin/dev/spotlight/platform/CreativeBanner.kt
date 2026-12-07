@@ -13,7 +13,7 @@ import net.minecraft.world.level.GameType
 import net.minecraft.world.level.block.entity.BannerPatternLayers
 
 object CreativeBanner {
-    
+
     const val MAX_LAYERS = 20
 
     private fun bannerItem(base: DyeColor): BannerItem =
@@ -80,6 +80,15 @@ object CreativeBanner {
             gameMode.handleCreativeModeItemAdd(stack.copy(), if (slot < 9) slot + 36 else slot)
         }
         inventory.setChanged()
+    }
+
+    fun patterns(stack: ItemStack): List<BannerPatternLayers.Layer> =
+        stack.get(DataComponents.BANNER_PATTERNS)?.layers()?.toList() ?: emptyList()
+
+    fun inventoryBanners(): List<ItemStack> {
+        val inventory = requireNotNull(Minecraft.getInstance().player) { "Join a world first" }.inventory
+        return (0 until inventory.containerSize).map { inventory.getItem(it) }
+            .filter { !it.isEmpty && (it.item is BannerItem || it.item === Items.SHIELD) }
     }
 
     fun baseColor(stack: ItemStack): DyeColor {

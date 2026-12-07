@@ -6,6 +6,8 @@ import dev.spotlight.ui.themeText
 import dev.spotlight.ui.SpotlightTheme
 import dev.spotlight.ui.catalogText
 import dev.spotlight.ui.spotlightButton
+import dev.spotlight.ui.menuBegin
+import dev.spotlight.ui.menuEnd
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
@@ -17,10 +19,13 @@ class TetrisScreen(private val parent: Screen?) : Screen(catalogText("Tetris")) 
     private val backLabel = "Back [Esc]"
     private val controls = "← → / A D: move · ↑ / W: rotate · ↓: soft drop · Space: hard drop"
     private val pieceColors = longArrayOf(0xFF81B8FF, 0xFFFFD27D, 0xFFFFC0A0, 0xFF9DADC3, 0xFFFFA49A, 0xFFE0AA85, 0xFFF2F5FC)
+    private val renderCells = IntArray(TetrisGame.WIDTH * TetrisGame.HEIGHT)
+    private var controlLines = emptyList<net.minecraft.util.FormattedCharSequence>()
 
     override fun isPauseScreen() = false
 
     override fun init() {
+        controlLines = font.split(catalogText(controls), (width - 16).coerceAtLeast(1))
         val buttonWidth = minOf(140, ((width - 24) / 3).coerceAtLeast(1))
         val left = (width - buttonWidth * 3 - 8) / 2
         addRenderableWidget(spotlightButton(restartLabel, left, height - 28, buttonWidth) { game.restart() })
@@ -48,12 +53,13 @@ class TetrisScreen(private val parent: Screen?) : Screen(catalogText("Tetris")) 
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         super.extractRenderState(graphics, mouseX, mouseY, delta)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), (height - 32).coerceAtLeast(1))
         val status = when { game.gameOver -> "Game over · $restartLabel"; game.paused -> "Paused · $pauseLabel"; else -> "Playing · $pauseLabel" }
         val header = font.split(catalogText("Tetris · Score: ${game.score} · Lines: ${game.lines} · Level: ${game.level}\nNext: ${game.nextPiece} · $status"), (width - 16).coerceAtLeast(1))
         header.forEachIndexed { i, line -> graphics.themeText(font, line, 8, 8 + i * font.lineHeight, SpotlightTheme.color(0xFFF2F5FC)) }
-        val hints = font.split(catalogText(controls), (width - 16).coerceAtLeast(1))
+        val hints = controlLines
         val bottom = height - 40 - hints.size * font.lineHeight
         hints.forEachIndexed { i, line -> graphics.themeText(font, line, 8, bottom + 4 + i * font.lineHeight, SpotlightTheme.color(0xFF9DADC3)) }
         val top = 16 + header.size * font.lineHeight
@@ -61,10 +67,9 @@ class TetrisScreen(private val parent: Screen?) : Screen(catalogText("Tetris")) 
         if (cell >= 3) {
             val left = (width - cell * TetrisGame.WIDTH) / 2
             graphics.fill(left - 1, top - 1, left + cell * TetrisGame.WIDTH + 1, top + cell * TetrisGame.HEIGHT + 1, SpotlightTheme.color(0xFF415877))
-            val board = game.board
-            val active = if (game.gameOver) emptySet() else game.activeCells.toSet()
+            game.renderBoard(renderCells)
             for (row in 0 until TetrisGame.HEIGHT) for (column in 0 until TetrisGame.WIDTH) {
-                val value = if (column to row in active) game.piece.ordinal + 1 else board[row * TetrisGame.WIDTH + column]
+                val value = renderCells[row * TetrisGame.WIDTH + column]
                 val x = left + column * cell
                 val y = top + row * cell
                 graphics.fill(x, y, x + cell, y + cell, SpotlightTheme.color(0xFF19202B))
@@ -72,5 +77,6 @@ class TetrisScreen(private val parent: Screen?) : Screen(catalogText("Tetris")) 
             }
         } else graphics.themeText(font, catalogText("Enlarge window to show board"), 8, top, SpotlightTheme.color(0xFF9DADC3))
         graphics.disableScissor()
+        menuEnd(graphics)
     }
 }

@@ -28,15 +28,34 @@ internal val selectionRegistries = mapOf(
 )
 
 internal object CommandCatalog {
-    private fun registries(): List<Registry<*>> =
-        (Minecraft.getInstance().connection?.registryAccess()?.registries()?.map { it.value() }?.toList().orEmpty() +
-            BuiltInRegistries.REGISTRY.toList()).distinctBy { it.key().identifier() }
+    private object NoConnection
+    private var registriesSource: Any? = null
+    private var registriesCache: List<Registry<*>> = emptyList()
+    private fun registries(): List<Registry<*>> {
+        val access = Minecraft.getInstance().connection?.registryAccess()
+        val source: Any = access ?: NoConnection
+        if (source !== registriesSource) {
+            registriesCache = (access?.registries()?.map { it.value() }?.toList().orEmpty() +
+                BuiltInRegistries.REGISTRY.toList()).distinctBy { it.key().identifier() }
+            registriesSource = source
+        }
+        return registriesCache
+    }
 
     fun registry(id: String): Registry<*>? = registries().firstOrNull {
         it.key().identifier().toString() == if (':' in id) id else "minecraft:$id"
     }
 
+    private data class EntriesKey(val registry: Registry<*>, val size: Int, val kind: SelectionKind, val language: String?)
+    private val entriesCache = HashMap<EntriesKey, List<CommandSuggestion>>()
+
     fun entries(registry: Registry<*>, kind: SelectionKind, tags: Boolean = false): List<CommandSuggestion> {
+        if (tags) return buildEntries(registry, kind, true)
+        val key = EntriesKey(registry, registry.entrySet().size, kind, Minecraft.getInstance()?.options?.languageCode)
+        return entriesCache.getOrPut(key) { buildEntries(registry, kind, false) }
+    }
+
+    private fun buildEntries(registry: Registry<*>, kind: SelectionKind, tags: Boolean): List<CommandSuggestion> {
         if (tags) return registry.tags.map {
             val id = "#${it.key().location()}"
             entry(id, id, registry.key().identifier().toString(), SelectionKind.TAGS)

@@ -136,6 +136,8 @@ internal object FindTargets {
         val job = PersistentTargetSearch<SearchArea, NearestBlockSearch>(
             create = { area ->
                 val start = requireNotNull(client.player).position()
+                // Reused across probes: getBlockState only reads coordinates; advance runs on the client thread.
+                val probe = BlockPos.MutableBlockPos()
                 NearestBlockSearch(start.x, start.y, start.z,
                     area.minX, level.minY, area.minZ, area.maxX, level.maxY, area.maxZ,
                     sectionMayContain = { x, y, z ->
@@ -144,7 +146,7 @@ internal object FindTargets {
                     },
                     matches = { x, y, z ->
                         level.chunkSource.getChunk(x shr 4, z shr 4, ChunkStatus.FULL, false)
-                            ?.getBlockState(BlockPos(x, y, z))?.block == block
+                            ?.getBlockState(probe.set(x, y, z))?.block == block
                     })
             },
             advance = { it.advance(); it.done },

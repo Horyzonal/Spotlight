@@ -62,6 +62,8 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     private var emojiRows = 1
     private var emojiCellWidth = 1
     private lateinit var emojiSearch: EditBox
+    private var emojiResultsCache = emptyList<Entry>()
+    private var emojiResultsQuery: String? = null
 
     private lateinit var input: EditBox
     private lateinit var encryptButton: Button
@@ -217,11 +219,19 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     private fun emojiMaxOffset(results: List<Entry>): Int =
         (((results.size + emojiColumns - 1) / emojiColumns - emojiRows).coerceAtLeast(0)) * emojiColumns
 
+    private fun emojiResults(): List<Entry> {
+        if (emojiResultsQuery != emojiQuery) {
+            emojiResultsCache = Fuzzy.search(emojiQuery, emojiEntries(), limit = Int.MAX_VALUE)
+            emojiResultsQuery = emojiQuery
+        }
+        return emojiResultsCache
+    }
+
     private fun refreshEmoji() {
         emojiCells.forEach(::removeWidget)
         emojiCells.clear()
         if (!emojiOpen) return
-        val results = Fuzzy.search(emojiQuery, emojiEntries(), limit = Int.MAX_VALUE)
+        val results = emojiResults()
         emojiSelected = emojiSelected.coerceIn(0, (results.size - 1).coerceAtLeast(0))
         emojiOffset = emojiOffset.coerceIn(0, emojiMaxOffset(results))
         results.drop(emojiOffset).take(emojiColumns * emojiRows).forEachIndexed { index, entry ->
@@ -246,7 +256,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     }
 
     private fun moveEmoji(step: Int, cycle: Boolean = false) {
-        val results = Fuzzy.search(emojiQuery, emojiEntries(), limit = Int.MAX_VALUE)
+        val results = emojiResults()
         if (results.isEmpty()) return
         emojiSelected = if (cycle) Math.floorMod(emojiSelected + step, results.size)
             else (emojiSelected + step).coerceIn(0, results.lastIndex)
@@ -291,6 +301,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xC0101722))
+        menuBegin(graphics)
         graphics.fill(left, top, left + panelWidth, top + panelHeight, SpotlightTheme.color(0xFF202630))
         graphics.fill(left, top, contentLeft, top + panelHeight, SpotlightTheme.color(0xFF161D29))
         graphics.verticalLine(contentLeft, top, top + panelHeight, SpotlightTheme.color(0xFF415877))
@@ -326,6 +337,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
                 SpotlightTheme.color(0xFF9DADC3))
         }
         super.extractRenderState(graphics, mouseX, mouseY, delta)
+        menuEnd(graphics)
     }
 
     private fun drawMessage(graphics: GuiGraphicsExtractor, row: Row, y: Int) {
@@ -371,7 +383,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean {
         if (emojiOpen && mouseX >= emojiPopupLeft && mouseX < emojiPopupLeft + emojiPopupWidth &&
             mouseY >= emojiPopupTop + 38 && mouseY < emojiPopupTop + emojiPopupHeight - 38) {
-            val results = Fuzzy.search(emojiQuery, emojiEntries(), limit = Int.MAX_VALUE)
+            val results = emojiResults()
             emojiOffset = (emojiOffset - sign(vertical).toInt() * emojiColumns).coerceIn(0, emojiMaxOffset(results))
             refreshEmoji()
             return true
@@ -395,7 +407,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         if (emojiOpen) {
             if (event.isEscape) { closeEmojiPopup(); return true }
             if (event.isConfirmation && !event.hasAltDown()) {
-                val results = Fuzzy.search(emojiQuery, emojiEntries(), limit = Int.MAX_VALUE)
+                val results = emojiResults()
                 insertEmoji(results.getOrNull(emojiSelected)?.id)
                 return true
             }
@@ -478,6 +490,7 @@ private class CreateChatScreen(
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         graphics.themeText(font, catalogText("Create chat · choose an online player"), left, 20, SpotlightTheme.color(0xFFF2F5FC))
         if (matches().isEmpty()) graphics.themeCenteredText(font, catalogText("No matching online players"),
             left + panelWidth / 2, 86, SpotlightTheme.color(0xFF9DADC3))
@@ -485,5 +498,6 @@ private class CreateChatScreen(
             SpotlightTheme.color(0xFF9DADC3))
         super.extractRenderState(graphics, mouseX, mouseY, delta)
         catalogHints(graphics, font, width, height, "Enter First match · Tab Next · Esc Back")
+        menuEnd(graphics)
     }
 }
