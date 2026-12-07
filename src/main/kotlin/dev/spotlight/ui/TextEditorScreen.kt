@@ -7,6 +7,7 @@ import dev.spotlight.core.TextFormatter
 import dev.spotlight.core.TextMode
 import dev.spotlight.core.TextStyle
 import dev.spotlight.platform.CreativeText
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.components.Button
@@ -43,6 +44,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
     private val clears = mutableListOf<Button>()
     private data class Row(val label: String, val widgets: List<AbstractWidget>, val height: Int)
     private val rows = mutableListOf<Row>()
+    private var availabilityKey: List<Any?>? = null
 
     override fun isPauseScreen() = false
     override fun onClose() { minecraft!!.setScreen(parent) }
@@ -53,6 +55,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
         copies.clear()
         applies.clear()
         clears.clear()
+        availabilityKey = null
 
         editor = SpotlightMultiLineEditBox(font, 0, 0, 100, 80, catalogText("Text input"))
         editor.setCharacterLimit(32768)
@@ -201,6 +204,9 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
 
     private fun updateAvailability() {
         val reason = itemReason()
+        val key = listOf(reason, formatted != null, validation, notice)
+        if (key == availabilityKey) return
+        availabilityKey = key
         copies.forEach { it.active = formatted != null }
         applies.forEach {
             it.active = reason == null && formatted != null
@@ -218,7 +224,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
     }
 
     private fun perform(success: String, action: () -> Unit) {
-        notice = try { action(); success } catch (failure: Exception) {
+        notice = try { action(); notifySpotlight(success); success } catch (failure: Exception) {
             "Failed: ${failure.message ?: failure.javaClass.simpleName}"
         }
         updateAvailability()
@@ -257,9 +263,11 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        menuBegin(graphics)
         super.render(graphics, mouseX, mouseY, delta)
         graphics.themeText(font, title, form.x, 10, SpotlightTheme.color(0xFFF2F5FC))
         timeline.extractDragGhost(graphics, mouseX, mouseY)
+        menuEnd(graphics)
     }
 
     private inner class Form : UiScrollContainer(0, 28, 100, 100, catalogText("Text editor form")) {

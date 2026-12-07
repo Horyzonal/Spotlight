@@ -60,6 +60,7 @@ internal class ConfirmSpotlightScreen(
 
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0x99060A12))
+        menuBegin(graphics)
         graphics.fill(left, top, left + panelWidth, top + panelHeight, SpotlightTheme.color(0xFA101722))
         graphics.renderOutline(left, top, panelWidth, panelHeight, SpotlightTheme.color(0xFF415877))
         val textBottom = top + panelHeight - 36 - hints.size * font.lineHeight
@@ -75,5 +76,6 @@ internal class ConfirmSpotlightScreen(
         hints.forEachIndexed { index, line ->
             graphics.themeText(font, line, left + 10, top + panelHeight - 5 - (hints.size - index) * font.lineHeight, SpotlightTheme.color(0xFF9DADC3))
         }
+        menuEnd(graphics)
     }
 }

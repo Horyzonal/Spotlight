@@ -18,6 +18,8 @@ class CommandSettings(private val path: Path) {
     private var hotkeyValues = linkedMapOf<String, String>()
     val aliases: Map<String, String> get() = aliasValues.toMap()
     val hotkeys: Map<String, String> get() = hotkeyValues.toMap()
+    val hotkeysView: Map<String, String> get() = hotkeyValues
+    var hotkeyRevision = 0; private set
 
     init {
         CoreStorage.read(path, "spotlight.commands.1") { input ->
@@ -57,9 +59,10 @@ class CommandSettings(private val path: Path) {
         if (normalized.isEmpty()) next.remove(commandId) else next[commandId] = normalized
         save(aliasValues, next)
         hotkeyValues = next
+        hotkeyRevision++
     }
 
-    
+
     fun resolveAlias(text: String): String? = aliasValues.entries.firstOrNull {
         it.value == text.trim().lowercase(Locale.ROOT)
     }?.key
@@ -85,7 +88,7 @@ class CommandSettings(private val path: Path) {
             return alias
         }
 
-        
+
         fun normalizeChord(text: String): String {
             require(text.length <= 128) { "Hotkey too long (maximum 128)" }
             if (text.isBlank()) return ""
@@ -133,7 +136,7 @@ internal object CoreStorage {
     }
 
     fun read(path: Path, magic: String, read: (DataInputStream) -> Unit) {
-        
+
         val bytes = try {
             Files.newInputStream(path).use { it.readNBytes(MAX_BYTES + 1) }
         } catch (_: java.nio.file.NoSuchFileException) { return }
@@ -159,7 +162,7 @@ internal object CoreStorage {
                 while (buffer.hasRemaining()) channel.write(buffer)
                 channel.force(true)
             }
-            
+
             Files.move(temporary, target, ATOMIC_MOVE, REPLACE_EXISTING)
         } finally { Files.deleteIfExists(temporary) }
     }
