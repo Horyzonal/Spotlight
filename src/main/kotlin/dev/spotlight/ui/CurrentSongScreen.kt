@@ -150,6 +150,7 @@ class CurrentSongScreen(private val parent: Screen?) : Screen(catalogText("Curre
         val foreground = SpotlightTheme.color(0xFFF2F5FC)
         val muted = SpotlightTheme.color(0xFF9DADC3)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         graphics.fill(left, top, left + panelWidth, top + panelHeight, SpotlightTheme.color(0xFF161D29))
         graphics.renderOutline(left, top, panelWidth, panelHeight, SpotlightTheme.color(0xFF415877))
         graphics.themeCenteredText(font, catalogText("NOW PLAYING"), width / 2, top + 12, muted)
@@ -197,6 +198,7 @@ class CurrentSongScreen(private val parent: Screen?) : Screen(catalogText("Curre
             if (mouseY in top + panelHeight - 14 until top + panelHeight)
                 graphics.setTooltipForNextFrame(catalogText(status), mouseX, mouseY)
         }
+        menuEnd(graphics)
     }
 }
 

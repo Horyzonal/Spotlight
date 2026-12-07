@@ -6,26 +6,33 @@ import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.components.Button
 import net.minecraft.network.chat.Component
 
-fun spotlightButton(label: String, x: Int, y: Int, width: Int, height: Int = 20, onPress: () -> Unit): Button =
-    object : Button(x, y, width.coerceAtLeast(1), height.coerceAtLeast(1), Component.literal(label),
-        OnPress { onPress() }, CreateNarration { it.get() }) {
-        override fun renderWidget(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
-            val highlighted = active && (isHovered || isFocused)
-            graphics.fill(this.x, this.y, right, bottom, when {
-                !active -> SpotlightTheme.color(0xFF19202B)
-                highlighted -> SpotlightTheme.color(0xFF293F5B)
-                else -> SpotlightTheme.color(0xFF161D29)
-            })
-            graphics.renderOutline(this.x, this.y, this.width, this.height,
-                if (highlighted) SpotlightTheme.color(0xFF81B8FF) else SpotlightTheme.color(0xFF415877))
-            val font = Minecraft.getInstance().font
-            graphics.enableScissor(this.x, this.y, right, bottom)
-            graphics.themeText(font, message, this.x + (this.width - font.width(message)) / 2,
-                this.y + (this.height - font.lineHeight) / 2,
-                if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF91A0B5))
-            graphics.disableScissor()
-        }
+class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component, onPress: () -> Unit) :
+    Button(x, y, width.coerceAtLeast(1), height.coerceAtLeast(1), label, OnPress { onPress() }, CreateNarration { it.get() }) {
+    var animAlpha = 1f
+    var animDy = 0
+    private val hover = AnimFloat(120f)
+    override fun renderWidget(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        val highlighted = active && (isHovered || isFocused)
+        hover.animate(if (highlighted) 1f else 0f); hover.tick()
+        val a = animAlpha
+        val dy = animDy
+        if (a <= 0f) return
+        fun fade(c: Int) = Anim.lerpColor(c and 0x00FFFFFF, c, a)
+        val bg = Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF293F5B), hover.value)
+        graphics.fill(this.x, this.y + dy, right, bottom + dy, fade(if (active) bg else SpotlightTheme.color(0xFF19202B)))
+        val border = Anim.lerpColor(SpotlightTheme.color(0xFF415877), SpotlightTheme.color(0xFF81B8FF), hover.value)
+        graphics.renderOutline(this.x, this.y + dy, this.width, this.height, fade(border))
+        val font = Minecraft.getInstance().font
+        graphics.enableScissor(this.x, this.y + dy, right, bottom + dy)
+        graphics.themeText(font, message, this.x + (this.width - font.width(message)) / 2,
+            this.y + dy + (this.height - font.lineHeight) / 2,
+            fade(if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF91A0B5)))
+        graphics.disableScissor()
     }
+}
+
+fun spotlightButton(label: String, x: Int, y: Int, width: Int, height: Int = 20, onPress: () -> Unit): SpotlightButton =
+    SpotlightButton(x, y, width, height, Component.literal(label), onPress)
 
 internal fun spotlightHints(graphics: GuiGraphics, font: Font, width: Int, height: Int, text: String) {
     val lines = font.split(Component.literal(text), (width - 16).coerceAtLeast(1))

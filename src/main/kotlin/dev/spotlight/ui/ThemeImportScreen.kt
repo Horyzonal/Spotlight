@@ -160,6 +160,7 @@ class ThemeImportScreen(private val parent: ThemesScreen) : Screen(catalogText("
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.renderBackground(graphics, mouseX, mouseY, delta)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
@@ -175,6 +176,7 @@ class ThemeImportScreen(private val parent: ThemesScreen) : Screen(catalogText("
                 graphics.fill(x, previewY, x + cell - 2, previewY + 12, config.color(token.defaultArgb))
             }
         }
+        menuEnd(graphics)
     }
 }
 

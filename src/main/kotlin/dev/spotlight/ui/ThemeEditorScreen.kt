@@ -5,6 +5,7 @@ import dev.spotlight.core.ThemeColor
 import dev.spotlight.core.ThemeConfig
 import dev.spotlight.core.ThemeEntry
 import dev.spotlight.core.ThemeMetric
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.AbstractContainerWidget
 import net.minecraft.client.gui.components.AbstractWidget
@@ -153,6 +154,7 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
                 rebuildWidgets()
             }
             validate()
+            notifySpotlight(notice)
         } catch (failure: Exception) { failed = true; notice = failure.message ?: failure.javaClass.simpleName }
     }
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
@@ -169,9 +171,11 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        menuBegin(graphics)
         super.render(graphics, mouseX, mouseY, delta)
         graphics.themeText(font, catalogText("Theme editor · Name"), left, 14, SpotlightTheme.color(0xFFF2F5FC))
         graphics.themeText(font, catalogClip(font, validation ?: notice, panelWidth), left, height - 50, SpotlightTheme.color(if (validation != null || failed) 0xFFFFB4A9 else 0xFF9DADC3))
+        menuEnd(graphics)
     }
 
     private inner class Form : AbstractContainerWidget(0, 0, 100, 100, catalogText("Theme fields")) {

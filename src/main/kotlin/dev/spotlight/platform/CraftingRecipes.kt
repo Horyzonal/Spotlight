@@ -92,6 +92,12 @@ object CraftingRecipes {
 
     private var localLoading: CompletableFuture<LocalRecipeIndex.Loaded>? = null
 
+    private var mergedViews: List<CraftingRecipeView> = emptyList()
+    private var mergedLocal: ServerSnapshot? = null
+    private var mergedServer: ServerSnapshot? = null
+    private var mergedDisplayEntries: List<Any?>? = null
+    private var mergedDisplayErrors: Map<String, String> = emptyMap()
+
     private fun syncSession(client: Minecraft) {
         if (session !== client.connection || serverSession !== client.singleplayerServer) {
             session = client.connection
@@ -244,21 +250,28 @@ object CraftingRecipes {
         skipped = emptyMap()
         skipped = localSnapshot.unsupported + snapshot.unsupported
 
-        val displayErrors = skipped.toMutableMap()
         val context = client.level?.let { SlotDisplayContext.fromLevel(it) }
         // ponytail: client displays lack recipe keys; only integrated-server snapshots supply executable IDs.
-        val knownDisplays = if (context == null) emptyList() else client.player?.recipeBook?.collections.orEmpty()
+        val displayEntries = if (context == null) emptyList() else client.player?.recipeBook?.collections.orEmpty()
             .flatMap { it.recipes }.distinctBy { it.id() }
             .filter { it.display() is ShapedCraftingRecipeDisplay || it.display() is ShapelessCraftingRecipeDisplay }
-            .flatMap { entry ->
+        if (mergedLocal !== localSnapshot || mergedServer !== snapshot || mergedDisplayEntries != displayEntries) {
+            val displayErrors = skipped.toMutableMap()
+            val knownDisplays = if (context == null) emptyList() else displayEntries.flatMap { entry ->
                 resolve("display:${entry.id().index()}", entry.display(), RecipeSource.C, context, displayErrors)
             }
-        skipped = displayErrors.toMap()
-        val views = (localSnapshot.views + snapshot.views + knownDisplays).map { view -> view.copy(
-            ingredients = view.ingredients.map { alternatives -> alternatives.map { it.copy() } }, result = view.result.copy(),
-            stationItems = view.stationItems.map { it.copy() }, fuel = view.fuel.map { it.copy() },
-        ) }
-        return mergeRecipeViews(views)
+            mergedDisplayErrors = displayErrors.toMap()
+            val views = (localSnapshot.views + snapshot.views + knownDisplays).map { view -> view.copy(
+                ingredients = view.ingredients.map { alternatives -> alternatives.map { it.copy() } }, result = view.result.copy(),
+                stationItems = view.stationItems.map { it.copy() }, fuel = view.fuel.map { it.copy() },
+            ) }
+            mergedViews = mergeRecipeViews(views)
+            mergedLocal = localSnapshot
+            mergedServer = snapshot
+            mergedDisplayEntries = displayEntries
+        }
+        skipped = mergedDisplayErrors
+        return mergedViews
     }
 
     internal fun resolve(id: String, display: RecipeDisplay, source: RecipeSource, context: ContextMap,
