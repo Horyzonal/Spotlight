@@ -62,6 +62,8 @@ internal fun loadedMusicTracks(resources: ResourceManager, manager: SoundManager
                 mergeMusicDefinitions(definitions, namespace, parsed)
             } catch (failure: Exception) {
                 musicLogger.warn("Cannot read music definitions from {}:{}", resource.sourcePackId(), namespace, failure)
+            } catch (failure: StackOverflowError) {
+                musicLogger.warn("Cannot read music definitions from {}:{}", resource.sourcePackId(), namespace, failure)
             }
         }
     }

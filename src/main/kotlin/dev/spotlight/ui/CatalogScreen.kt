@@ -179,7 +179,9 @@ class CatalogScreen(private val parent: Screen) : Screen(catalogText("Selection 
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        menuBegin(graphics)
         super.render(graphics, mouseX, mouseY, delta)
         catalogHints(graphics, font, width, height, "↑↓ Select · Enter Copy ID · Tab Next · Esc Back")
+        menuEnd(graphics)
     }
 }

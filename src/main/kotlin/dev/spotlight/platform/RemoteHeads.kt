@@ -32,12 +32,14 @@ internal class RemoteHeads(private val directory: Path, private val fetch: (Stri
         const val MAX_BYTES = 16 * 1024 * 1024
         const val MAX_HEADS = 50_000
         const val MAX_TOTAL_HEADS = 150_000
+        private val UUID_PATTERN = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+        private val TEXTURE_URL_PATTERN = Regex("https?://textures\\.minecraft\\.net/texture/[0-9a-fA-F]{32,64}")
         private val http by lazy { HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build() }
         private fun download(category: String): CompletableFuture<String> {
             require(category in CATEGORIES)
             val request = HttpRequest.newBuilder(URI.create("$ENDPOINT?cat=$category&tags=true"))
                 .timeout(Duration.ofSeconds(60)).header("Accept", "application/json")
-                .header("User-Agent", "Spotlight/1.0.6 (Minecraft head browser)").GET().build()
+                .header("User-Agent", "Spotlight/1.1.0 (Minecraft head browser)").GET().build()
             return http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
                 .thenApply { response ->
                     check(response.statusCode() == 200) { "Minecraft Heads HTTP ${response.statusCode()}" }
@@ -49,7 +51,8 @@ internal class RemoteHeads(private val directory: Path, private val fetch: (Stri
                 }
         }
         fun parse(json: String): List<RemoteHead> {
-            require(json.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Category exceeds 16 MiB" }
+            // UTF-8 byte size is always in [length, 3*length] (unpaired surrogates encode as 1 byte); only materialize bytes near the limit.
+            require(json.length <= MAX_BYTES && (json.length <= MAX_BYTES / 3 || json.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)) { "Category exceeds 16 MiB" }
             val root = JsonParser.parseString(json).asJsonArray
             require(root.size() in 1..MAX_HEADS) { "Category must contain 1..50000 heads" }
             val textures = HashSet<String>()
@@ -61,7 +64,7 @@ internal class RemoteHeads(private val directory: Path, private val fetch: (Stri
                     return value.asString
                 }
                 val uuid = string("uuid")
-                require(uuid.matches(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))) { "Invalid head UUID" }
+                require(uuid.matches(UUID_PATTERN)) { "Invalid head UUID" }
                 val name = string("name").replace('§', '&')
                 require(name.isNotBlank() && name.length <= 128 && name.none { it.isISOControl() || it == '§' }) { "Invalid head name" }
                 val tags = string("tags")
@@ -70,7 +73,7 @@ internal class RemoteHeads(private val directory: Path, private val fetch: (Stri
                 require(value.length in 1..8192) { "Invalid texture size" }
                 val decoded = JsonParser.parseString(Base64.getDecoder().decode(value).toString(Charsets.UTF_8)).asJsonObject
                 val url = decoded.getAsJsonObject("textures").getAsJsonObject("SKIN").get("url").asString
-                require(url.matches(Regex("https?://textures\\.minecraft\\.net/texture/[0-9a-fA-F]{32,64}"))) { "Invalid texture URL" }
+                require(url.matches(TEXTURE_URL_PATTERN)) { "Invalid texture URL" }
                 val safeUrl = "https://textures.minecraft.net/texture/${url.substringAfterLast('/').lowercase(Locale.ROOT)}"
                 val safe = JsonObject().apply { add("textures", JsonObject().apply { add("SKIN", JsonObject().apply { addProperty("url", safeUrl) }) }) }
                 if (textures.add(safeUrl)) RemoteHead(UUID.fromString(uuid), name, Base64.getEncoder().encodeToString(safe.toString().toByteArray(Charsets.UTF_8)), tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }) else null
