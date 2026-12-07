@@ -215,6 +215,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         graphics.themeText(font, catalogText("fill · choose block and mode"), left, 12, SpotlightTheme.color(0xFFF2F5FC))
         super.extractRenderState(graphics, mouseX, mouseY, delta)
         results.drop(offset).take(count).forEachIndexed { index, entry ->
@@ -232,5 +233,6 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
                 SpotlightTheme.color(if (error != null && index == 0) 0xFFFFB4A9 else 0xFF9DADC3))
         }
         catalogHints(graphics, font, width, height, "↑↓ Choose · Tab Next control · Enter Choose filter / Start · $primaryModifierLabel+Enter Start · Esc Back")
+        menuEnd(graphics)
     }
 }

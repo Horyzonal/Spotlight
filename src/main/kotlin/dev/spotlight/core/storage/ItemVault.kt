@@ -31,6 +31,7 @@ class ItemVault(val directory: Path) {
     }
     fun snapshot(): CompoundTag = state.copy()
     fun revision(): Long = state.getLongOr("Revision", 0)
+    fun sectionKeys(key: String): Set<String> = state.getCompoundOrEmpty(key).keySet().toSet()
     fun mutate(edit: (CompoundTag) -> Unit) {
         val next = state.copy()
         edit(next)

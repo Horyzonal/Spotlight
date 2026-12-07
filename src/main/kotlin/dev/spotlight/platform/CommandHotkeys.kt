@@ -21,6 +21,25 @@ internal object CommandHotkeys {
     private val modifiers = mapOf("CTRL" to listOf("LCONTROL", "RCONTROL"), "ALT" to listOf("LALT", "RALT"),
         "SHIFT" to listOf("LSHIFT", "RSHIFT"), "SUPER" to listOf("LGUI", "RGUI"))
 
+    private val kpRegex = Regex("^KP_([0-9])$")
+    private class Binding(val id: String, val code: Int?, val mods: Set<String>)
+    private var compiledRevision = -1
+    private var compiled = emptyList<Binding>()
+    private fun bindings(): List<Binding> {
+        val settings = Spotlight.settings()
+        if (settings.hotkeyRevision != compiledRevision) {
+            compiledRevision = settings.hotkeyRevision
+            compiled = settings.hotkeysView.map { (id, chord) ->
+                val parts = chord.split('+')
+                val key = names[parts.last()] ?: parts.last().replace(kpRegex, "NUMPAD$1")
+                val code = codes[key] ?: specialCodes[parts.last()]
+                if (code == null && warned.add(chord)) notifySpotlight("Unsupported platform hotkey: $chord")
+                Binding(id, code, parts.dropLast(1).toSet())
+            }
+        }
+        return compiled
+    }
+
     fun tick() {
         val client = Minecraft.getInstance()
         fun down(name: String) = codes[name]?.let(InputConstants::isKeyDown) == true
@@ -28,13 +47,7 @@ internal object CommandHotkeys {
         // On macOS Cmd is the primary modifier: treat it as CTRL so one binding works with Cmd or Ctrl.
         val activeModifiers = if (InputQuirks.REPLACE_CTRL_KEY_WITH_CMD_KEY && "SUPER" in rawModifiers)
             rawModifiers - "SUPER" + "CTRL" else rawModifiers
-        val pressed = Spotlight.settings().hotkeys.filterValues { chord ->
-            val parts = chord.split('+')
-            val key = names[parts.last()] ?: parts.last().replace(Regex("^KP_([0-9])$"), "NUMPAD$1")
-            val code = codes[key] ?: specialCodes[parts.last()]
-            if (code == null && warned.add(chord)) notifySpotlight("Unsupported platform hotkey: $chord")
-            parts.dropLast(1).toSet() == activeModifiers && code?.let(InputConstants::isKeyDown) == true
-        }.keys
+        val pressed = bindings().filter { it.mods == activeModifiers && it.code?.let(InputConstants::isKeyDown) == true }.mapTo(mutableSetOf()) { it.id }
         val newlyPressed = pressed - held
         held = pressed
         if (!client.isWindowActive || client.gui.screen() != null || client.gui.overlay() != null || client.player == null) return

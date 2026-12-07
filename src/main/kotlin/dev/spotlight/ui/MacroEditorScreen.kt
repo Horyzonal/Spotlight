@@ -5,6 +5,7 @@ import dev.spotlight.core.Macro
 import dev.spotlight.core.MacroCompletion
 import dev.spotlight.core.MacroTemplates
 import dev.spotlight.platform.MacroRuntime
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.MultilineTextField
@@ -66,7 +67,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
         editor.setCharacterLimit(32768)
         editor.value = template
         editor.setValueListener { template = it; validate() }
-        
+
         cursorState = CursorMirror(font, panelWidth - 8)
         cursorState.setCharacterLimit(32768)
         cursorState.setValue(template)
@@ -112,6 +113,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
         if (error != null) return
         try {
             MacroRuntime.store().put(Macro(macro?.id ?: UUID.randomUUID().toString(), name.trim(), template))
+            notifySpotlight("Saved macro ${name.trim()}")
             onClose()
         } catch (failure: Exception) { error = failure.message ?: failure.javaClass.simpleName }
     }
@@ -119,7 +121,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
     private fun delete() {
         val saved = macro ?: return
         minecraft.gui.setScreen(ConfirmSpotlightScreen(this, "Delete ${saved.name}?", "This removes the saved macro. This cannot be undone.") {
-            try { MacroRuntime.store().remove(saved.id); onClose() }
+            try { MacroRuntime.store().remove(saved.id); notifySpotlight("Deleted macro ${saved.name}"); onClose() }
             catch (failure: Exception) { error = failure.message ?: failure.javaClass.simpleName }
         })
     }
@@ -136,7 +138,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
 
     private fun updateCompletionRows() {
         val options = completion?.options.orEmpty()
-        
+
         val bottom = (height - 59).coerceAtLeast(4)
         visibleRows = minOf(8, ((bottom - 4 - 32) / rowHeight).coerceAtLeast(0), options.size)
         first = first.coerceIn(0, (options.size - visibleRows).coerceAtLeast(0))
@@ -167,7 +169,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
         setFocused(editor)
         editor.value = edit.text
         cursorState.setValue(edit.text)
-        
+
         val leftKey = KeyEvent(InputConstants.KEY_LEFT, 0, 0)
         repeat(edit.text.length - edit.cursor) { editor.keyPressed(leftKey); cursorState.keyPressed(leftKey) }
         tracking = true
@@ -206,7 +208,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
     }
 
     override fun mouseDragged(event: MouseButtonEvent, deltaX: Double, deltaY: Double): Boolean {
-        
+
         if (editor.isFocused && event.button() == InputConstants.MOUSE_BUTTON_LEFT && !scrollbarDrag) trackMouse(event, false, true)
         val handled = super.mouseDragged(event, deltaX, deltaY)
         refreshCompletion()
@@ -274,7 +276,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
         if (primaryModifier(event) && event.hasShiftDown() && !event.hasAltDown() && event.key() == InputConstants.KEY_D) { delete(); return true }
         if (event.isConfirmation && primaryModifier(event) && !event.hasAltDown() && !event.hasShiftDown()) { save(); return true }
         if (editor.isFocused) {
-            
+
             when {
                 event.isCopy -> Unit
                 event.isCut -> cursorState.insertText("")
@@ -308,6 +310,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
     override fun onClose() { minecraft.gui.setScreen(parent) }
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         graphics.themeText(font, catalogText("Macro name"), left, 17, SpotlightTheme.color(0xFFF2F5FC))
         graphics.themeText(font, catalogClip(font, error ?: "Command template · one command; line breaks rejected", panelWidth), left, 54,
                     if (error != null) SpotlightTheme.color(0xFFFFB4A9) else SpotlightTheme.color(0xFF9DADC3))
@@ -337,5 +340,6 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
                 popupX + 6, bottom - 12, SpotlightTheme.color(0xFF9DADC3))
             graphics.disableScissor()
         }
+        menuEnd(graphics)
     }
 }

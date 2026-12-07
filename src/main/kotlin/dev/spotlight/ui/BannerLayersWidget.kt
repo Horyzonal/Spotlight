@@ -125,7 +125,9 @@ internal class BannerLayersWidget(
             val font = Minecraft.getInstance().font
             if (selected == index) graphics.outline(x, y, width, height, SpotlightTheme.color(0xFF81B8FF))
             graphics.themeText(font, "↕", x + 3, y + 11, SpotlightTheme.color(0xFFF2F5FC))
-            graphics.bannerPattern(flag, base, cumulative, x + 16, y + 2, x + 30, y + 30)
+            graphics.enableScissor(x + 14, y - 6, x + 32, bottom)
+            graphics.bannerPattern(flag, base, cumulative, x + 16, y + 6, x + 30, y + 30)
+            graphics.disableScissor()
             graphics.themeText(font, catalogClip(font, "${index + 1}. ${layers[index].description().string}", (width - 58).coerceAtLeast(1)), x + 34, y + 11, SpotlightTheme.color(0xFFF2F5FC))
             graphics.themeText(font, "×", right - 14, y + 11, SpotlightTheme.color(0xFFF2F5FC))
             if (isHovered && mouseX >= right - 20) graphics.setTooltipForNextFrame(catalogText("Remove layer ${index + 1}"), mouseX, mouseY)

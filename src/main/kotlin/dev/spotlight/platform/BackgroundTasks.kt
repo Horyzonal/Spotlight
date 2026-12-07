@@ -12,22 +12,24 @@ internal object BackgroundTasks {
 
     fun register(title: String, detail: String, tick: () -> Boolean, cancel: () -> Unit = {}): Long {
         val world = requireNotNull(Minecraft.getInstance().level) { "Join a world first" }
-        val id = ++nextId
-        jobs[id] = Job(Task(id, title, detail), world, tick, cancel)
-        return id
+        synchronized(jobs) {
+            val id = ++nextId
+            jobs[id] = Job(Task(id, title, detail), world, tick, cancel)
+            return id
+        }
     }
 
-    fun snapshot(): List<Task> = jobs.values.map { it.task }
-    fun update(id: Long, detail: String) { jobs[id]?.let { it.task = it.task.copy(detail = detail) } }
+    fun snapshot(): List<Task> = synchronized(jobs) { jobs.values.map { it.task } }
+    fun update(id: Long, detail: String) { synchronized(jobs) { jobs[id]?.let { it.task = it.task.copy(detail = detail) } } }
     fun stop(id: Long) {
-        val job = jobs.remove(id) ?: return
+        val job = synchronized(jobs) { jobs.remove(id) } ?: return
         try { job.cancel() } catch (error: Exception) { logger.error("Cannot stop Spotlight task ${job.task.title}", error) }
     }
-    fun stopAll() { jobs.keys.toList().forEach(::stop) }
+    fun stopAll() { synchronized(jobs) { jobs.keys.toList() }.forEach(::stop) }
     fun tick() {
         val world = Minecraft.getInstance().level
-        jobs.keys.toList().forEach { id ->
-            val job = jobs[id] ?: return@forEach
+        synchronized(jobs) { jobs.keys.toList() }.forEach { id ->
+            val job = synchronized(jobs) { jobs[id] } ?: return@forEach
             if (world !== job.world) { stop(id); return@forEach }
             try {
                 if (job.tick()) stop(id)

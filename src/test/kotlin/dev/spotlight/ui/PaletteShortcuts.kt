@@ -5,7 +5,7 @@ import net.minecraft.client.input.KeyEvent
 
 object PaletteShortcutsCheck {
     @JvmStatic fun main(args: Array<String>) {
-        check(paletteShortcut(InputConstants.KEY_A, true, false, false, false) == null) 
+        check(paletteShortcut(InputConstants.KEY_A, true, false, false, false) == null)
         check(paletteShortcut(InputConstants.KEY_A, true, true, false, false) == PaletteShortcut.ALIAS)
         check(paletteShortcut(InputConstants.KEY_H, true, true, false, false) == PaletteShortcut.HOTKEY)
         check(paletteShortcut(InputConstants.KEY_A, false, true, false, false) == null)
@@ -13,14 +13,14 @@ object PaletteShortcutsCheck {
         check(paletteShortcut(InputConstants.KEY_E, true, false, false, true) == PaletteShortcut.EDIT)
         check(paletteShortcut(InputConstants.KEY_DELETE, false, false, false, false) == null)
         check(paletteShortcut(InputConstants.KEY_DELETE, false, false, false, true) == null)
-        check(paletteShortcut(InputConstants.KEY_BACKSPACE, true, false, false, true) == null) 
+        check(paletteShortcut(InputConstants.KEY_BACKSPACE, true, false, false, true) == null)
         check(paletteShortcut(InputConstants.KEY_D, true, true, false, true) == PaletteShortcut.DELETE)
         check(paletteShortcut(InputConstants.KEY_D, true, true, false, false) == null)
         check(paletteShortcut(InputConstants.KEY_D, true, false, false, true) == null)
         check(paletteShortcut(InputConstants.KEY_D, false, true, false, true) == null)
         check(paletteShortcut(InputConstants.KEY_D, true, true, true, true) == null)
-        check(paletteShortcut(InputConstants.KEY_TAB, false, false, false, true) == null) 
-        for (reverse in listOf(false, true)) check(paletteShortcut(InputConstants.KEY_TAB, true, reverse, false, false) == PaletteShortcut.CYCLE_TABS)
+        check(paletteShortcut(InputConstants.KEY_TAB, false, false, false, true) == null)
+        for (reverse in listOf(false, true)) check(paletteShortcut(InputConstants.KEY_TAB, true, reverse, false, false) == null)
         check(paletteShortcut(InputConstants.KEY_K, true, false, true, false) == null)
         check(paletteShortcut(InputConstants.KEY_F1, false, false, false, false) == PaletteShortcut.MENU)
         check(paletteShortcut(InputConstants.KEY_3, true, false, false, false) == PaletteShortcut.MACROS)
@@ -34,7 +34,7 @@ object PaletteShortcutsCheck {
         check(slashCommandName("/minecraft:give\t@s") == "minecraft:give")
         check(slashCommandName("/") == null)
         check(slashCommandName("give") == null)
-        
+
         for (modifier in listOf(1024, 2048)) check(primaryModifier(KeyEvent(0, 0, modifier)) == macShortcuts)
         for (modifier in listOf(64, 128)) check(primaryModifier(KeyEvent(0, 0, modifier)) != macShortcuts)
         check(!primaryModifier(KeyEvent(0, 0, 0)))

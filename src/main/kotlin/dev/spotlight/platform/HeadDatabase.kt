@@ -172,8 +172,8 @@ object HeadDatabase {
                 net.minecraft.world.entity.EquipmentSlot.entries.map { entity.getItemBySlot(it) }
             }
         val observed = stacks.filter { !it.isEmpty && (it.`is`(Items.PLAYER_HEAD) || vanilla.contains(it.item)) }
-            .map { it.copy().apply { count = 1 } }.map(ClientItemStorage::encode).distinct()
-            .mapIndexed { index, raw -> Head("visible:$index", ClientItemStorage.decode(raw).hoverName.string, "Visible inventory / equipment", listOf("loaded", "head"), raw) }
+            .map { it.copy().apply { count = 1 } }.map { it to ClientItemStorage.encode(it) }.distinctBy { it.second }
+            .mapIndexed { index, (stack, raw) -> Head("visible:$index", stack.hoverName.string, "Visible inventory / equipment", listOf("loaded", "head"), raw) }
         return online + observed
     }
     fun search(query: String, entries: List<Head>, cancelled: () -> Boolean = { false }): List<Head> {
@@ -246,7 +246,7 @@ object HeadDatabase {
     }
     fun exportHead(head: Head, filename: String) = files.exportNbt(filename, head.raw)
     fun give(head: Head) = ClientItemStorage.give(listOf(head.raw))
-    private var pending: CompletableFuture<GameProfile>? = null
+    @Volatile private var pending: CompletableFuture<GameProfile>? = null
     fun resolve(value: String): CompletableFuture<GameProfile> {
         check(client.isSameThread) { "Client thread required" }
         requireNotNull(client.connection) { "Join a world first" }
@@ -258,8 +258,9 @@ object HeadDatabase {
         val resolver = client.services().profileResolver()
         val unresolved = if (value.contains('-')) ResolvableProfile.createUnresolved(UUID.fromString(value)) else ResolvableProfile.createUnresolved(value)
 
-        val request = unresolved.resolveProfile(resolver)
-                pending = request
-                return request.thenApply { it }.orTimeout(5, TimeUnit.SECONDS)
+        // Timeout must complete the future stored in pending, else isDone stays false and locks out lookups forever.
+        val request = unresolved.resolveProfile(resolver).thenApply { it }.orTimeout(5, TimeUnit.SECONDS)
+        pending = request
+        return request.whenComplete { _, _ -> if (pending === request) pending = null }
     }
 }

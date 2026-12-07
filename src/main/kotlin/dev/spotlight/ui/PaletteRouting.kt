@@ -8,7 +8,7 @@ internal data class GiveArguments(val target: String, val item: String, val coun
 internal fun parseGive(text: String): GiveArguments? {
     if (!text.startsWith("/give") || (text.length > 5 && !text[5].isWhitespace())) return null
     val rest = text.removePrefix("/give").trimStart()
-    if (rest.isEmpty()) return GiveArguments("@s", "", "1")
+    if (rest.isEmpty()) return GiveArguments("@s", "", "")
     var depth = 0
     var quote: Char? = null
     var escaped = false
@@ -27,15 +27,15 @@ internal fun parseGive(text: String): GiveArguments? {
         }
     }
     if (start < rest.length) tokens += rest.substring(start)
-    
+
     val explicit = tokens.firstOrNull()?.startsWith('@') == true ||
         (tokens.size >= 2 && !tokens[1].matches(Regex("[+-]?[0-9]+")))
     val target = if (explicit) tokens.first() else "@s"
     val args = if (explicit) tokens.drop(1) else tokens
     if (depth != 0 || quote != null || args.size > 2) return null
-    
+
     if (args.firstOrNull()?.any { it in "[{" } == true) return null
-    return GiveArguments(target, args.getOrNull(0).orEmpty(), args.getOrNull(1) ?: "1")
+    return GiveArguments(target, args.getOrNull(0).orEmpty(), args.getOrNull(1).orEmpty())
 }
 
 internal data class PaletteState(
@@ -56,7 +56,7 @@ internal class PaletteFlow {
         push(state.copy(
             stage = if (state.commandId == null && state.give == null) PaletteStage.ACTIONS else if (needsQuantity) PaletteStage.QUANTITY else state.stage,
             itemId = id,
-            query = if (needsQuantity && (state.commandId != null || state.give != null)) state.give?.count ?: "1" else "",
+            query = if (needsQuantity && (state.commandId != null || state.give != null)) state.give?.count.orEmpty() else "",
         ))
     }
 
@@ -65,7 +65,7 @@ internal class PaletteFlow {
         push(state.copy(
             stage = if (needsItem && state.itemId == null) PaletteStage.ITEMS else if (needsQuantity) PaletteStage.QUANTITY else state.stage,
             commandId = id,
-            query = if (needsQuantity && state.itemId != null) "1" else "",
+            query = "",
         ))
     }
 

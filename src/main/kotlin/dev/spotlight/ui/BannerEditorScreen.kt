@@ -1,6 +1,9 @@
 package dev.spotlight.ui
 
+import dev.spotlight.platform.BannerStore
 import dev.spotlight.platform.CreativeBanner
+import dev.spotlight.platform.formatChatTime
+import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractContainerWidget
 import net.minecraft.client.gui.components.AbstractWidget
@@ -31,10 +34,11 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
     private val layers = mutableListOf<BannerPatternLayers.Layer>()
     private var base = DyeColor.WHITE
     private var dye = DyeColor.WHITE
-    private var query = ""
-    private var notice = "Click a pattern to add · first layer bottom, last top. Draft stays here until closed."
+    private var notice = "Click a pattern to add · first layer bottom, last top."
+    private var importOpen = false
+    private var historyOpen = false
+    private val store by lazy { BannerStore(FabricLoader.getInstance().configDir.resolve("spotlight-banners.dat")) }
     private val baseIcons by lazy { DyeColor.entries.associateWith { CreativeBanner.createBanner(it, emptyList()) } }
-    
     private val dyeIcons by lazy { DyeColor.entries.associateWith { ItemStack(Items.DYE.pick(it)) } }
     private val rows = mutableListOf<List<AbstractWidget>>()
     private lateinit var patternGrid: BannerPatternGrid
@@ -51,6 +55,8 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         if (!loaded) {
             loaded = true
             try {
+                base = store.draft.base
+                layers += store.draft.layers
                 val registry = minecraft.connection?.registryAccess()?.lookup(Registries.BANNER_PATTERN)?.orElse(null)
                     ?: error("Banner pattern registry unavailable; join a world and reopen editor")
                 patterns = registry.listElements().toList().sortedBy { it.key().identifier().toString() }
@@ -61,46 +67,95 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         }
         rows.clear()
         val flag = BannerFlagModel(minecraft.entityModels.bakeLayer(ModelLayers.STANDING_BANNER_FLAG))
-        rows += listOf(ColorPicker("Base color", baseIcons, { base }) { base = it; refresh() })
-        rows += listOf(ColorPicker("Next layer color", dyeIcons, { dye }) { dye = it; refresh() })
-        val search = SpotlightEditBox(font, 0, 0, 100, 20, catalogText("Search registry patterns"))
-        search.setMaxLength(256)
-        search.value = query
-        search.setHint(catalogText("Search pattern names / registry keys"))
-        search.setResponder { query = it; refresh() }
-        rows += listOf(search)
+        rows += listOf(
+            ColorPicker("Base", baseIcons, { base }) { base = it; store.saveDraft(base, layers.toList()); refresh() },
+            ColorPicker("Layer", dyeIcons, { dye }) { dye = it; refresh() },
+        )
+        rows += listOf(
+            catalogButton(if (importOpen) "Hide import" else "Import", 0, 0, 100) {
+                importOpen = !importOpen; historyOpen = false; rebuildWidgets()
+            },
+            catalogButton("Reset", 0, 0, 100) {
+                base = DyeColor.WHITE; dye = DyeColor.WHITE; layers.clear()
+                notice = "Draft reset"; store.saveDraft(base, layers.toList()); refresh()
+            },
+            catalogButton(if (historyOpen) "Hide history" else "History", 0, 0, 100) {
+                historyOpen = !historyOpen; importOpen = false; rebuildWidgets()
+            },
+        )
+        if (historyOpen) {
+            val entries = store.history.reversed()
+            if (entries.isEmpty()) {
+                rows += listOf(catalogDetails(0, 0, 100, 20, catalogText("No saved banners yet"), font))
+            } else {
+                entries.forEach { entry ->
+                    val preview = object : AbstractWidget(0, 0, 28, 36, catalogText("History preview")) {
+                        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+                            g.enableScissor(x, y - 6, right, bottom)
+                            g.bannerPattern(flag, entry.base, BannerPatternLayers(entry.layers), x + 2, y + 6, x + 26, y + 34)
+                            g.disableScissor()
+                        }
+                        override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
+                    }
+                    rows += listOf(preview, catalogButton("${if (entry.shield) "Shield" else "Banner"} · ${entry.layers.size}L · ${formatChatTime(entry.timestamp)}", 0, 0, 100) {
+                        base = entry.base; layers.clear(); layers += entry.layers
+                        notice = "Loaded from history"; store.saveDraft(base, layers.toList()); refresh()
+                    })
+                }
+                rows += listOf(catalogButton("Clear history", 0, 0, 100) {
+                    store.clearHistory(); notice = "History cleared"; rebuildWidgets()
+                })
+            }
+        }
+        if (importOpen) {
+            val items = CreativeBanner.inventoryBanners()
+            if (items.isEmpty()) {
+                rows += listOf(catalogDetails(0, 0, 100, 20, catalogText("No banners or shields in inventory"), font))
+            } else {
+                val icons = items.map { stack ->
+                    object : AbstractWidget(0, 0, 20, 20, stack.hoverName) {
+                        init { setTooltip(Tooltip.create(stack.hoverName)) }
+                        override fun onClick(event: MouseButtonEvent, doubleClick: Boolean) { import(stack) }
+                        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+                            g.item(stack, x + 2, y + 2)
+                            if (isHoveredOrFocused) g.outline(x, y, width, height, SpotlightTheme.color(0xFFF2F5FC))
+                        }
+                        override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
+                    }
+                }
+                rows += listOf(InventoryRow(icons))
+            }
+        }
         patternGrid = BannerPatternGrid(flag) { pattern ->
             if (failure == null && layers.size < CreativeBanner.MAX_LAYERS) {
                 layers += BannerPatternLayers.Layer(pattern, dye)
-                notice = ""
-                refresh()
+                notice = ""; store.saveDraft(base, layers.toList()); refresh()
             }
         }
-        val preview = object : AbstractWidget(0, 0, 100, 180, catalogText("Current banner draft")) {
+        val preview = object : AbstractWidget(0, 0, 100, 120, catalogText("Current banner draft")) {
             override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-                graphics.enableScissor(x, y, right, bottom)
-                graphics.themeText(font, catalogClip(font, "Current draft", width), x + 4, y + 4, SpotlightTheme.color(0xFFF2F5FC))
-                val bannerWidth = minOf(64, (width - 12).coerceAtLeast(0), ((height - 24) / 2).coerceAtLeast(0))
-                if (bannerWidth > 0) graphics.bannerPattern(flag, base, BannerPatternLayers(layers.toList()),
-                    x + (width - bannerWidth) / 2, y + 20, x + (width + bannerWidth) / 2, y + 20 + bannerWidth * 2)
+                graphics.enableScissor(x, y - 8, right, bottom)
+                graphics.themeText(font, catalogClip(font, "Draft", width), x + 4, y + 2, SpotlightTheme.color(0xFFF2F5FC))
+                val bw = minOf(48, (width - 8).coerceAtLeast(0), ((height - 16) / 2).coerceAtLeast(0))
+                if (bw > 0) graphics.bannerPattern(flag, base, BannerPatternLayers(layers.toList()),
+                    x + (width - bw) / 2, y + 14, x + (width + bw) / 2, y + 14 + bw * 2)
                 graphics.disableScissor()
             }
             override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
         }
         rows += listOf(patternGrid, preview)
-        layerList = BannerLayersWidget(flag, layers) { notice = ""; refresh() }
+        layerList = BannerLayersWidget(flag, layers) { notice = ""; store.saveDraft(base, layers.toList()); refresh() }
         rows += listOf(layerList)
-        status = catalogDetails(0, 0, 100, 42, catalogText(notice), font)
-        rows += listOf(status)
+        status = catalogDetails(0, 0, 100, 28, catalogText(notice), font)
         giveBanner = catalogButton("Give banner", 0, 0, 100) { give(false) }
         giveShield = catalogButton("Give shield", 0, 0, 100) { give(true) }
-        rows += listOf(giveBanner, giveShield)
+        store.saveDraft(base, layers.toList())
+        rows += listOf(status, giveBanner, giveShield)
         rows += listOf(catalogButton("Close", 0, 0, 100) { onClose() })
         form = addRenderableWidget(Form())
         repositionElements()
         refresh()
         setInitialFocus(form)
-        form.setFocused(search)
     }
 
     override fun repositionElements() {
@@ -123,39 +178,70 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         try {
             check(unavailableReason() == null) { unavailableReason().orEmpty() }
             if (shield) CreativeBanner.giveShield(base, layers.toList()) else CreativeBanner.giveBanner(base, layers.toList())
+            store.addHistory(base, layers.toList(), shield)
             notice = if (shield) "Shield give requested" else "Banner give requested"
+            dev.spotlight.platform.notifySpotlight(notice)
         } catch (error: Exception) {
             notice = "Give failed: ${error.message ?: error.javaClass.simpleName}"
         }
         refresh()
     }
 
-    private fun filtered() = patterns.filter { pattern ->
-        val text = "${pattern.key().identifier()} ${BannerPatternLayers.Layer(pattern, dye).description().string}".lowercase()
-        var index = 0
-        query.lowercase().all { character ->
-            val found = text.indexOf(character, index)
-            if (found < 0) false else { index = found + 1; true }
+    private fun import(stack: ItemStack) {
+        try {
+            base = CreativeBanner.baseColor(stack)
+            layers.clear()
+            layers += CreativeBanner.patterns(stack)
+            notice = "Imported ${stack.hoverName.string}: ${layers.size} layers"
+            store.saveDraft(base, layers.toList())
+        } catch (error: Exception) {
+            notice = "Import failed: ${error.message ?: error.javaClass.simpleName}"
         }
+        refresh()
     }
 
     private fun refresh() {
         if (!::status.isInitialized) return
-        val matches = filtered()
-        patternGrid.configure(matches, base, dye, failure == null && layers.size < CreativeBanner.MAX_LAYERS)
+        patternGrid.configure(patterns, base, dye, layers.toList(), failure == null && layers.size < CreativeBanner.MAX_LAYERS)
         layerList.configure(base)
         val reason = unavailableReason()
         giveBanner.active = reason == null
         giveShield.active = reason == null
-        val message = listOfNotNull(reason, "${matches.size}/${patterns.size} patterns · ${layers.size}/${CreativeBanner.MAX_LAYERS} layers", notice.takeIf { it.isNotEmpty() }).joinToString("\n")
+        val message = listOfNotNull(reason, "${layers.size}/${CreativeBanner.MAX_LAYERS} layers", notice.takeIf { it.isNotEmpty() }).joinToString("\n")
         if (status.message.string != message) status.message = catalogText(message)
     }
 
     override fun tick() { refresh() }
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         super.extractRenderState(graphics, mouseX, mouseY, delta)
         graphics.themeText(font, catalogClip(font, failure ?: title.string, (width - 24).coerceAtLeast(1)), 12, 12, SpotlightTheme.color(0xFFF2F5FC))
+        menuEnd(graphics)
+    }
+
+    private inner class InventoryRow(private val icons: List<AbstractWidget>) : AbstractContainerWidget(0, 0, 100, 24, catalogText("Inventory banners and shields; click to import"), defaultSettings(6)) {
+        override fun children(): List<AbstractWidget> = icons
+        override fun contentHeight() = height
+        override fun scrollRate() = 0.0
+        private fun layout() {
+            val cell = 22
+            icons.forEachIndexed { index, icon -> icon.setRectangle(cell, cell, x + index * cell, y + 2) }
+        }
+        override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
+            layout()
+            return event.button() == 1 && isMouseOver(event.x(), event.y()) && super.mouseClicked(event, doubleClick)
+        }
+        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+            layout()
+            g.enableScissor(x, y, right, bottom)
+            val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
+            icons.filter { it.right > x && it.x < right }.forEach { it.extractRenderState(g, if (inside) mouseX else -1, if (inside) mouseY else -1, delta) }
+            g.disableScissor()
+        }
+        override fun updateWidgetNarration(output: NarrationElementOutput) {
+            (focused as? AbstractWidget)?.updateNarration(output) ?: defaultButtonNarrationText(output)
+        }
     }
 
     private inner class ColorPicker(
@@ -163,12 +249,12 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         icons: Map<DyeColor, ItemStack>,
         private val current: () -> DyeColor,
         private val choose: (DyeColor) -> Unit,
-    ) : AbstractContainerWidget(0, 0, 100, 56, catalogText("$label; arrows choose color")) {
+    ) : AbstractContainerWidget(0, 0, 100, 40, catalogText("$label color; arrows choose")) {
         private val swatches = DyeColor.entries.map { color -> Swatch(color, icons.getValue(color)) }
-        private fun columns() = if (width >= 16 * 20) 16 else 8
+        private fun columns() = if (width >= 16 * 18) 16 else 8
         private fun layoutSwatches() {
             val columns = columns()
-            swatches.forEachIndexed { index, swatch -> swatch.setRectangle(20, 20, x + index % columns * 20, y + 14 + index / columns * 20) }
+            swatches.forEachIndexed { index, swatch -> swatch.setRectangle(18, 18, x + index % columns * 18, y + 12 + index / columns * 18) }
         }
         override fun children(): List<AbstractWidget> = swatches
         override fun contentHeight() = height
@@ -193,14 +279,14 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
             layoutSwatches()
             graphics.enableScissor(x, y, right, bottom)
-            graphics.themeText(font, message.string.substringBefore(';'), x, y + 2, SpotlightTheme.color(0xFFF2F5FC))
+            graphics.themeText(font, message.string.substringBefore(';'), x, y + 1, SpotlightTheme.color(0xFFF2F5FC))
             swatches.forEach { it.extractRenderState(graphics, mouseX, mouseY, delta) }
             graphics.disableScissor()
         }
         override fun updateWidgetNarration(output: NarrationElementOutput) {
             (focused as? AbstractWidget)?.updateNarration(output) ?: defaultButtonNarrationText(output)
         }
-        private inner class Swatch(val color: DyeColor, private val stack: ItemStack) : AbstractWidget(0, 0, 20, 20, stack.hoverName) {
+        private inner class Swatch(val color: DyeColor, private val stack: ItemStack) : AbstractWidget(0, 0, 18, 18, stack.hoverName) {
             init { setTooltip(Tooltip.create(message)) }
             override fun onClick(event: MouseButtonEvent, doubleClick: Boolean) { choose(color) }
             override fun keyPressed(event: KeyEvent): Boolean {
@@ -209,7 +295,7 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
                 return true
             }
             override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-                graphics.item(stack, x + 2, y + 2)
+                graphics.item(stack, x + 1, y + 1)
                 if (current() == color || isHoveredOrFocused) graphics.outline(x, y, width, height,
                     SpotlightTheme.color(if (current() == color) 0xFF81B8FF else 0xFFF2F5FC))
             }
@@ -260,9 +346,9 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             return super.mouseScrolled(mouseX, mouseY, horizontal, vertical)
         }
         override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-            graphics.enableScissor(x, y, right, bottom)
+            graphics.enableScissor(x, y - 10, right, bottom)
             val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
-            children().filter { it.bottom > y && it.y < bottom }.forEach {
+            children().filter { it.bottom > y - 10 && it.y < bottom }.forEach {
                 it.extractRenderState(graphics, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
             }
             graphics.disableScissor()

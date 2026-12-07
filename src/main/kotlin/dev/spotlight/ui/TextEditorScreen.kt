@@ -7,6 +7,7 @@ import dev.spotlight.core.TextFormatter
 import dev.spotlight.core.TextMode
 import dev.spotlight.core.TextStyle
 import dev.spotlight.platform.CreativeText
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractContainerWidget
 import net.minecraft.client.gui.components.AbstractWidget
@@ -47,6 +48,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
     private val clears = mutableListOf<Button>()
     private data class Row(val label: String, val widgets: List<AbstractWidget>, val height: Int)
     private val rows = mutableListOf<Row>()
+    private var availabilityKey: List<Any?>? = null
 
     override fun isPauseScreen() = false
     override fun onClose() { minecraft.gui.setScreen(parent) }
@@ -57,6 +59,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
         copies.clear()
         applies.clear()
         clears.clear()
+        availabilityKey = null
 
         editor = MultiLineEditBox.builder().setX(0).setY(0)
             .setTextShadow(SpotlightTheme.textShadow())
@@ -125,7 +128,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
         formatField.setResponder { custom = it; changed() }
         formatField.setTooltip(Tooltip.create(catalogText("Per colored run: {text}, {color} = RRGGBB, {hex} = #RRGGBB. Custom output does not include style toggles.")))
         rows += Row("Custom format · {color} has no # · styles omitted", listOf(formatField), 20)
-        
+
         preview = FittingMultiLineTextWidget(0, 0, 100, 72, Component.empty(), font)
         rows += Row("Live preview · actual Minecraft colors and styles", listOf(preview), 72)
         status = catalogDetails(0, 0, 100, 60, Component.empty(), font)
@@ -209,6 +212,9 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
 
     private fun updateAvailability() {
         val reason = itemReason()
+        val key = listOf(reason, formatted != null, validation, notice)
+        if (key == availabilityKey) return
+        availabilityKey = key
         copies.forEach { it.active = formatted != null }
         applies.forEach {
             it.active = reason == null && formatted != null
@@ -226,7 +232,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
     }
 
     private fun perform(success: String, action: () -> Unit) {
-        notice = try { action(); success } catch (failure: Exception) {
+        notice = try { action(); notifySpotlight(success); success } catch (failure: Exception) {
             "Failed: ${failure.message ?: failure.javaClass.simpleName}"
         }
         updateAvailability()
@@ -260,9 +266,11 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         super.extractRenderState(graphics, mouseX, mouseY, delta)
         graphics.themeText(font, title, form.x, 10, SpotlightTheme.color(0xFFF2F5FC))
         timeline.extractDragGhost(graphics, mouseX, mouseY)
+        menuEnd(graphics)
     }
 
     private inner class Form : AbstractContainerWidget(0, 28, 100, 100, catalogText("Text editor form"), defaultSettings(6)) {
@@ -324,7 +332,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
         }
 
         override fun mouseDragged(event: MouseButtonEvent, dx: Double, dy: Double): Boolean {
-            
+
             if (focused === timeline && isDragging) return timeline.mouseDragged(event, dx, dy)
             if (!isMouseOver(event.x(), event.y()) && !isOverScrollbar(event.x(), event.y())) return false
             return super.mouseDragged(event, dx, dy)

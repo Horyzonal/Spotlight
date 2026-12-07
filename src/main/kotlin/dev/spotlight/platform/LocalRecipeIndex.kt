@@ -32,7 +32,7 @@ internal object LocalRecipeIndex {
 
     fun packs(client: Minecraft): List<PackResources> = buildList {
         add(client.vanillaPackResources.fullResources())
-        
+
         for (mod in FabricLoader.getInstance().allMods.sortedBy { it.metadata.id }) {
             if (mod.metadata.id == "minecraft") continue
             for ((index, root) in mod.rootPaths.withIndex()) {
@@ -43,8 +43,13 @@ internal object LocalRecipeIndex {
         }
     }
 
-    fun load(packs: List<PackResources>): Loaded {
-        
+    private var cachedKey: List<String>? = null
+    private var cachedLoaded: Loaded? = null
+
+    @Synchronized fun load(packs: List<PackResources>): Loaded {
+        val key = packs.map { it.packId() }
+        if (key == cachedKey) return cachedLoaded!!
+
         val resources = MultiPackResourceManager(PackType.SERVER_DATA, packs)
         val unsupported = linkedMapOf<String, String>()
         fun <T : Any> copyRegistry(source: Registry<T>): MappedRegistry<T> {
@@ -52,7 +57,7 @@ internal object LocalRecipeIndex {
             for ((key, value) in source.entrySet()) {
                 val holder = copy.register(key, value, RegistrationInfo.BUILT_IN)
                 val original = source.get(key).orElseThrow()
-                
+
                 if (original.areComponentsBound()) holder.bindComponents(original.components())
             }
             val loader = TagLoader(TagLoader.ElementLookup.fromFrozenRegistry(copy),
@@ -66,7 +71,7 @@ internal object LocalRecipeIndex {
         }
         val copies = BuiltInRegistries.REGISTRY.map { copyRegistry(it) }
         val registries = RegistryAccess.ImmutableRegistryAccess(copies).freeze()
-        
+
         val defaults = VanillaRegistries.createWorldLookup()
         val lookup = HolderLookup.Provider.create(java.util.stream.Stream.concat(
             registries.listRegistries(), defaults.listRegistries().filter { registries.lookup(it.key()).isEmpty }))
@@ -81,7 +86,7 @@ internal object LocalRecipeIndex {
                 val bytes = resource.open().use { it.readNBytes(512 * 1024 + 1) }
                 require(bytes.size <= 512 * 1024) { "Recipe exceeds 512 KiB" }
                 val json = StrictJsonParser.parse(bytes.toString(Charsets.UTF_8).reader())
-                
+
                 require(!json.isJsonObject || !json.asJsonObject.has("fabric:load_conditions")) {
                     "Conditional local recipe needs Fabric reload context"
                 }
@@ -90,7 +95,10 @@ internal object LocalRecipeIndex {
                 unsupported["[C] $id"] = "Local JSON rejected (${resource.sourcePackId()}): ${exception.message}"
             }
         }
-        return Loaded(entries, registries, lookup, unsupported)
+        val loaded = Loaded(entries, registries, lookup, unsupported)
+        cachedKey = key
+        cachedLoaded = loaded
+        return loaded
     }
 
     fun decode(entry: Entry, loaded: Loaded) = net.minecraft.world.item.crafting.Recipe.DIRECT_CODEC
