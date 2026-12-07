@@ -6,6 +6,8 @@ import dev.spotlight.ui.themeText
 import dev.spotlight.ui.SpotlightTheme
 import dev.spotlight.ui.catalogText
 import dev.spotlight.ui.spotlightButton
+import dev.spotlight.ui.menuBegin
+import dev.spotlight.ui.menuEnd
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.Screen
 import dev.spotlight.ui.KeyEvent
@@ -14,10 +16,12 @@ import kotlin.math.roundToInt
 class DinoScreen(private val parent: Screen?) : Screen(catalogText("Dino Runner")) {
     private val game = DinoGame(System.nanoTime())
     private val controls = "Space / Up: jump · Hold Down: duck · P: pause / resume · R: restart · Esc: back"
+    private var controlLines = emptyList<net.minecraft.util.FormattedCharSequence>()
 
     override fun isPauseScreen() = false
 
     override fun init() {
+        controlLines = font.split(catalogText(controls), (width - 16).coerceAtLeast(1))
         game.setDucking(false)
         val buttonWidth = minOf(140, ((width - 24) / 2).coerceAtLeast(1))
         val left = (width - buttonWidth * 2 - 8) / 2
@@ -47,8 +51,13 @@ class DinoScreen(private val parent: Screen?) : Screen(catalogText("Dino Runner"
         return super.keyReleased(event.key(), event.scancode(), event.modifiers())
     }
 
-    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun renderBackground(graphics: GuiGraphics) {
+        super.renderBackground(graphics)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
+    }
+
+    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.render(graphics, mouseX, mouseY, delta)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), (height - 32).coerceAtLeast(1))
         val status = when {
@@ -59,7 +68,7 @@ class DinoScreen(private val parent: Screen?) : Screen(catalogText("Dino Runner"
         val header = font.split(catalogText("Dino Runner · Score: ${game.score}\n$status"), (width - 16).coerceAtLeast(1))
         header.forEachIndexed { i, line -> graphics.themeText(font, line, 8, 8 + i * font.lineHeight, SpotlightTheme.color(0xFFF2F5FC)) }
         val top = 16 + header.size * font.lineHeight
-        val hints = font.split(catalogText(controls), (width - 16).coerceAtLeast(1))
+        val hints = controlLines
         val bottom = height - 40 - hints.size * font.lineHeight
         hints.forEachIndexed { i, line -> graphics.themeText(font, line, 8, bottom + 4 + i * font.lineHeight, SpotlightTheme.color(0xFF9DADC3)) }
         val scale = minOf((width - 16) / DinoGame.WIDTH.toDouble(), (bottom - top) / DinoGame.HEIGHT.toDouble(), 2.0)
@@ -101,5 +110,6 @@ class DinoScreen(private val parent: Screen?) : Screen(catalogText("Dino Runner"
             graphics.disableScissor()
         } else graphics.themeText(font, catalogText("Enlarge window to show track"), 8, top, SpotlightTheme.color(0xFF9DADC3))
         graphics.disableScissor()
+        menuEnd(graphics)
     }
 }

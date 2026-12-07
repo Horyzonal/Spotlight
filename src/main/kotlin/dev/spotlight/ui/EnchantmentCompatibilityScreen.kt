@@ -127,6 +127,7 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
 
     override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         g.fill(0, 0, width, height, color(ThemeColor.SCREEN_BACKGROUND))
+        menuBegin(g)
         val left = search.x
         val available = search.width
         g.themeText(font, title, left, 8, color(ThemeColor.TEXT))
@@ -146,6 +147,7 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
         val count = "${grid.children().size}/${holders.size}"
         g.themeText(font, count, left + available - font.width(count), height - 20, color(ThemeColor.TEXT_MUTED))
         if (!held.isEmpty && mouseX in left + 3..left + 23 && mouseY in 25..49) g.setTooltipForNextFrame(font, held, mouseX, mouseY)
+        menuEnd(g)
     }
 
     private inner class CardGrid(x: Int, y: Int, width: Int, height: Int) : ScrollContainerWidget(

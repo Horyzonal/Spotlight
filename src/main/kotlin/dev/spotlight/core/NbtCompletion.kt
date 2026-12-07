@@ -19,7 +19,8 @@ object NbtCompletion {
     const val MAX_CANDIDATES = 128
 
     fun complete(text: String, start: Int, shape: NbtShape, cursor: Int = text.length, path: Boolean = false): List<NbtCandidate> {
-        if (text.length > MAX_INPUT || text.toByteArray(Charsets.UTF_8).size > MAX_INPUT || start !in 0..cursor || cursor > text.length) return emptyList()
+        // UTF-8 byte size is in [length, 3*length]; only materialize bytes near the limit (as RemoteHeads does).
+        if (text.length > MAX_INPUT || (text.length > MAX_INPUT / 3 && text.toByteArray(Charsets.UTF_8).size > MAX_INPUT) || start !in 0..cursor || cursor > text.length) return emptyList()
         return Parser(text, cursor).run(start, shape, path)
     }
 

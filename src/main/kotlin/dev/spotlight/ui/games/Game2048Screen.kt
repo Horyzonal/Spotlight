@@ -6,6 +6,8 @@ import dev.spotlight.ui.themeText
 import dev.spotlight.ui.SpotlightTheme
 import dev.spotlight.ui.spotlightButton
 import dev.spotlight.ui.catalogText
+import dev.spotlight.ui.menuBegin
+import dev.spotlight.ui.menuEnd
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.Screen
 import dev.spotlight.ui.KeyEvent
@@ -16,10 +18,12 @@ class Game2048Screen(private val parent: Screen?) : Screen(catalogText("2048")) 
     private val restartLabel = "Restart [R]"
     private val backLabel = "Back [Esc]"
     private val controls = "Arrows / WASD: slide · $restartLabel · $backLabel"
+    private var controlLines = emptyList<net.minecraft.util.FormattedCharSequence>()
 
     override fun isPauseScreen() = false
 
     override fun init() {
+        controlLines = font.split(catalogText(controls), (width - 16).coerceAtLeast(1))
         val buttonWidth = minOf(140, ((width - 24) / 2).coerceAtLeast(1))
         val left = (width - buttonWidth * 2 - 8) / 2
         addRenderableWidget(spotlightButton(restartLabel, left, height - 28, buttonWidth) { game.restart() })
@@ -43,8 +47,13 @@ class Game2048Screen(private val parent: Screen?) : Screen(catalogText("2048")) 
         return super.keyPressed(event.key(), event.scancode(), event.modifiers())
     }
 
-    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun renderBackground(graphics: GuiGraphics) {
+        super.renderBackground(graphics)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
+    }
+
+    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.render(graphics, mouseX, mouseY, delta)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), (height - 32).coerceAtLeast(1))
         val status = when {
@@ -55,7 +64,7 @@ class Game2048Screen(private val parent: Screen?) : Screen(catalogText("2048")) 
         val header = font.split(catalogText("2048 · Score: ${game.score}\n$status"), (width - 16).coerceAtLeast(1))
         header.forEachIndexed { i, line -> graphics.themeText(font, line, 8, 8 + i * font.lineHeight, SpotlightTheme.color(0xFFF2F5FC)) }
         val top = 16 + header.size * font.lineHeight
-        val hintHeight = font.split(catalogText(controls), (width - 16).coerceAtLeast(1)).size * font.lineHeight
+        val hintHeight = controlLines.size * font.lineHeight
         val bottom = height - 40 - hintHeight
         val cell = minOf((width - 16) / 4, (bottom - top) / 4, 76)
         if (cell >= 28) {
@@ -79,9 +88,10 @@ class Game2048Screen(private val parent: Screen?) : Screen(catalogText("2048")) 
             }
         } else graphics.themeText(font, catalogText("Enlarge window to show board"), 8, top, SpotlightTheme.color(0xFF9DADC3))
         graphics.disableScissor()
-        val hints = font.split(catalogText(controls), (width - 16).coerceAtLeast(1))
+        val hints = controlLines
                 hints.forEachIndexed { i, line ->
                     graphics.themeText(font, line, 8, height - 36 - (hints.size - i) * font.lineHeight, SpotlightTheme.color(0xFF9DADC3))
                 }
+        menuEnd(graphics)
     }
 }

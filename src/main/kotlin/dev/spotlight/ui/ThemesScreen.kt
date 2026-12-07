@@ -3,6 +3,7 @@ package dev.spotlight.ui
 import com.mojang.blaze3d.platform.InputConstants
 import dev.spotlight.core.ThemeColor
 import dev.spotlight.core.ThemeEntry
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.screens.Screen
@@ -72,6 +73,7 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
             offset = 0
             failed = false
             notice = "Imported ${entry.name} · not applied; select Apply to use it"
+            notifySpotlight(notice)
             minecraft!!.setScreen(this)
         }
 
@@ -86,6 +88,7 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
             check(report.warnings.isEmpty()) { report.warnings.joinToString("; ") }
             failed = false
             notice = "Applied ${entry.name} · no restart needed"
+            notifySpotlight(notice)
             rebuildWidgets()
         } catch (failure: Exception) { error(failure) }
     }
@@ -119,8 +122,13 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
         }
         return super.mouseScrolled(mouseX, mouseY, vertical)
     }
-    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun renderBackground(graphics: GuiGraphics) {
+        super.renderBackground(graphics)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
+    }
+
+    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.render(graphics, mouseX, mouseY, delta)
         graphics.themeText(font, title, left, 12, SpotlightTheme.color(0xFFF2F5FC))
         rows.forEachIndexed { index, row ->
@@ -141,5 +149,6 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
                 left + 14, previewY + 9, entry.config.color(ThemeColor.TEXT.defaultArgb), entry.config.textShadow())
         }
         graphics.themeText(font, catalogClip(font, if (results.isEmpty() && !failed) "No matching themes" else notice, panelWidth), left, height - 65, SpotlightTheme.color(if (failed) 0xFFFFB4A9 else 0xFF9DADC3))
+        menuEnd(graphics)
     }
 }
