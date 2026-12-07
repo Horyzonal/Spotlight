@@ -5,6 +5,7 @@ import dev.spotlight.core.Fuzzy
 import dev.spotlight.core.Entry
 import dev.spotlight.core.Macro
 import dev.spotlight.platform.MacroRuntime
+import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
@@ -75,16 +76,19 @@ class MacroListScreen(private val parent: SpotlightScreen) : Screen(catalogText(
     private fun delete() {
         val macro = chosen() ?: return
         minecraft.gui.setScreen(ConfirmSpotlightScreen(this, "Delete ${macro.name}?", "This removes the saved macro. This cannot be undone.") {
-            try { MacroRuntime.store().remove(macro.id); macros = MacroRuntime.store().list(); refresh() }
+            try { MacroRuntime.store().remove(macro.id); macros = MacroRuntime.store().list(); notifySpotlight("Deleted macro ${macro.name}"); refresh() }
             catch (failure: Exception) { error = failure.message ?: failure.javaClass.simpleName }
         })
     }
     private fun tab(index: Int) { if (index != 2) { minecraft.gui.setScreen(parent); parent.openMacroTab(index) } }
     override fun keyPressed(event: KeyEvent): Boolean {
         if (event.isEscape) { onClose(); return true }
+        if (event.key() == InputConstants.KEY_TAB && !event.hasAltDown()) {
+            selected += if (event.hasShiftDown()) -1 else 1
+            refresh(); setFocused(search); return true
+        }
         if (primaryModifier(event) && !event.hasAltDown()) {
             when (event.key()) {
-                InputConstants.KEY_TAB -> { tab(cyclePaletteTab(2, event.hasShiftDown())); return true }
                 InputConstants.KEY_1 -> { tab(0); return true }
                 InputConstants.KEY_2 -> { tab(1); return true }
                 InputConstants.KEY_3 -> return true
@@ -110,9 +114,11 @@ class MacroListScreen(private val parent: SpotlightScreen) : Screen(catalogText(
     override fun onClose() { minecraft.gui.setScreen(parent) }
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         super.extractRenderState(graphics, mouseX, mouseY, delta)
         if (results.isEmpty()) graphics.themeText(font, catalogText("No macros. ${primaryModifierLabel}+N creates one."), left, 76, SpotlightTheme.color(0xFF9DADC3))
         error?.let { graphics.themeText(font, catalogClip(font, it, panelWidth), left, height - 110, SpotlightTheme.color(0xFFFFB4A9)) }
+        menuEnd(graphics)
 
     }
 }

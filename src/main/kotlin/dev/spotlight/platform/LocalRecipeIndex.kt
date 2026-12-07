@@ -43,7 +43,12 @@ internal object LocalRecipeIndex {
         }
     }
 
-    fun load(packs: List<PackResources>): Loaded {
+    private var cachedKey: List<String>? = null
+    private var cachedLoaded: Loaded? = null
+
+    @Synchronized fun load(packs: List<PackResources>): Loaded {
+        val key = packs.map { it.packId() }
+        if (key == cachedKey) return cachedLoaded!!
 
         val resources = MultiPackResourceManager(PackType.SERVER_DATA, packs)
         val unsupported = linkedMapOf<String, String>()
@@ -90,7 +95,10 @@ internal object LocalRecipeIndex {
                 unsupported["[C] $id"] = "Local JSON rejected (${resource.sourcePackId()}): ${exception.message}"
             }
         }
-        return Loaded(entries, registries, lookup, unsupported)
+        val loaded = Loaded(entries, registries, lookup, unsupported)
+        cachedKey = key
+        cachedLoaded = loaded
+        return loaded
     }
 
     fun decode(entry: Entry, loaded: Loaded) = net.minecraft.world.item.crafting.Recipe.CODEC

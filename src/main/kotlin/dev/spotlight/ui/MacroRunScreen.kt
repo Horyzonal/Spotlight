@@ -332,6 +332,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
     override fun getNarrationMessage(): Component = catalogText("${macro.name}. ${arguments.getOrNull(index)?.let { "${it.name}: ${it.type}. " }.orEmpty()}${command ?: liveText}. ${error ?: variableError.orEmpty()}")
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         val heading = arguments.getOrNull(index)?.let { "${macro.name} · ${index + 1}/${arguments.size} · ${it.name}: ${it.type.name.lowercase()}" }
             ?: "${macro.name} · Could not run"
         graphics.themeText(font, catalogClip(font, heading, panelWidth), left, 20, SpotlightTheme.color(0xFFF2F5FC))
@@ -343,5 +344,6 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
             catalogClip(font, "${arguments[index].name} suggestions · ↑↓ Select · Ctrl+Space Fill", panelWidth),
             left, optionsY - 12, SpotlightTheme.color(0xFF9DADC3))
 
+        menuEnd(graphics)
     }
 }

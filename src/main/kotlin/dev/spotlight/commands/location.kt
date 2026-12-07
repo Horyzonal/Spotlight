@@ -17,6 +17,6 @@ internal fun registerLocation() {
     }) {
         val teleport = Spotlight.commands.single { it.id == "spotlight:tp" }
         teleport.unavailable()?.let { error(it) }
-        teleport.execute(CommandContext(text = "spawn"))
+        Spotlight.run(teleport, CommandContext(text = "spawn"))
     }
 }

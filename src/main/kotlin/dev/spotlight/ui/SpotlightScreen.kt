@@ -23,7 +23,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.components.Tooltip
-import net.minecraft.client.gui.components.toasts.SystemToast
+
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.CharacterEvent
 import net.minecraft.client.input.KeyEvent
@@ -31,6 +31,7 @@ import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.world.item.ItemStack
 import com.mojang.blaze3d.platform.InputConstants
+import kotlin.math.sin
 
 class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("Spotlight")) {
     private val flow = PaletteFlow()
@@ -42,6 +43,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     private var results = emptyList<Entry>()
     private val rows = mutableListOf<Button>()
     private val stacks = mutableMapOf<String, ItemStack>()
+    private var selectedDetail: String? = null
     private var preferences: Preferences? = null
     private var error: String? = null
     private var themeWarning: String? = null
@@ -67,6 +69,11 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     private var footerTextWidth = 0
     private var nowPlaying: NowPlayingWidget? = null
     private var footerLines = emptyList<net.minecraft.util.FormattedCharSequence>()
+    private val entrance = CurtainEntrance()
+    private val tabs = mutableListOf<SpotlightButton>()
+    private var exitAnim: CurtainExit? = null
+    private var pulseTicks = 0
+    private var closing = false
 
     override fun isPauseScreen() = false
 
@@ -112,7 +119,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             Component.literal("Search commands and items")))
         input.setMaxLength(32768)
         input.setHint(Component.literal(when (flow.state.stage) {
-            PaletteStage.QUANTITY -> "Quantity: 1–2304"
+            PaletteStage.QUANTITY -> "Quantity (blank = 1), up to ${quantityLimit()}"
             PaletteStage.NUMBER -> "Enter a number"
             else -> "Search commands, items, IDs…"
         }))
@@ -135,13 +142,14 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         }
         val tabWidth = ((panelWidth - 28) / 3).coerceAtLeast(1)
         val locations = flow.state.stage == PaletteStage.LOCATIONS
-        addRenderableWidget(spotlightButton("${if (!locations) "• " else ""}All · ${primaryModifierLabel}+1", left + 10, top + 54, tabWidth) {
+        tabs.clear()
+        tabs += addRenderableWidget(spotlightButton("${if (!locations) "• " else ""}All · ${primaryModifierLabel}+1", left + 10, top + 54, tabWidth) {
             switchTab(false)
         })
-        addRenderableWidget(spotlightButton("${if (locations) "• " else ""}Locations · ${primaryModifierLabel}+2", left + 14 + tabWidth, top + 54, tabWidth) {
+        tabs += addRenderableWidget(spotlightButton("${if (locations) "• " else ""}Locations · ${primaryModifierLabel}+2", left + 14 + tabWidth, top + 54, tabWidth) {
             switchTab(true)
         })
-        addRenderableWidget(spotlightButton("Macros · ${primaryModifierLabel}+3", left + 18 + 2 * tabWidth, top + 54, tabWidth) {
+        tabs += addRenderableWidget(spotlightButton("Macros · ${primaryModifierLabel}+3", left + 18 + 2 * tabWidth, top + 54, tabWidth) {
             openMacroTab(2)
         })
         nowPlaying = NowPlayingWidget(font, left + panelWidth - 12 - footerLayout.widgetWidth,
@@ -363,8 +371,8 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         }
         val cmd = command(entry.id)
         return cmd?.let(::unavailable) ?: if (flow.state.stage == PaletteStage.QUANTITY) {
-            if (parseQuantity(input.value) == null) "Enter a whole number from 1 to 2304"
-            else "${flow.state.itemId} × ${input.value}${flow.state.give?.let { " · Target: ${it.target}" }.orEmpty()} · Enter to run"
+            if (quantityValue() == null) "Enter a whole number from 1 to ${quantityLimit()}"
+            else "${flow.state.itemId} × ${input.value.ifBlank { "1" }}${flow.state.give?.let { " · Target: ${it.target}" }.orEmpty()} · Enter to run"
         } else if (input.value.trim() == "/seed") "Custom seed copies known full seed · singleplayer only"
         else entry.detail.ifBlank { "Enter to choose" }
     }
@@ -378,40 +386,64 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             val absolute = offset + index
             val reason = command(entry.id)?.let(::unavailable)
             val caption = if (flow.state.stage == PaletteStage.QUANTITY) "Run ${entry.title}" else entry.title
-            val narration = Component.literal("$caption. ${detail(entry)}" + if (entry.id in preferences?.favorites.orEmpty()) ". Favorite" else "")
+            val detailText = detail(entry)
+            val suggestion = suggestions[entry.id]
+            val itemId = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
+                else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null
+            val textRoom = (panelWidth - 24).coerceAtLeast(1) - 20
+            val titleWide = clipped(caption, (textRoom - 28).coerceAtLeast(0))
+            val detailWide = clipped(detailText, (textRoom - 28).coerceAtLeast(0))
+            val titleNarrow = clipped(caption, (textRoom - 8).coerceAtLeast(0))
+            val detailNarrow = clipped(detailText, (textRoom - 8).coerceAtLeast(0))
+            val narration = Component.literal("$caption. $detailText" + if (entry.id in preferences?.favorites.orEmpty()) ". Favorite" else "")
             val button = object : Button(left + 10, listTop + index * rowHeight, (panelWidth - 24).coerceAtLeast(1), rowHeight - 2,
                 narration, OnPress { activateRow(entry.id) }, CreateNarration { supplier -> supplier.get() }) {
                 override fun extractContents(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
                     val chosen = absolute == selected
-                    graphics.fill(x, y, right, bottom, when {
-                        isHoveredOrFocused -> SpotlightTheme.color(0xFF2B3F59)
-                        chosen -> SpotlightTheme.color(0xFF22334B)
+                    val pulse = if (animationsEnabled) (sin(pulseTicks * 0.15f) * 0.5f + 0.5f) else 1f
+                    val rowA = exitAnim?.contentAlpha ?: entrance.rowAlpha(index)
+                    val rowDy = if (exitAnim != null) 0 else entrance.rowOffset(index).toInt()
+                    val bg = when {
+                        isHoveredOrFocused -> Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF2B3F59), Anim.easeOutCubic(if (isHoveredOrFocused) 1f else 0f))
+                        chosen -> Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF22334B), Anim.easeOutCubic(1f))
                         else -> SpotlightTheme.color(0xFF161D29)
-                    })
-                    if (chosen) graphics.fill(x, y, x + 2, bottom, SpotlightTheme.color(0xFF81B8FF))
-                    graphics.enableScissor(x + 3, y, right - 3, bottom)
-                    val suggestion = suggestions[entry.id]
-                    val hasIcon = suggestion?.let { renderSuggestionIcon(graphics, it, x + 6, y + (height - 16) / 2) } == true
-                    val itemId = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null
+                    }
+                    graphics.fill(x, y + rowDy, right, bottom + rowDy, Anim.lerpColor(bg and 0x00FFFFFF, bg, rowA))
+                    if (chosen) {
+                        val accent = Anim.lerpColor(SpotlightTheme.color(0xFF5A8FD4), SpotlightTheme.color(0xFF81B8FF), pulse)
+                        graphics.fill(x, y + rowDy, x + 2, bottom + rowDy, Anim.lerpColor(accent and 0x00FFFFFF, accent, rowA))
+                    }
+                    graphics.enableScissor(x + 3, y + rowDy, right - 3, bottom + rowDy)
+                    val iconX = x + 6
+                    val iconY = y + rowDy + (height - 16) / 2
+                    val pose = graphics.pose()
+                    pose.pushMatrix()
+                    pose.translate(iconX + 8f, iconY + 8f)
+                    pose.scale(rowA, rowA)
+                    pose.translate(-(iconX + 8f), -(iconY + 8f))
+                    val hasIcon = suggestion?.let { renderSuggestionIcon(graphics, it, iconX, iconY) } == true
                     if (itemId != null) {
                         try {
                             val stack = stacks.getOrPut(itemId) { Spotlight.stack(itemId) }
-                            graphics.item(stack, x + 6, y + (height - 16) / 2)
+                            graphics.item(stack, iconX, iconY)
                         } catch (failure: Exception) {
                             error = "Cannot render item: ${failure.message ?: failure.javaClass.simpleName}"
                         }
                     }
-                    val textX = x + if (itemId != null || hasIcon) 28 else 8
-                    val availableWidth = (right - textX - 20).coerceAtLeast(0)
+                    pose.popMatrix()
+                    val wide = itemId != null || hasIcon
+                    val textX = x + if (wide) 28 else 8
                     val titleColor = if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF999FA9)
-                    graphics.themeText(font, clipped(caption, availableWidth), textX, y + 4, titleColor)
-                    if (height >= 22) graphics.themeText(font, clipped(detail(entry), availableWidth), textX, y + 15,
-                        if (reason == null) SpotlightTheme.color(0xFF9DADC3) else SpotlightTheme.color(0xFFE0AA85))
-                    if (entry.id in preferences?.favorites.orEmpty()) graphics.themeText(font, "★", right - 14, y + 5, SpotlightTheme.color(0xFFFFD27D))
+                    graphics.themeText(font, if (wide) titleWide else titleNarrow, textX, y + rowDy + 4, Anim.lerpColor(titleColor and 0x00FFFFFF, titleColor, rowA))
+                    if (height >= 22) {
+                        val detailColor = if (reason == null) SpotlightTheme.color(0xFF9DADC3) else SpotlightTheme.color(0xFFE0AA85)
+                        graphics.themeText(font, if (wide) detailWide else detailNarrow, textX, y + rowDy + 15, Anim.lerpColor(detailColor and 0x00FFFFFF, detailColor, rowA))
+                    }
+                    if (entry.id in preferences?.favorites.orEmpty()) graphics.themeText(font, "★", right - 14, y + rowDy + 5, Anim.lerpColor(0x00FFD27D, SpotlightTheme.color(0xFFFFD27D), rowA))
                     graphics.disableScissor()
                 }
             }
-            button.active = reason == null && (flow.state.stage != PaletteStage.QUANTITY || parseQuantity(input.value) != null)
+            button.active = reason == null && (flow.state.stage != PaletteStage.QUANTITY || quantityValue() != null)
             button.setTooltip(Tooltip.create(narration))
             rows.add(addRenderableWidget(button))
         }
@@ -420,14 +452,13 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
 
     private fun updateSelection() {
         val entry = currentEntry()
-
-
+        selectedDetail = entry?.let(::detail)
         input.message = Component.literal((when (flow.state.stage) {
-            PaletteStage.QUANTITY -> "Quantity, 1 to 2304"
+            PaletteStage.QUANTITY -> "Quantity, blank = 1, up to ${quantityLimit()}"
             PaletteStage.NUMBER -> "Enter a number"
             else -> argumentHint() ?: "Search commands and items"
         }) +
-            (entry?.let { ". Selected ${it.title}. ${detail(it)}. ${selected + 1} of ${results.size}" } ?: ". No results") +
+            (entry?.let { ". Selected ${it.title}. ${selectedDetail.orEmpty()}. ${selected + 1} of ${results.size}" } ?: ". No results") +
             (error?.let { ". $it" } ?: "") + ". ${footerHints()}")
     }
 
@@ -439,6 +470,9 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             complete = { completeSlash(suggestions[it]) },
             activate = { activate(it) })
     }
+
+    private fun quantityLimit(): Int = if (flow.state.give != null || flow.state.commandId == "spotlight:command_give") 6400 else 2304
+    private fun quantityValue(): Int? = parseQuantity(input.value.ifBlank { "1" }, quantityLimit())
 
     private fun activate(clickedId: String? = null) {
         val state = flow.state
@@ -464,8 +498,8 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             return
         }
         if (state.stage == PaletteStage.QUANTITY) {
-            val quantity = parseQuantity(input.value)
-            if (quantity == null) { showError("Quantity must be a whole number from 1 to 2304"); return }
+            val quantity = quantityValue()
+            if (quantity == null) { showError("Quantity must be a whole number from 1 to ${quantityLimit()}"); return }
             if (state.give != null) runSlash("/give ${state.give.target} ${state.itemId} $quantity")
             else command(state.commandId)?.let { execute(it, quantity) }
             return
@@ -527,7 +561,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         }
         try {
             minecraft.gui.setScreen(parent)
-            cmd.execute(CommandContext(itemId, quantity, text))
+            Spotlight.run(cmd, CommandContext(itemId, quantity, text))
         } catch (failure: Exception) {
             error = "${cmd.title}: ${failure.message ?: failure.javaClass.simpleName}"
             minecraft.gui.setScreen(this)
@@ -543,8 +577,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         } catch (failure: Exception) {
             error = "Action completed; history not saved: ${failure.message ?: failure.javaClass.simpleName}"
 
-            SystemToast.add(minecraft.gui.toastManager(), SystemToast.SystemToastId(),
-                Component.literal("Spotlight: history not saved"), Component.literal(error!!))
+            ToastManager.show("Spotlight", "History not saved: ${error!!}")
         }
     }
 
@@ -604,8 +637,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             PaletteMenuAction("Edit location", shortcut = "${primaryModifierLabel}+E", group = "Location") { editLocation(entry) },
             PaletteMenuAction("Copy coordinates", group = "More") {
                 minecraft.keyboardHandler.clipboard = "${location.x} ${location.y} ${location.z}"
-                SystemToast.add(minecraft.gui.toastManager(), SystemToast.SystemToastId(),
-                    Component.literal("Spotlight: coordinates copied"), Component.literal(location.name))
+                ToastManager.show("Spotlight", "Coordinates copied: ${location.name}")
             },
             PaletteMenuAction("Delete location (confirm)", shortcut = "${primaryModifierLabel}+Shift+D", group = "More") {
                 deleteLocation(entry)
@@ -642,11 +674,21 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
 
     override fun onClose() {
-        if (flow.back()) enterStage() else minecraft.gui.setScreen(parent)
+        if (flow.back()) enterStage() else {
+            if (closing) return
+            closing = true
+            exitAnim = CurtainExit()
+        }
     }
 
     override fun tick() {
         super.tick()
+        pulseTicks++
+        entrance.tick()
+        exitAnim?.let {
+            it.tick()
+            if (it.done) { minecraft.gui.setScreen(parent); return }
+        }
         nowPlaying?.tick(font)
         val focusedRow = rows.indexOfFirst { it.isFocused }
         if (focusedRow >= 0 && selected != offset + focusedRow) {
@@ -697,7 +739,6 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             PaletteMenuAction("All", shortcut = "${primaryModifierLabel}+1", group = "Navigation") { switchTab(false) },
             PaletteMenuAction("Locations", shortcut = "${primaryModifierLabel}+2", group = "Navigation") { switchTab(true) },
             PaletteMenuAction("Macros", shortcut = "${primaryModifierLabel}+3", group = "Navigation") { openMacroTab(2) },
-            PaletteMenuAction("Cycle tabs", shortcut = "${primaryModifierLabel}+Tab / ${primaryModifierLabel}+Shift+Tab", group = "Navigation") { handleShortcut(PaletteShortcut.CYCLE_TABS) },
             PaletteMenuAction("Focus search", group = "Navigation") { setFocused(input) },
             PaletteMenuAction("Back", shortcut = "Esc", group = "Navigation") { onClose() },
             PaletteMenuAction("Close Spotlight", shortcut = "${primaryModifierLabel}+W", group = "Navigation") { minecraft.gui.setScreen(parent) },
@@ -723,6 +764,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
+        if (closing) return true
         if (nowPlaying?.button?.let { it.visible && it.isMouseOver(event.x(), event.y()) } == true)
             return super.mouseClicked(event, doubleClick)
         if (opensPaletteMenu(event.button(),
@@ -746,10 +788,6 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
 
     internal fun handlePaletteShortcut(event: KeyEvent): Boolean {
-        if (event.key() == InputConstants.KEY_TAB && primaryModifier(event) && !event.hasAltDown()) {
-            openMacroTab(cyclePaletteTab(if (flow.state.stage == PaletteStage.LOCATIONS) 1 else 0, event.hasShiftDown()))
-            return true
-        }
         val shortcut = paletteShortcut(event.key(), primaryModifier(event), event.hasShiftDown(), event.hasAltDown(),
             flow.state.stage == PaletteStage.LOCATIONS) ?: return false
         if (minecraft.gui.screen() !== this) minecraft.gui.setScreen(this)
@@ -758,6 +796,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
+        if (closing) return true
         if (handlePaletteShortcut(event)) return true
         when {
             event.key() == InputConstants.KEY_TAB && !event.hasShiftDown() && !event.hasAltDown() &&
@@ -802,10 +841,14 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
                 return true
             }
 
-            event.isConfirmation && input.isFocused -> { activate(); return true }
+            event.isConfirmation && primaryModifier(event) && input.isFocused && input.value.trim().startsWith('/') -> {
+                runSlash(input.value.trim()); return true
+            }
+            event.isConfirmation && input.isFocused -> { activate(); if (minecraft.gui.screen() === this) setFocused(input); return true }
             event.isConfirmation && rows.any { it.isFocused } -> {
                 selected = offset + rows.indexOfFirst { it.isFocused }
                 activate()
+                if (minecraft.gui.screen() === this) setFocused(input)
                 return true
             }
         }
@@ -844,9 +887,17 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-        graphics.fill(left, top, left + panelWidth, bottom, SpotlightTheme.color(0xFA101722))
-        graphics.outline(left, top, panelWidth, panelHeight, SpotlightTheme.color(0xFF415877))
-        graphics.enableScissor(left + 4, top, left + panelWidth - 4, bottom)
+        val exit = exitAnim
+        val contentA = exit?.contentAlpha ?: entrance.contentAlpha
+        val dy = if (exit != null) 0 else entrance.rowOffset(0).toInt()
+        val panelColor = Anim.lerpColor(SpotlightTheme.color(0xFA101722) and 0x00FFFFFF, SpotlightTheme.color(0xFA101722), contentA)
+        val borderColor = Anim.lerpColor(SpotlightTheme.color(0xFF415877) and 0x00FFFFFF, SpotlightTheme.color(0xFF415877), contentA)
+        graphics.fill(left, top + dy, left + panelWidth, bottom + dy, panelColor)
+        graphics.outline(left, top + dy, panelWidth, panelHeight, borderColor)
+        val wireProgress = exit?.wire ?: entrance.wire
+        val wireW = (panelWidth * wireProgress).toInt()
+        if (wireW > 0) graphics.fill(left, top + dy, left + wireW, top + dy + 2, Anim.lerpColor(0x0081B8FF, SpotlightTheme.color(0xFF81B8FF), contentA))
+        graphics.enableScissor(left + 4, top + dy, left + panelWidth - 4, bottom + dy)
         val heading = when (flow.state.stage) {
             PaletteStage.ROOT -> "Spotlight"
             PaletteStage.ITEMS -> "${command(flow.state.commandId)?.title.orEmpty()} › Choose item"
@@ -858,26 +909,31 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             PaletteStage.LOCATION -> "${command(flow.state.commandId)?.title} › Location"
             PaletteStage.LOCATIONS -> "Locations"
         }
-        graphics.themeText(font, clipped(heading, (panelWidth - 24).coerceAtLeast(0)), left + 12, top + 12, SpotlightTheme.color(0xFFF2F5FC))
+        graphics.themeText(font, clipped(heading, (panelWidth - 24).coerceAtLeast(0)), left + 12, top + 12 + dy, Anim.lerpColor(SpotlightTheme.color(0xFFF2F5FC) and 0x00FFFFFF, SpotlightTheme.color(0xFFF2F5FC), contentA))
         graphics.disableScissor()
+        if (::input.isInitialized) {
+            input.y = top + 29 + dy
+        }
+        tabs.forEachIndexed { i, tab -> tab.animAlpha = exit?.contentAlpha ?: entrance.rowAlpha(i); tab.animDy = if (exit != null) 0 else entrance.rowOffset(i).toInt(); tab.visible = tab.animAlpha > 0.02f }
+        nowPlaying?.button?.let { it.animAlpha = contentA; it.animDy = dy; it.visible = it.active && contentA > 0.02f }
         super.extractRenderState(graphics, mouseX, mouseY, delta)
-        graphics.enableScissor(left + 4, top, left + panelWidth - 4, bottom)
-        if (results.isEmpty() && listTop + 20 < footerTop) graphics.themeText(font, argumentHint() ?: if (input.value.trim() == "/seed") "Custom seed copies known full seed · singleplayer only" else if (input.value.startsWith('/')) "Enter runs valid command · Tab completes · ${primaryModifierLabel}+E edits target" else "No matches. Try an item ID or shorter query.", left + 15, listTop + 8, SpotlightTheme.color(0xFF9DADC3))
-        val status = error ?: themeWarning ?: argumentHint() ?: (if (flow.state.stage == PaletteStage.LOCATIONS) Spotlight.locationSyncStatus() else null) ?: currentEntry()?.let(::detail) ?: "Search commands and every loaded item"
-        graphics.fill(left + 8, footerTop - 3, left + panelWidth - 8, footerTop - 2, SpotlightTheme.color(0xFF243146))
-        graphics.enableScissor(left + 12, footerTop, left + 12 + footerTextWidth, bottom)
-                graphics.themeText(font, clipped(status, footerTextWidth), left + 12, footerTop,
-            if (error != null || themeWarning != null) SpotlightTheme.color(0xFFFFA49A) else SpotlightTheme.color(0xFF9DADC3))
+        graphics.enableScissor(left + 4, top + dy, left + panelWidth - 4, bottom + dy)
+        if (results.isEmpty() && listTop + 20 < footerTop) graphics.themeText(font, argumentHint() ?: if (input.value.trim() == "/seed") "Custom seed copies known full seed · singleplayer only" else if (input.value.startsWith('/')) "Enter runs valid command · Tab completes · ${primaryModifierLabel}+Enter forces · ${primaryModifierLabel}+E edits target" else "No matches. Try an item ID or shorter query.", left + 15, listTop + 8 + dy, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
+        val status = error ?: themeWarning ?: argumentHint() ?: (if (flow.state.stage == PaletteStage.LOCATIONS) Spotlight.locationSyncStatus() else null) ?: selectedDetail ?: "Search commands and every loaded item"
+        graphics.fill(left + 8, footerTop - 3 + dy, left + panelWidth - 8, footerTop - 2 + dy, Anim.lerpColor(SpotlightTheme.color(0xFF243146) and 0x00FFFFFF, SpotlightTheme.color(0xFF243146), contentA))
+        graphics.enableScissor(left + 12, footerTop + dy, left + 12 + footerTextWidth, bottom + dy)
+                val statusColor = if (error != null || themeWarning != null) SpotlightTheme.color(0xFFFFA49A) else SpotlightTheme.color(0xFF9DADC3)
+                graphics.themeText(font, clipped(status, footerTextWidth), left + 12, footerTop + dy, Anim.lerpColor(statusColor and 0x00FFFFFF, statusColor, contentA))
         font.split(Component.literal(footerHints()), footerTextWidth.coerceAtLeast(1)).take(footerLines.size).forEachIndexed { index, line ->
-            graphics.themeText(font, line, left + 12, footerTop + 13 + index * font.lineHeight, SpotlightTheme.color(0xFF9DADC3))
+            graphics.themeText(font, line, left + 12, footerTop + 13 + index * font.lineHeight + dy, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
         }
         graphics.disableScissor()
         if (results.size > visibleRows) {
             val track = minOf(visibleRows * rowHeight - 2, footerTop - listTop - 4).coerceAtLeast(1)
             val thumb = (track * visibleRows / results.size).coerceAtLeast(6).coerceAtMost(track)
             val y = listTop + (track - thumb) * offset / (results.size - visibleRows)
-            graphics.fill(left + panelWidth - 9, listTop, left + panelWidth - 7, listTop + track, SpotlightTheme.color(0xFF243146))
-            graphics.fill(left + panelWidth - 9, y, left + panelWidth - 7, y + thumb, SpotlightTheme.color(0xFF81B8FF))
+            graphics.fill(left + panelWidth - 9, listTop + dy, left + panelWidth - 7, listTop + track + dy, Anim.lerpColor(SpotlightTheme.color(0xFF243146) and 0x00FFFFFF, SpotlightTheme.color(0xFF243146), contentA))
+            graphics.fill(left + panelWidth - 9, y + dy, left + panelWidth - 7, y + thumb + dy, Anim.lerpColor(SpotlightTheme.color(0xFF81B8FF) and 0x00FFFFFF, SpotlightTheme.color(0xFF81B8FF), contentA))
         }
         graphics.disableScissor()
         if (error != null && mouseX >= left + 12 && mouseX < left + 12 + footerTextWidth && mouseY >= footerTop && mouseY < footerTop + 12)

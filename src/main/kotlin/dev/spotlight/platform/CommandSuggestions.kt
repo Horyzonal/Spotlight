@@ -25,7 +25,7 @@ object CommandSuggestions {
     fun isValidIp(value: String): Boolean = validCommandIp(value)
 
 
-    fun executionText(text: String): String = text.trimEnd(' ')
+    fun executionText(text: String): String = collapseCommandSpaces(text).trimEnd(' ')
 
 
     fun expandAlias(text: String, cursor: Int): Pair<String, Int>? {
@@ -71,6 +71,7 @@ object CommandSuggestions {
         val start = commandTokenStart(text)
         val query = text.substring(start)
         val children = commandSuggestionChildren(dispatcher, source, text, start)
+        val literals = children.filterIsInstance<LiteralCommandNode<ClientSuggestionProvider>>().map { it.literal }
         val local = mutableListOf<CommandSuggestion>()
         val knownRows = mutableMapOf<String, CommandSuggestion>()
         var inferredKind: SelectionKind? = null
@@ -84,7 +85,7 @@ object CommandSuggestions {
                 } else null
                 val row = rule?.copy(value = node.literal, start = start, end = text.length)
                     ?: CommandSuggestion(node.literal, node.literal, start = start, end = text.length,
-                        kind = literalKind(children.filterIsInstance<LiteralCommandNode<ClientSuggestionProvider>>().map { it.literal }))
+                        kind = literalKind(literals))
                 local += row
                 knownRows[row.value] = row
                 continue

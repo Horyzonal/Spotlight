@@ -21,7 +21,7 @@ object PaletteShortcutsCheck {
         check(paletteShortcut(InputConstants.KEY_D, false, true, false, true) == null)
         check(paletteShortcut(InputConstants.KEY_D, true, true, true, true) == null)
         check(paletteShortcut(InputConstants.KEY_TAB, false, false, false, true) == null)
-        for (reverse in listOf(false, true)) check(paletteShortcut(InputConstants.KEY_TAB, true, reverse, false, false) == PaletteShortcut.CYCLE_TABS)
+        for (reverse in listOf(false, true)) check(paletteShortcut(InputConstants.KEY_TAB, true, reverse, false, false) == null)
         check(paletteShortcut(InputConstants.KEY_K, true, false, true, false) == null)
         check(paletteShortcut(InputConstants.KEY_F1, false, false, false, false) == PaletteShortcut.MENU)
         check(paletteShortcut(InputConstants.KEY_3, true, false, false, false) == PaletteShortcut.MACROS)

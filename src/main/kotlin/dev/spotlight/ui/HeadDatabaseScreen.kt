@@ -157,10 +157,12 @@ class HeadDatabaseScreen(private val parent: Screen? = null, private val online:
     }
     override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(g)
         super.extractRenderState(g, mouseX, mouseY, delta)
         g.themeText(font, "${if (online) "Head database" else "Server heads"} · ${if (online) category ?: "All heads" else "Client-visible heads"} · $matches matches${if (searching) " · Searching…" else ""} · Page ${page + 1}", left, 10, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, catalogClip(font, if (online) HeadDatabase.remoteStatus else "Only client-visible profiles, equipment and inventory; no hidden storage", panelWidth), left, height - 29, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, catalogClip(font, notice, panelWidth), left, height - 15, SpotlightTheme.color(0xFFFFB4A9))
+        menuEnd(g)
     }
     private inner class HeadCell(x: Int, y: Int, width: Int) : AbstractWidget(x, y, width, 54, catalogText("Head")) {
         private var head: HeadDatabase.Head? = null
@@ -185,7 +187,7 @@ class HeadDatabaseScreen(private val parent: Screen? = null, private val online:
         }
         private fun give() {
             runCatching { HeadDatabase.give(requireNotNull(head)) }
-                .onSuccess { notice = "Creative copy requested; server may reject" }
+                .onSuccess { notice = "Creative copy requested; server may reject"; dev.spotlight.platform.notifySpotlight(notice) }
                 .onFailure { notice = it.message ?: "Cannot give head"; triggerImmediateNarration(true) }
         }
         override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {

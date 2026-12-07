@@ -31,7 +31,8 @@ private val emojis = listOf(
     "fire" to "🔥", "trident_emblem" to "🔱", "dagger_knife" to "🗡", "shield" to "🛡",
     "test_tube" to "🧪", "axe" to "🪓", "bucket" to "🪣",
 )
-internal fun emojiEntries(): List<Entry> = emojis.map { (name, emoji) -> Entry(name, name.replace('_', ' '), emoji) }
+private val emojiEntryCache by lazy { emojis.map { (name, emoji) -> Entry(name, name.replace('_', ' '), emoji) } }
+internal fun emojiEntries(): List<Entry> = emojiEntryCache
 
 class EmojiScreen(private val parent: Screen?, private val onSelect: ((String) -> Unit)? = null) : Screen(catalogText("Emoji")) {
     private val entries = emojiEntries()
@@ -39,6 +40,7 @@ class EmojiScreen(private val parent: Screen?, private val onSelect: ((String) -
     private val cells = mutableListOf<Button>()
     private lateinit var search: EditBox
     private var query = ""
+    private var searchedQuery: String? = null
     private var selected = 0
     private var offset = 0
     private var columns = 1
@@ -77,7 +79,10 @@ class EmojiScreen(private val parent: Screen?, private val onSelect: ((String) -
     private fun refresh() {
         cells.forEach(::removeWidget)
         cells.clear()
-        results = Fuzzy.search(query, entries, limit = entries.size)
+        if (searchedQuery != query) {
+            results = Fuzzy.search(query, entries, limit = entries.size)
+            searchedQuery = query
+        }
         selected = selected.coerceIn(0, (results.size - 1).coerceAtLeast(0))
         offset = offset.coerceIn(0, maxOffset())
         results.drop(offset).take(visibleCount).forEachIndexed { index, entry ->
@@ -145,10 +150,12 @@ class EmojiScreen(private val parent: Screen?, private val onSelect: ((String) -
     override fun onClose() { minecraft.gui.setScreen(parent) }
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        menuBegin(graphics)
         graphics.fill(left, top, left + panelWidth, top + panelHeight, SpotlightTheme.color(0xFF161D29))
         graphics.outline(left, top, panelWidth, panelHeight, SpotlightTheme.color(0xFF415877))
         super.extractRenderState(graphics, mouseX, mouseY, delta)
         if (results.isEmpty()) graphics.themeText(font, catalogText("No matching emoji"), left + 12, top + 52, SpotlightTheme.color(0xFF9DADC3))
         graphics.themeCenteredText(font, catalogText("↑↓←→ Select · Enter Copy · Scroll Browse"), width / 2, top + panelHeight - 48, SpotlightTheme.color(0xFF9DADC3))
+        menuEnd(graphics)
     }
 }
