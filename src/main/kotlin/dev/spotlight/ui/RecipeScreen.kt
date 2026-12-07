@@ -8,6 +8,7 @@ import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.world.entity.player.Inventory
 import net.minecraft.world.item.ItemStack
 
 
@@ -30,6 +31,7 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
     private var ticks = 0L
     private var missing = emptyList<Boolean>()
     private var missingCount = 0
+    private var inventorySnapshot = emptyList<ItemStack>()
     private var sourceStatus = ""
     private lateinit var search: EditBox
     private lateinit var copy: Button
@@ -161,7 +163,18 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
 
     override fun tick() {
         ticks++
-        if (ticks % 5L == 0L) updateInventory()
+        if (ticks % 5L == 0L && inventoryChanged()) updateInventory()
+    }
+
+    // getTimesChanged() misses client slot-sync updates (Inventory.setItem never calls setChanged); compare exact stack state.
+    private fun inventoryChanged(): Boolean {
+        val inventory = minecraft!!.player?.inventory
+        val stacks = if (inventory == null) emptyList() else
+            (0 until Inventory.INVENTORY_SIZE).map { inventory.getItem(it) } + inventory.getItem(Inventory.SLOT_OFFHAND)
+        val changed = stacks.size != inventorySnapshot.size ||
+            stacks.indices.any { !ItemStack.matches(stacks[it], inventorySnapshot[it]) }
+        if (changed) inventorySnapshot = stacks.map { it.copy() }
+        return changed
     }
 
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
@@ -182,6 +195,7 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(graphics)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
         super.render(graphics, mouseX, mouseY, delta)
         graphics.disableScissor()
@@ -227,5 +241,6 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
         text(graphics, sourceStatus, listX, footerY - 12, footerWidth, 0xFF9DADC3)
         if (mouseY in footerY - 12 until footerY - 1 && mouseX in listX until width - listX)
             graphics.setTooltipForNextFrame(catalogText(sourceStatus), mouseX, mouseY)
+        menuEnd(graphics)
     }
 }

@@ -10,6 +10,17 @@ import java.util.Properties
 data class Entry(val id: String, val title: String, val detail: String = "", val itemId: String? = null)
 
 object Fuzzy {
+    private val WHITESPACE = Regex("\\s+")
+    private val WORD_BREAK = Regex("[^\\p{L}\\p{N}]+")
+
+    private class DistanceRows {
+        var rows = Array(3) { IntArray(0) }
+        fun of(size: Int): Array<IntArray> {
+            if (rows[0].size < size) rows = Array(3) { IntArray(size) }
+            return rows
+        }
+    }
+
     fun search(
         query: String,
         entries: List<Entry>,
@@ -18,13 +29,14 @@ object Fuzzy {
         limit: Int = 60,
     ): List<Entry> {
         if (limit <= 0) return emptyList()
-        val words = normalize(query).split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val words = normalize(query).split(WHITESPACE).filter { it.isNotEmpty() }
+        val rows = DistanceRows()
         val history = recent.withIndex().reversed().associate { it.value to it.index }
         return entries.withIndex().mapNotNull { indexed ->
             val entry = indexed.value
             val fields = listOf(entry.title, entry.id, entry.itemId.orEmpty(), entry.detail)
                 .filter { it.isNotBlank() }.map(::normalize)
-            val scores = words.map { word -> fields.mapNotNull { score(word, it) }.minOrNull() }
+            val scores = words.map { word -> fields.mapNotNull { score(word, it, rows) }.minOrNull() }
             if (scores.any { it == null }) null
             else Ranked(indexed.index, entry, scores.sumOf { it!! })
         }.sortedWith(compareBy<Ranked> { it.score }
@@ -37,10 +49,10 @@ object Fuzzy {
     private data class Ranked(val index: Int, val entry: Entry, val score: Int)
     private fun normalize(text: String) = text.lowercase(Locale.ROOT).trim()
 
-    private fun score(query: String, text: String): Int? {
+    private fun score(query: String, text: String, rows: DistanceRows): Int? {
         if (query == text) return 0
         if (text.startsWith(query)) return 10
-        val words = text.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        val words = text.split(WORD_BREAK).filter { it.isNotEmpty() }
         if (query in words) return 15
         if (words.any { it.startsWith(query) }) return 20
         if (query in text) return 30
@@ -58,26 +70,29 @@ object Fuzzy {
         if (tolerance == 0) return null
         val distance = (words + text).mapNotNull { word ->
             if (kotlin.math.abs(query.length - word.length) > tolerance) null
-            else editDistance(query, word)
+            else editDistance(query, word, rows.of(word.length + 1))
         }.minOrNull() ?: return null
         return if (distance <= tolerance) 60 + distance else null
     }
 
-    private fun editDistance(left: String, right: String): Int {
-        var previous = IntArray(right.length + 1) { it }
-        var beforePrevious: IntArray? = null
+    private fun editDistance(left: String, right: String, rows: Array<IntArray>): Int {
+        var previous = rows[0]
+        var beforePrevious = rows[1]
+        var current = rows[2]
+        for (j in 0..right.length) previous[j] = j
         for (i in left.indices) {
-            val current = IntArray(right.length + 1)
             current[0] = i + 1
             for (j in right.indices) {
                 current[j + 1] = minOf(current[j] + 1, previous[j + 1] + 1,
                     previous[j] + if (left[i] == right[j]) 0 else 1)
                 if (i > 0 && j > 0 && left[i] == right[j - 1] && left[i - 1] == right[j]) {
-                    current[j + 1] = minOf(current[j + 1], beforePrevious!![j - 1] + 1)
+                    current[j + 1] = minOf(current[j + 1], beforePrevious[j - 1] + 1)
                 }
             }
+            val reuse = beforePrevious
             beforePrevious = previous
             previous = current
+            current = reuse
         }
         return previous[right.length]
     }
@@ -87,9 +102,9 @@ object Fuzzy {
 enum class ItemAction { COPY_ID, PREPARE_GIVE, CREATIVE_GIVE, FIND_INVENTORY }
 enum class Stage { ROOT, ITEMS, ITEM_ACTIONS, QUANTITY }
 
-fun parseQuantity(text: String): Int? =
+fun parseQuantity(text: String, max: Int = 2304): Int? =
     text.takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
-        ?.toIntOrNull()?.takeIf { it in 1..2304 }
+        ?.toIntOrNull()?.takeIf { it in 1..max }
 
 class PaletteModel {
     var stage: Stage = Stage.ROOT

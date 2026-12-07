@@ -48,6 +48,14 @@ class SpotlightClient {
             MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.ScreenEvent.Init.Post> { event ->
                 dev.spotlight.ui.InventoryStorageButtons.attach(event)
             }
+            MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.RenderGuiEvent.Post> { event ->
+                val client = Minecraft.getInstance()
+                if (client.screen == null)
+                    dev.spotlight.ui.ToastManager.render(event.guiGraphics, client.font, client.window.guiScaledWidth, client.window.guiScaledHeight)
+            }
+            MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.ScreenEvent.Render.Post> { event ->
+                dev.spotlight.ui.ToastManager.render(event.guiGraphics, Minecraft.getInstance().font, event.screen.width, event.screen.height)
+            }
             MinecraftForge.EVENT_BUS.addListener<TickEvent.ClientTickEvent> { event ->
                 if (event.phase == TickEvent.Phase.END) {
                     LocationActions.tick()
