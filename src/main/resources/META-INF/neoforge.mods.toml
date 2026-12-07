@@ -15,6 +15,9 @@ description='''Keyboard-first Minecraft command palette with fuzzy search, macro
 [[mixins]]
 config="spotlight.mixins.json"
 
+[[mixins]]
+config="spotlight-optional.mixins.json"
+
 [[dependencies.spotlight]]
 modId="neoforge"
 type="required"

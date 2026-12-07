@@ -1,0 +1,8 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.spotlight.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["CommandKeyMixin", "VanillaOptionReadsMixin"],
+  "injectors": { "defaultRequire": 0 }
+}

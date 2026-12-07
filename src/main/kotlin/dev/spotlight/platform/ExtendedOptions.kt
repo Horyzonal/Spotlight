@@ -64,9 +64,9 @@ internal class ExtendedOptionsStore(private val path: Path) {
 }
 
 object ExtendedOptions {
-    private var store: ExtendedOptionsStore? = null
-    private var loadFailure: Exception? = null
-    private var initialized = false
+    @Volatile private var store: ExtendedOptionsStore? = null
+    @Volatile private var loadFailure: Exception? = null
+    @Volatile private var initialized = false
     private val vanillaRead = ThreadLocal.withInitial { false }
 
     @JvmStatic

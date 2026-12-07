@@ -169,8 +169,8 @@ object HeadDatabase {
                 net.minecraft.world.entity.EquipmentSlot.entries.map { entity.getItemBySlot(it) }
             }
         val observed = stacks.filter { !it.isEmpty && (it.`is`(Items.PLAYER_HEAD) || vanilla.contains(it.item)) }
-            .map { it.copy().apply { count = 1 } }.map(ClientItemStorage::encode).distinct()
-            .mapIndexed { index, raw -> Head("visible:$index", ClientItemStorage.decode(raw).hoverName.string, "Visible inventory / equipment", listOf("loaded", "head"), raw) }
+            .map { it.copy().apply { count = 1 } }.map { it to ClientItemStorage.encode(it) }.distinctBy { it.second }
+            .mapIndexed { index, (stack, raw) -> Head("visible:$index", stack.hoverName.string, "Visible inventory / equipment", listOf("loaded", "head"), raw) }
         return online + observed
     }
     fun search(query: String, entries: List<Head>, cancelled: () -> Boolean = { false }): List<Head> {
@@ -243,7 +243,7 @@ object HeadDatabase {
     }
     fun exportHead(head: Head, filename: String) = files.exportNbt(filename, head.raw)
     fun give(head: Head) = ClientItemStorage.give(listOf(head.raw))
-    private var pending: CompletableFuture<GameProfile>? = null
+    @Volatile private var pending: CompletableFuture<GameProfile>? = null
     fun resolve(value: String): CompletableFuture<GameProfile> {
         check(client.isSameThread) { "Client thread required" }
         requireNotNull(client.connection) { "Join a world first" }
@@ -253,8 +253,9 @@ object HeadDatabase {
         if (online != null) return CompletableFuture.completedFuture(online)
         check(pending?.isDone != false) { "Profile lookup already pending" }
         val unresolved = if (value.contains('-')) ResolvableProfile(java.util.Optional.empty(), java.util.Optional.of(UUID.fromString(value)), com.mojang.authlib.properties.PropertyMap()) else ResolvableProfile(java.util.Optional.of(value), java.util.Optional.empty(), com.mojang.authlib.properties.PropertyMap())
-        val request = unresolved.resolve().thenApply { it.gameProfile() }
+        // Timeout must complete the future stored in pending, else isDone stays false and locks out lookups forever.
+        val request = unresolved.resolve().thenApply { it.gameProfile() }.orTimeout(5, TimeUnit.SECONDS)
         pending = request
-        return request.orTimeout(5, TimeUnit.SECONDS)
+        return request.whenComplete { _, _ -> if (pending === request) pending = null }
     }
 }

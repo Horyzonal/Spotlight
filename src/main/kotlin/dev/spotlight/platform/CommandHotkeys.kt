@@ -25,6 +25,23 @@ internal object CommandHotkeys {
         "SUPER" to listOf(org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SUPER, org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SUPER),
     )
 
+    private class Binding(val id: String, val code: Int?, val mods: Set<String>)
+    private var compiledRevision = -1
+    private var compiled = emptyList<Binding>()
+    private fun bindings(): List<Binding> {
+        val settings = Spotlight.settings()
+        if (settings.hotkeyRevision != compiledRevision) {
+            compiledRevision = settings.hotkeyRevision
+            compiled = settings.hotkeysView.map { (id, chord) ->
+                val parts = chord.split('+')
+                val code = hotkeyCode(parts.last())
+                if (code == null && warned.add(chord)) notifySpotlight("Unsupported platform hotkey: $chord")
+                Binding(id, code, parts.dropLast(1).toSet())
+            }
+        }
+        return compiled
+    }
+
     fun tick() {
         val client = Minecraft.getInstance()
         fun down(code: Int) = InputConstants.isKeyDown(client.window.window, code)
@@ -32,12 +49,7 @@ internal object CommandHotkeys {
         // On macOS Cmd is the primary modifier: treat it as CTRL so one binding works with Cmd or Ctrl.
         val activeModifiers = if (Minecraft.ON_OSX && "SUPER" in rawModifiers)
             rawModifiers - "SUPER" + "CTRL" else rawModifiers
-        val pressed = Spotlight.settings().hotkeys.filterValues { chord ->
-            val parts = chord.split('+')
-            val code = hotkeyCode(parts.last())
-            if (code == null && warned.add(chord)) notifySpotlight("Unsupported platform hotkey: $chord")
-            parts.dropLast(1).toSet() == activeModifiers && code?.let(::down) == true
-        }.keys
+        val pressed = bindings().filter { it.mods == activeModifiers && it.code?.let(::down) == true }.mapTo(mutableSetOf()) { it.id }
         val newlyPressed = pressed - held
         held = pressed
         if (!client.isWindowActive || client.screen != null || client.overlay != null || client.player == null) return
