@@ -9,6 +9,7 @@ import java.net.URI
 
 class AboutScreen(private val parent: Screen?) : Screen(catalogText("About Spotlight")) {
     private val metadata = ModList.get().getModContainerById("spotlight").orElseThrow().modInfo
+    private val pfpTexture = ResourceLocation("spotlight", "textures/gui/pfp.png")
     private var left = 0
     private var top = 0
     private var panelWidth = 0
@@ -36,7 +37,7 @@ class AboutScreen(private val parent: Screen?) : Screen(catalogText("About Spotl
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(g)
         g.fill(left, top, left + panelWidth, top + 220, SpotlightTheme.color(0xFF202630))
-        g.blit(ResourceLocation("spotlight", "textures/gui/pfp.png"), left + 12, top + 12, 64, 64,
+        g.blit(pfpTexture, left + 12, top + 12, 64, 64,
             0f, 0f, 800, 800, 800, 800)
         g.themeText(font, "Spotlight", left + 88, top + 20, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, "Made by Horyzon", left + 88, top + 38, SpotlightTheme.color(0xFFF2F5FC))

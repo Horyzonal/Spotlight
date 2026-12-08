@@ -106,6 +106,13 @@ fun parseQuantity(text: String, max: Int = 2304): Int? =
     text.takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
         ?.toIntOrNull()?.takeIf { it in 1..max }
 
+private val PLAYER_NAME = Regex("[A-Za-z0-9_]{1,16}")
+
+fun requirePlayerName(name: String): String {
+    require(name.matches(PLAYER_NAME)) { "Invalid player name" }
+    return name
+}
+
 class PaletteModel {
     var stage: Stage = Stage.ROOT
         private set
