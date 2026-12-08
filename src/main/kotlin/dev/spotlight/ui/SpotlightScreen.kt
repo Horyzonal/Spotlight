@@ -13,6 +13,7 @@ import dev.spotlight.platform.CommandSuggestions
 import dev.spotlight.platform.SelectionKind
 import dev.spotlight.platform.ItemFacts
 import net.minecraft.client.Minecraft
+import net.minecraft.world.entity.LivingEntity
 import net.minecraft.client.gui.components.PlayerFaceExtractor
 import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.resources.Identifier
@@ -354,6 +355,11 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
                     graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, 16, 16)
                     true
                 }
+                SelectionKind.ENTITY_TYPES -> {
+                    val entity = EntityIcons.dummy(suggestion.iconId ?: suggestion.value) ?: return false
+                    EntityIcons.render(graphics, entity, x, y, 16)
+                    true
+                }
                 else -> false
             }
         } catch (_: IllegalArgumentException) { false }
@@ -407,6 +413,13 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             val suggestion = suggestions[entry.id]
             val itemId = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
                 else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null
+            val entityIcon: LivingEntity? = if (entry.id.startsWith("entity:")) {
+                val key = entry.itemId
+                if (key?.startsWith("uuid:") == true) {
+                    val uuid = key.removePrefix("uuid:")
+                    minecraft.level?.entitiesForRendering()?.firstOrNull { it is LivingEntity && it.uuid.toString() == uuid } as? LivingEntity
+                } else key?.let { EntityIcons.dummy(it) }
+            } else null
             val textRoom = (panelWidth - 24).coerceAtLeast(1) - 20
             val titleWide = clipped(caption, (textRoom - 28).coerceAtLeast(0))
             val detailWide = clipped(detailText, (textRoom - 28).coerceAtLeast(0))
@@ -447,8 +460,9 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
                             error = "Cannot render item: ${failure.message ?: failure.javaClass.simpleName}"
                         }
                     }
+                    if (entityIcon != null && entityIcon.isAlive) EntityIcons.render(graphics, entityIcon, iconX, iconY, 16)
                     pose.popMatrix()
-                    val wide = itemId != null || hasIcon
+                    val wide = itemId != null || hasIcon || entityIcon != null
                     val textX = x + if (wide) 28 else 8
                     val titleColor = if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF999FA9)
                     graphics.themeText(font, if (wide) titleWide else titleNarrow, textX, y + rowDy + 4, Anim.lerpColor(titleColor and 0x00FFFFFF, titleColor, rowA))
