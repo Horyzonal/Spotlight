@@ -10,6 +10,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.MultilineTextField
 import net.minecraft.client.gui.components.MultiLineEditBox
+import net.minecraft.client.gui.components.Whence
 import net.minecraft.client.gui.components.FittingMultiLineTextWidget
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.gui.narration.NarrationElementOutput
@@ -36,6 +37,11 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
     }
 
     private lateinit var cursorState: CursorMirror
+    private val editorInternals: Pair<java.lang.reflect.Field, java.lang.reflect.Method>? = runCatching {
+        val field = MultiLineEditBox::class.java.getDeclaredField("textField").apply { isAccessible = true }
+        val scroll = MultiLineEditBox::class.java.getDeclaredMethod("scrollToCursor").apply { isAccessible = true }
+        field to scroll
+    }.getOrNull()
     private val completionRows = mutableListOf<Button>()
     private var completion: MacroCompletion.Match? = null
     private var selected = 0
@@ -170,8 +176,16 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
         editor.value = edit.text
         cursorState.setValue(edit.text)
 
-        val leftKey = KeyEvent(InputConstants.KEY_LEFT, 0, 0)
-        repeat(edit.text.length - edit.cursor) { editor.keyPressed(leftKey); cursorState.keyPressed(leftKey) }
+        val internals = editorInternals
+        val seeked = internals != null && runCatching {
+            (internals.first.get(editor) as MultilineTextField).seekCursor(Whence.ABSOLUTE, edit.cursor)
+            cursorState.seekCursor(Whence.ABSOLUTE, edit.cursor)
+            internals.second.invoke(editor)
+        }.isSuccess
+        if (!seeked) {
+            val leftKey = KeyEvent(InputConstants.KEY_LEFT, 0, 0)
+            repeat(edit.text.length - edit.cursor) { editor.keyPressed(leftKey); cursorState.keyPressed(leftKey) }
+        }
         tracking = true
         listOpen = false
         dismissed = null

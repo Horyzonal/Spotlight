@@ -54,7 +54,7 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
         search.setTooltip(Tooltip.create(catalogText("Live search across saved pages · results open source page")))
         search.setMaxLength(200)
         search.value = query
-        search.setResponder { value -> attempt { query = value; offset = 0; reload() } }
+        search.setResponder(searchResponder)
         fun button(label: String, row: Int, action: () -> Unit) {
             val paired = row <= 1 || row >= 10
             val buttonWidth = if (paired) (layout.sidebarWidth - 2) / 2 else layout.sidebarWidth
@@ -83,7 +83,7 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
             notice = "Creative copy requested; local cursor retained"
             notifySpotlight(notice)
         }
-        button("Clear search", 10) { query = ""; search.value = ""; reload() }
+        button("Clear search", 10) { search.setResponder(java.util.function.Consumer<String> { }); search.value = ""; query = ""; offset = 0; search.setResponder(searchResponder); reload() }
         button("Close", 11) { onClose() }
         attempt { reload() }
     }
@@ -91,6 +91,8 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
     private fun prompt(title: String, value: String = "", hint: String = "", action: (String) -> Unit) {
         minecraft.setScreen(PromptScreen(this, title, value, hint, action))
     }
+    private val searchResponder = java.util.function.Consumer<String> { value -> attempt { query = value; offset = 0; reload() } }
+
     private fun reload() {
         local.persist = { items, inventory, cursor ->
             ClientItemStorage.atomicReplacePageItems(page, items, cursor, null, inventory)
@@ -117,9 +119,7 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
                     val target = matches.getOrNull(offset + slotId) ?: return@attempt
                     val address = target.first.substringBefore(' ').split(':')
                     page = address[0].toInt()
-                    query = ""
-                    search.value = ""
-                    reload()
+                    search.setResponder(java.util.function.Consumer<String> { }); search.value = ""; query = ""; offset = 0; search.setResponder(searchResponder); reload()
                     notice = "Opened source page $page · slot ${address[1].toInt() + 1}; no item moved"
                 }
             } else {

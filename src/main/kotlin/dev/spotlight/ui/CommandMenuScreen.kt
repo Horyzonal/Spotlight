@@ -96,7 +96,7 @@ internal class CommandMenuScreen(
             moveSelection(if (event.isUp || (event.key() == InputConstants.KEY_TAB && event.hasShiftDown())) -1 else 1)
             return true
         }
-        if (event.isConfirmation) { choose(selected); return true }
+        if (event.isConfirmation) { if (focused != null) return super.keyPressed(event); choose(selected); return true }
         return super.keyPressed(event)
     }
 

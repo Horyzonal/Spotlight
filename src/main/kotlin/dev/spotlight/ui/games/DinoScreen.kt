@@ -17,6 +17,8 @@ class DinoScreen(private val parent: Screen?) : Screen(catalogText("Dino Runner"
     private val game = DinoGame(System.nanoTime())
     private val controls = "Space / Up: jump · Hold Down: duck · P: pause / resume · R: restart · Esc: back"
     private var controlLines = emptyList<net.minecraft.util.FormattedCharSequence>()
+    private var headerKey = ""
+    private var headerLines = emptyList<net.minecraft.util.FormattedCharSequence>()
 
     override fun isPauseScreen() = false
 
@@ -59,7 +61,13 @@ class DinoScreen(private val parent: Screen?) : Screen(catalogText("Dino Runner"
             game.paused -> "Paused · P: resume"
             else -> "Jump rocks · Duck gliders · Speed: %.1f".format(game.speed)
         }
-        val header = font.split(catalogText("Dino Runner · Score: ${game.score}\n$status"), (width - 16).coerceAtLeast(1))
+        val headerText = "Dino Runner · Score: ${game.score}\n$status"
+        val key = "$headerText|$width"
+        if (key != headerKey) {
+            headerKey = key
+            headerLines = font.split(catalogText(headerText), (width - 16).coerceAtLeast(1))
+        }
+        val header = headerLines
         header.forEachIndexed { i, line -> graphics.themeText(font, line, 8, 8 + i * font.lineHeight, SpotlightTheme.color(0xFFF2F5FC)) }
         val top = 16 + header.size * font.lineHeight
         val hints = controlLines
