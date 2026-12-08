@@ -32,6 +32,14 @@ object SpotlightSettingsCheck {
             check(runCatching { cached.setReplaceCommandKey(false) }.isFailure)
             check(cached.replaceCommandKey)
             check(Files.readString(path.resolve("blocker")) == "keep")
+            val junk = path.resolve("junk.properties")
+            Files.writeString(junk, "replaceCommandKey=true\nanimations=false\njunkKey=forever\n")
+            val loaded = SpotlightSettings(junk)
+            loaded.setAnimations(true)
+            check(Files.readString(junk).contains("junkKey"))
+            val big = path.resolve("big.properties")
+            Files.writeString(big, "x".repeat(65537))
+            check(runCatching { SpotlightSettings(big) }.isFailure)
             Files.list(path.parent).use { files -> check(files.noneMatch { it.fileName.toString().endsWith(".tmp") }) }
             println("Spotlight settings checks passed")
         } finally {

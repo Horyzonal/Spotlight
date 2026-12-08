@@ -61,7 +61,8 @@ internal class RegionSelectionState(
         fun valid(p: RegionPoint) = p.x.toLong() in -29_999_999L..29_999_999L &&
             p.z.toLong() in -29_999_999L..29_999_999L && p.y in minY..maxY
         require(valid(a) && valid(b)) { "Source outside build height or world coordinates" }
-        volume() 
+        val volume = volume()
+        require(volume != null && volume <= 32768L) { "Region too large; max 32768 blocks" }
         if (blockId != null) return "/fill ${a.coordinates()} ${b.coordinates()} $blockId $mode" +
                     (replaceBlockId?.let { " $it" } ?: "")
         val (d, end) = requireNotNull(destinationBounds()) { "Select clone destination with LMB first" }

@@ -229,5 +229,14 @@ object RequestedCoreCheck {
         check(merge(emptyList(), listOf(home), listOf(changed)).merged == null)
         rejects { merge(emptyList(), listOf(home, home), emptyList()) }
         rejects { merge(emptyList(), listOf(home.copy(scope = "world:b")), emptyList()) }
+        check(requirePlayerName("Notch") == "Notch")
+        check(requirePlayerName("a_b_123") == "a_b_123")
+        check(requirePlayerName("x".repeat(16)) == "x".repeat(16))
+        rejects { requirePlayerName("") }
+        rejects { requirePlayerName("x".repeat(17)) }
+        rejects { requirePlayerName("a b") }
+        rejects { requirePlayerName("a;say hi") }
+        rejects { requirePlayerName("a\nb") }
+        rejects { requirePlayerName("§x") }
     }
 }
