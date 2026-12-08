@@ -12,9 +12,9 @@ object ThemeCheck {
         check(!shadow("FFFFFFFF"))
         check(shadow("FF000000"))
         check(shadow("FF757575") && !shadow("FF767676"))
-        check(!shadow("FF00FF00")) 
+        check(!shadow("FF00FF00"))
         check(shadow("FF0000FF"))
-        check(shadow("00757575") && !shadow("00767676")) 
+        check(shadow("00757575") && !shadow("00767676"))
         check(ThemeColor.entries.map { it.defaultArgb }.distinct().size == ThemeColor.entries.size)
         ThemeColor.entries.forEach { check(Theme.defaults.color(it.defaultArgb) == it.defaultArgb.toInt()) }
         check(Theme.defaults.color(0x01020304) == 0x01020304)
@@ -60,9 +60,13 @@ object ThemeCheck {
             check(partial.config.metric("paletteWidth", 560) == 700)
             check(Files.readString(path) == "colors.text=bad\nlayout.paletteWidth=700\n")
             check(Theme.load(directory).warnings.isNotEmpty())
+            val huge = directory.resolve("huge-theme.properties")
+            Files.writeString(huge, "x".repeat(1_048_577))
+            check(Theme.load(huge).warnings.isNotEmpty())
         } finally {
             Files.deleteIfExists(path)
             Files.deleteIfExists(path.parent)
+            Files.deleteIfExists(directory.resolve("huge-theme.properties"))
             Files.deleteIfExists(directory)
         }
         println("Theme checks passed")
