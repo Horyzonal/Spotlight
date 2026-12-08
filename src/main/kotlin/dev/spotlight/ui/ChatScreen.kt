@@ -3,8 +3,10 @@ package dev.spotlight.ui
 import com.mojang.authlib.GameProfile
 import dev.spotlight.core.Entry
 import dev.spotlight.core.Fuzzy
+import dev.spotlight.core.requirePlayerName
 import dev.spotlight.platform.ChatHistory
 import dev.spotlight.platform.ChatMessage
+import dev.spotlight.platform.ChatMode
 import dev.spotlight.platform.EncryptedChat
 import dev.spotlight.platform.chatTimestampNeeded
 import dev.spotlight.platform.formatChatTime
@@ -82,9 +84,9 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         addRenderableWidget(catalogButton("Public", left + 10, top + 12, sidebarWidth - 20, 32) { select(null) })
         addRenderableWidget(catalogButton("+ Create chat", left + 10, top + 52, sidebarWidth - 20) { createChat() })
         addRenderableWidget(catalogButton("×", left + panelWidth - 34, top + 12, 24) { onClose() })
-        encryptButton = addRenderableWidget(catalogButton("Encrypted", left + panelWidth - 142, top + 14, 100) {
+        encryptButton = addRenderableWidget(catalogButton("Encrypted", left + panelWidth - 160, top + 14, 118) {
             val player = selected ?: return@catalogButton
-            ChatHistory.toggleEncrypted(player)
+            ChatHistory.cycleEncryption(player)
             updateEncryptionButton()
         })
         updateEncryptionButton()
@@ -141,13 +143,20 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     private fun updateEncryptionButton() {
         if (!::encryptButton.isInitialized) return
         encryptButton.visible = selected != null
-        encryptButton.message = catalogText(if (selected?.let(ChatHistory::isEncrypted) == true)
-            "Encrypted: on" else "Encrypted: off")
+        val mode = selected?.let(ChatHistory::encryptionMode)
+        encryptButton.message = catalogText(when (mode) {
+            null -> "Encrypted: off"
+            ChatMode.CC -> "Encrypted: CC"
+            ChatMode.SPOTLIGHT -> "Encrypted: Spotlight"
+        })
         val unavailable = selected?.let(EncryptedChat::unavailable)
         encryptButton.active = selected != null && unavailable == null
-        encryptButton.setTooltip(Tooltip.create(catalogText(unavailable
-            ?: if (selected?.let { it == minecraft!!.player?.uuid } == true)
-                "Self-chat can use a local encryption key" else "Recipient has a Minecraft chat public key")))
+        encryptButton.setTooltip(Tooltip.create(catalogText(unavailable ?: when (mode) {
+            ChatMode.CC -> "ClientCommands-compatible encryption. Interoperable with CC, but legacy RSA blocks are malleable by a malicious server. Click for Spotlight mode."
+            ChatMode.SPOTLIGHT -> "Spotlight encryption: RSA-OAEP + AES-GCM. Authenticated; tampering, reordering and truncation are rejected. Only Spotlight recipients can read. Click to turn off."
+            null -> if (selected?.let { it == minecraft!!.player?.uuid } == true)
+                "Self-chat can use a local encryption key. Click for ClientCommands-compatible mode." else "Recipient has a Minecraft chat public key. Click for ClientCommands-compatible mode."
+        })))
     }
 
     private fun updateInputHint() {
@@ -162,10 +171,12 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
             require(text.length <= 256 && text.none { it < ' ' }) { "Message must be 1..256 characters without control characters" }
             val connection = requireNotNull(minecraft!!.connection) { "Join a world first" }
             val player = selected?.let { ChatHistory.conversation(it) }
+            if (player != null) requirePlayerName(player.name)
+            val mode = player?.let { ChatHistory.encryptionMode(it.id) }
             when {
                 selected == null -> connection.sendChat(text)
                 player == null -> error("Chat unavailable")
-                ChatHistory.isEncrypted(player.id) -> EncryptedChat.send(player.name, text)
+                mode != null -> EncryptedChat.send(player.name, text, mode)
                 else -> connection.sendCommand("msg ${player.name} $text")
             }
             input.value = ""

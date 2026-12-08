@@ -69,6 +69,20 @@ object ItemFactsCheck {
         val seconds = song.lengthInSeconds().toInt()
         check(ItemFacts.summary(disc) == "Comparator ${song.comparatorOutput()} · ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
         check(ItemFacts.describe(disc).any { it.string == "Track duration: ${song.lengthInSeconds().toInt()} seconds" })
+        val flesh = ItemFacts.describe(ItemStack(Items.ROTTEN_FLESH)).map { it.string }
+        check(flesh.any { it.startsWith("Effect:") && it.contains("hunger", true) && it.contains("80% chance") })
+        check(ItemFacts.summary(ItemStack(Items.ROTTEN_FLESH))!!.contains("80%"))
+        check(ItemFacts.summary(ItemStack(Items.PUFFERFISH))!!.contains("poison", true))
+        val honey = ItemFacts.summary(ItemStack(Items.HONEY_BOTTLE))!!
+        check(honey.contains("removes", true) && honey.contains("poison", true))
+        check(ItemFacts.summary(ItemStack(Items.MILK_BUCKET)) == "clears all effects")
+        check(ItemFacts.summary(ItemStack(Items.STICK)) == "Stack 64")
+        check(ItemFacts.describe(ItemStack(Items.APPLE)).none { it.string.startsWith("Rarity:") })
+        val puffer = ItemFacts.describe(ItemStack(Items.PUFFERFISH)).map { it.string }
+        check(puffer.any { it.contains("poison", true) })
+        check(puffer.any { it.contains("nausea", true) || it.contains("confusion", true) })
+        check(ItemFacts.describe(ItemStack(Items.MILK_BUCKET)).any { it.string == "Clears all status effects" })
+        check(ItemFacts.describe(ItemStack(Items.CHORUS_FRUIT)).any { it.string.startsWith("Random teleport within") })
         println("ItemFactsCheck passed: native facts, catalog summaries, offline wiki parsing and URL validation")
     }
 }

@@ -295,6 +295,31 @@ internal object PlatformCheck {
             Files.deleteIfExists(path)
             Files.deleteIfExists(directory)
         }
+        val optionsDir = Files.createTempDirectory("spotlight-options-check")
+        val optionsPath = optionsDir.resolve("extended.properties")
+        try {
+            val options = ExtendedOptionsStore(optionsPath)
+            options.save(5.0, 90)
+            check(options.gamma == 5.0 && options.fov == 90)
+            check(ExtendedOptionsStore(optionsPath).gamma == 5.0)
+            val threads = (0 until 4).map { t ->
+                Thread { repeat(25) { options.save((t * 25 + it).toDouble(), t * 25 + it) } }
+            }
+            threads.forEach { it.start() }
+            threads.forEach { it.join() }
+            val last = ExtendedOptionsStore(optionsPath)
+            check(last.gamma == options.gamma && last.fov == options.fov)
+        } finally {
+            Files.deleteIfExists(optionsPath)
+            Files.deleteIfExists(optionsDir)
+        }
+        check(stripChatFormatting("§7[§bAdmin§7] §fSteve§7: hi") == "[Admin] Steve: hi")
+        check(matchChatPlayer("[Admin] Steve", listOf("Steve", "Steve2")) == "Steve")
+        check(matchChatPlayer("Steve2", listOf("Steve", "Steve2")) == "Steve2")
+        check(matchChatPlayer("[VIP] Alex [MVP]", listOf("Steve", "Alex")) == null)
+        check(matchChatPlayer("Steve joined", listOf("Steve")) == null)
+        check(matchChatPlayer("Notch", listOf("Steve")) == null)
+        check(matchChatPlayer("Steve", emptyList()) == null)
         ClientDebugCheck.run()
         println("Platform checks passed")
     }

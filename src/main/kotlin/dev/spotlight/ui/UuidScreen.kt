@@ -8,9 +8,11 @@ import dev.spotlight.platform.worldUnavailable
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
+import net.minecraft.client.gui.components.PlayerFaceRenderer
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.world.entity.LivingEntity
 import java.util.UUID
 
 internal fun uuidEntries(online: List<Pair<UUID, String>>, loaded: List<Entry>): List<Entry> =
@@ -29,15 +31,20 @@ class UuidScreen(private val parent: Screen?) : Screen(catalogText("uuid")) {
     private var panelWidth = 1
     private var ticks = 0
     private var error: String? = null
+    private var loadedIcons = emptyMap<String, LivingEntity>()
+    private var playerSkins = emptyMap<String, net.minecraft.client.multiplayer.PlayerInfo>()
     private val rowStep get() = SpotlightTheme.metric("compactRowHeight", 24, 22, 80) + 14
 
     override fun isPauseScreen() = false
 
     private fun currentEntries(): List<Entry> {
         if (worldUnavailable() != null) return emptyList()
-        val online = minecraft.connection?.onlinePlayers.orEmpty().map { it.profile.id to it.profile.name }
+        val onlinePlayers = minecraft.connection?.onlinePlayers.orEmpty()
+        playerSkins = onlinePlayers.associateBy { it.profile.id.toString() }
         val loaded = minecraft.level?.entitiesForRendering()?.toMutableList() ?: mutableListOf()
         minecraft.player?.let { loaded.add(it) }
+        loadedIcons = loaded.filterIsInstance<LivingEntity>().associateBy { it.uuid.toString() }
+        val online = onlinePlayers.map { it.profile.id to it.profile.name }
         return uuidEntries(online, loaded.map {
             Entry(it.uuid.toString(), it.displayName.string, BuiltInRegistries.ENTITY_TYPE.getKey(it.type).toString())
         })
@@ -128,6 +135,14 @@ class UuidScreen(private val parent: Screen?) : Screen(catalogText("uuid")) {
         super.render(graphics, mouseX, mouseY, delta)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
         results.drop(offset).take(count).forEachIndexed { index, entry ->
+            val rowY = 38 + index * rowStep
+            val iconX = left + panelWidth - 26
+            val skin = playerSkins[entry.id]?.skin
+            if (entry.detail == "minecraft:player" && skin != null) {
+                PlayerFaceRenderer.draw(graphics, skin, iconX + 2, rowY + 2, 16)
+            } else {
+                loadedIcons[entry.id]?.let { EntityIcons.render(graphics, it, iconX, rowY, 20) }
+            }
             graphics.themeText(font, catalogClip(font, entry.id, panelWidth), left, 60 + index * rowStep, SpotlightTheme.color(0xFF9DADC3))
         }
         if (results.isEmpty() && count > 0) graphics.themeText(font, catalogClip(font, "No matching online players or loaded entities", panelWidth), left, 38, SpotlightTheme.color(0xFF9DADC3))

@@ -27,7 +27,7 @@ public abstract class RegionSelectionMouseMixin {
         if (action == InputConstants.RELEASE) {
             if (left) spotlight$leftDown = false;
             else spotlight$rightDown = false;
-            if (held && client.screen == null) ci.cancel();
+            if (held && client.screen == null && RegionSelection.INSTANCE.active()) ci.cancel();
             return;
         }
         if (action != InputConstants.PRESS || client.screen != null || client.getOverlay() != null ||
