@@ -63,11 +63,12 @@ class ItemVault(val directory: Path) {
         }
     }
     fun history(): List<String> = Files.list(directory).use { paths -> paths.filter { it.fileName.toString().startsWith("revision-") && it.fileName.toString().endsWith(".nbt") }.map { it.fileName.toString() }.sorted(compareBy<String> { it.substringAfter("revision-").substringBefore('-').toLongOrNull() ?: -1 }).toList() }
-    fun restoreRevision(name: String) {
+    fun restoreRevision(name: String, validate: (CompoundTag) -> Unit = {}) {
         check(!state.contains("Cursor")) { "Place saved local cursor before restoring revisions" }
         require(name in history()) { "Unknown revision" }
         val restored = read(directory.resolve(name))
         require(restored.getIntOr("Version", 0) == 1) { "Unsupported revision" }
+        validate(restored)
         mutate { target ->
             listOf("Pages", "Kits", "Archive").forEach { key -> target.put(key, requireNotNull(restored.getCompound(key).orElse(null)).copy()) }
             listOf("Cursor", "CursorSource", "ArchiveOrder", "ArchiveSequence").forEach { key ->

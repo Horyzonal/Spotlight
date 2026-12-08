@@ -12,6 +12,7 @@ import dev.spotlight.platform.CommandSuggestion
 import dev.spotlight.platform.CommandSuggestions
 import dev.spotlight.platform.SelectionKind
 import dev.spotlight.platform.ItemFacts
+import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.components.PlayerFaceExtractor
 import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.resources.Identifier
@@ -191,8 +192,20 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         refresh()
     }
 
-    private fun argumentHint(): String? = if (flow.state.stage == PaletteStage.ROOT && input.value.startsWith('/'))
-        CommandSuggestions.argumentHint(input.value) else null
+    private var hintKey: String? = null
+    private var hintConnection: Any? = null
+    private var cachedHint: String? = null
+    private fun argumentHint(): String? {
+        if (flow.state.stage != PaletteStage.ROOT || !input.value.startsWith('/')) return null
+        val connection = Minecraft.getInstance()?.connection
+        val key = input.value
+        if (key != hintKey || connection !== hintConnection) {
+            hintKey = key
+            hintConnection = connection
+            cachedHint = CommandSuggestions.argumentHint(key)
+        }
+        return cachedHint
+    }
 
     private fun command(id: String?) = commands.firstOrNull { it.id == id }
     private fun commandEntry(command: SpotlightCommand): Entry {
@@ -931,7 +944,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         graphics.enableScissor(left + 12, footerTop + dy, left + 12 + footerTextWidth, bottom + dy)
                 val statusColor = if (error != null || themeWarning != null) SpotlightTheme.color(0xFFFFA49A) else SpotlightTheme.color(0xFF9DADC3)
                 graphics.themeText(font, clipped(status, footerTextWidth), left + 12, footerTop + dy, Anim.lerpColor(statusColor and 0x00FFFFFF, statusColor, contentA))
-        font.split(Component.literal(footerHints()), footerTextWidth.coerceAtLeast(1)).take(footerLines.size).forEachIndexed { index, line ->
+        footerLines.forEachIndexed { index, line ->
             graphics.themeText(font, line, left + 12, footerTop + 13 + index * font.lineHeight + dy, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
         }
         graphics.disableScissor()

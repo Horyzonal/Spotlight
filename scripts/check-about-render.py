@@ -1,3 +1,4 @@
+if not __debug__: raise SystemExit("check scripts must run without -O/PYTHONOPTIMIZE")
 import pathlib
 import re
 import subprocess
