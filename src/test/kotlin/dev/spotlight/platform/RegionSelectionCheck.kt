@@ -57,7 +57,14 @@ internal object RegionSelectionCheck {
         large.select(true, RegionPoint(-29_999_999, -64, -29_999_999))
         large.select(false, RegionPoint(29_999_999, 319, 29_999_999))
         check(large.volume() == 59_999_999L * 384 * 59_999_999)
-        check(large.command(-64, 319).startsWith("/fill "))
+        fails { large.command(-64, 319) }
+        val capped = RegionSelectionState("minecraft:air", "replace")
+        capped.select(true, RegionPoint(0, 0, 0))
+        capped.select(false, RegionPoint(31, 31, 31))
+        check(capped.volume() == 32768L)
+        check(capped.command(-64, 319).startsWith("/fill "))
+        capped.select(false, RegionPoint(32, 31, 31))
+        fails { capped.command(-64, 319) }
         println("RegionSelectionCheck passed")
     }
 }

@@ -15,7 +15,7 @@ internal fun registerLocation() {
     registerCommand("spawn_location", "Spawn location", "Teleport to saved world spawn; not a bed or respawn anchor", unavailable = {
         worldUnavailable() ?: if (LocationActions.spawn() == null) LocationActions.spawnStatus() else null
     }) {
-        val teleport = Spotlight.commands.single { it.id == "spotlight:tp" }
+        val teleport = Spotlight.commands.firstOrNull { it.id == "spotlight:tp" } ?: error("Teleport command unavailable")
         teleport.unavailable()?.let { error(it) }
         Spotlight.run(teleport, CommandContext(text = "spawn"))
     }
