@@ -62,6 +62,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
     private var error: String? = null
     private var command: String? = null
     private var previewScope: String? = null
+    private var previewConnection: Any? = null
     private val execution = MacroExecutionState()
     private var left = 0
     private var panelWidth = 1
@@ -207,6 +208,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
                 val scope = Spotlight.scope()
                 runtimeVariables = MacroRuntime.variables(macro.template).toMap()
                 previewScope = scope
+                previewConnection = minecraft?.connection
                 variableError = null
             } catch (failure: Exception) {
                 variableError = failure.message ?: failure.javaClass.simpleName
@@ -288,12 +290,16 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
                 variableError = null
             }
             val variables = captureVariables() ?: throw IllegalStateException(variableError ?: "Runtime variables unavailable")
-            require(Spotlight.scope() == previewScope) { "World changed; cancel and start the macro again" }
+            require(Spotlight.scope() == previewScope && minecraft?.connection === previewConnection) { "World changed; cancel and start the macro again" }
             checkDimensions()
             val expanded = MacroTemplates.expand(macro.template, drafts, variables)
             command = expanded
             val connection = requireNotNull(minecraft!!.connection) { "Join a world first" }
-            if (expanded.startsWith('/')) connection.sendCommand(expanded.substring(1)) else connection.sendChat(expanded)
+            when {
+                expanded.startsWith("//") -> connection.sendCommand(dev.spotlight.platform.collapseCommandSpaces(expanded.substring(1)).trimEnd(' '))
+                expanded.startsWith('/') -> Spotlight.executeSlash(expanded)
+                else -> connection.sendChat(expanded)
+            }
             sent = true
         } catch (failure: Exception) { fail(failure) }
         finally { execution.finish(sent) }

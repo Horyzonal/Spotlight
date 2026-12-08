@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+if not __debug__: raise SystemExit("check scripts must run without -O/PYTHONOPTIMIZE")
 """Bounded JDI smoke check; requires free loopback port 5005 and JDK 25."""
 import os
 from pathlib import Path

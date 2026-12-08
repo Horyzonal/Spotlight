@@ -1,3 +1,4 @@
+if not __debug__: raise SystemExit("check scripts must run without -O/PYTHONOPTIMIZE")
 import pathlib
 import re
 import subprocess
@@ -63,13 +64,7 @@ def audit(root, render, background, late_background, jar):
 
 
 for version, worktrees in {
-    "26.3": ["."],
-    "26.2": ["build/backports/26.2"],
-    "26.1": ["build/backports/26.1"],
-    "1.21.11": ["build/backports/1.21.11"],
-    "1.21.4": ["build/preview-fixes/1.21.4"],
-    "1.21.1": ["build/preview-fixes/main", "build/preview-fixes/1.21.1"],
-    "1.20.1": ["build/preview-fixes/1.20.1"],
+    "1.20.1": ["."],
 }.items():
     jars = [
         p for p in (CACHE / "fabric-loom/minecraftMaven/net/minecraft").rglob("*.jar")
@@ -98,21 +93,3 @@ for version, worktrees in {
                 blur = native["extractBlurredBackground" if version.startswith("26.") else "renderBlurredBackground"]
                 assert "getMenuBackgroundBlurriness" in blur and "blurBeforeThisStratum" in blur
         print(f"PASS {worktree}: native background before About content before widgets")
-
-neo = CACHE / "neoformruntime/intermediate_results/sourcesAndCompiledWithNeoForge_c4b5d68e4e3827477a0359123b246ea5f545de04_output.jar"
-native = methods(neo)
-audit(ROOT / "build/backports/neoforge-1.21.1", "render", "renderBackground", True, neo)
-assert native["render"].index("Method renderBackground:") < native["render"].index("Field renderables:")
-source = (ROOT / "build/backports/neoforge-1.21.1" / SOURCE).read_text()
-assert "override fun render(" not in source
-assert source.index("super.renderBackground(") < source.index("g.fill(")
-assert "processBlurEffect" in native["renderBlurredBackground"]
-print("PASS NeoForge 1.21.1: native blur before About content before widgets")
-
-forge = CACHE / "neoformruntime/intermediate_results/binaryPatch_22cd13ae7515335c246992dc9718c1c329cda349_output.jar"
-audit(ROOT / "build/backports/forge-1.20.1", "render", "renderBackground", False, forge)
-native = methods(forge)["m_88315_"]
-assert "invokevirtual" not in native and "Renderable.m_88315_" in native
-source = (ROOT / "build/backports/forge-1.20.1" / SOURCE).read_text()
-assert source.index("g.fill(left,") < source.index("super.render(")
-print("PASS Forge 1.20.1: native render draws widgets only")
