@@ -119,6 +119,7 @@ object ClientItemStorage {
     }
     fun copyArchivePage(number: Int, raw: List<CompoundTag>) {
         require(raw.size <= 54) { "Page holds 54 slots" }
+        raw.forEach { tag -> decode(tag).also { ItemStack.validateStrict(it).getOrThrow { e -> IllegalArgumentException(e) } } }
         val previous = page(number)
         require(items(previous).isEmpty()) { "Destination page must be empty" }
         store().mutate { it.getCompoundOrEmpty("Pages").put(number.toString(), container(previous.getStringOr("Name", "Page $number"), raw.mapIndexed { index, tag -> index to tag.copy() }.toMap())) }
@@ -290,11 +291,28 @@ object ClientItemStorage {
         val imported = ItemVault.read(store().localFile(filename))
         require(imported.get("Items") is ListTag) { "Expected vanilla chest Items list; mod-specific formats not supported" }
         val stacks = items(imported)
+        stacks.values.forEach { raw -> decode(raw).also { ItemStack.validateStrict(it).getOrThrow { e -> IllegalArgumentException(e) } } }
         require(items(page(number)).isEmpty()) { "Import needs an empty page; original preserved" }
         store().mutate { it.getCompoundOrEmpty("Pages").put(number.toString(), container(imported.getStringOr("Name", "Imported page $number"), stacks)) }
     }
     fun history() = store().history()
-    fun restoreRevision(name: String) { store().restoreRevision(name); previousObserved = emptyList() }
+    fun restoreRevision(name: String) {
+        store().restoreRevision(name) { restored ->
+            fun validateStack(raw: CompoundTag) {
+                decode(raw).also { ItemStack.validateStrict(it).getOrThrow { e -> IllegalArgumentException(e) } }
+            }
+            restored.getCompound("Pages").orElse(null)?.let { pages ->
+                pages.keySet().forEach { key -> items(pages.getCompoundOrEmpty(key)).values.forEach(::validateStack) }
+            }
+            restored.getCompound("Kits").orElse(null)?.let { kits ->
+                kits.keySet().forEach { key -> items(kits.getCompoundOrEmpty(key)).values.forEach(::validateStack) }
+            }
+            restored.getCompound("Archive").orElse(null)?.let { archive ->
+                archive.keySet().forEach { key -> validateStack(archive.getCompoundOrEmpty(key)) }
+            }
+        }
+        previousObserved = emptyList()
+    }
     fun tick() {
         if (archiveStopped || failure != null || client.player == null || client.connection == null) return
         try {
