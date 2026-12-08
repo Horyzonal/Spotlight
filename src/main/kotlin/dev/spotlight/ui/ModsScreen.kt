@@ -9,7 +9,7 @@ import net.minecraft.client.gui.screens.Screen
 
 class ModsScreen(private val parent: Screen?) : Screen(catalogText("Installed mods")) {
     private var draft = ""
-    private var mods = InstalledMods.search("")
+    private var mods = runCatching { InstalledMods.search("") }.getOrElse { emptyList() }
     private var selected: InstalledMods.Mod? = null
     private var status = InstalledMods.configStatus
     private val rows = mutableListOf<Button>()
@@ -42,10 +42,10 @@ class ModsScreen(private val parent: Screen?) : Screen(catalogText("Installed mo
             }
         })
         homepage = addRenderableWidget(catalogButton("Homepage…", left + panelWidth / 3, height - 100, panelWidth / 3 - 2) {
-            selected?.homepage?.let { ConfirmLinkScreen.confirmLinkNow(this, it) }
+            selected?.homepage?.takeIf { it.scheme == "http" || it.scheme == "https" }?.let { ConfirmLinkScreen.confirmLinkNow(this, it) }
         })
         issues = addRenderableWidget(catalogButton("Issues…", left + panelWidth * 2 / 3, height - 100, panelWidth / 3) {
-            selected?.issues?.let { ConfirmLinkScreen.confirmLinkNow(this, it) }
+            selected?.issues?.takeIf { it.scheme == "http" || it.scheme == "https" }?.let { ConfirmLinkScreen.confirmLinkNow(this, it) }
         })
         addRenderableWidget(catalogButton("Previous", left, height - 48, panelWidth / 3 - 2) { page = (page - 1).coerceAtLeast(0); rebuildRows() })
         addRenderableWidget(catalogButton("Next", left + panelWidth / 3, height - 48, panelWidth / 3 - 2) { page++; rebuildRows() })

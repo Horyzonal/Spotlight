@@ -12,6 +12,8 @@ import dev.spotlight.platform.CommandSuggestion
 import dev.spotlight.platform.CommandSuggestions
 import dev.spotlight.platform.SelectionKind
 import dev.spotlight.platform.ItemFacts
+import net.minecraft.client.Minecraft
+import net.minecraft.world.entity.LivingEntity
 import net.minecraft.client.gui.components.PlayerFaceRenderer
 import net.minecraft.client.renderer.RenderType
 import net.minecraft.resources.ResourceLocation
@@ -188,8 +190,20 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         refresh()
     }
 
-    private fun argumentHint(): String? = if (flow.state.stage == PaletteStage.ROOT && input.value.startsWith('/'))
-        CommandSuggestions.argumentHint(input.value) else null
+    private var hintKey: String? = null
+    private var hintConnection: Any? = null
+    private var cachedHint: String? = null
+    private fun argumentHint(): String? {
+        if (flow.state.stage != PaletteStage.ROOT || !input.value.startsWith('/')) return null
+        val connection = Minecraft.getInstance()?.connection
+        val key = input.value
+        if (key != hintKey || connection !== hintConnection) {
+            hintKey = key
+            hintConnection = connection
+            cachedHint = CommandSuggestions.argumentHint(key)
+        }
+        return cachedHint
+    }
 
     private fun command(id: String?) = commands.firstOrNull { it.id == id }
     private fun commandEntry(command: SpotlightCommand): Entry {
@@ -338,6 +352,11 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
                     graphics.blitSprite(RenderType::guiTextured, sprite, x, y, 16, 16)
                     true
                 }
+                SelectionKind.ENTITY_TYPES -> {
+                    val entity = EntityIcons.dummy(suggestion.iconId ?: suggestion.value) ?: return false
+                    EntityIcons.render(graphics, entity, x, y, 16)
+                    true
+                }
                 else -> false
             }
         } catch (_: IllegalArgumentException) { false }
@@ -387,6 +406,13 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             val suggestion = suggestions[entry.id]
             val itemId = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
                 else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null
+            val entityIcon: LivingEntity? = if (entry.id.startsWith("entity:")) {
+                val key = entry.itemId
+                if (key?.startsWith("uuid:") == true) {
+                    val uuid = key.removePrefix("uuid:")
+                    minecraft?.level?.entitiesForRendering()?.firstOrNull { it is LivingEntity && it.uuid.toString() == uuid } as? LivingEntity
+                } else key?.let { EntityIcons.dummy(it) }
+            } else null
             val textRoom = (panelWidth - 24).coerceAtLeast(1) - 20
             val titleWide = clipped(caption, (textRoom - 28).coerceAtLeast(0))
             val detailWide = clipped(detailText, (textRoom - 28).coerceAtLeast(0))
@@ -427,8 +453,9 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
                             error = "Cannot render item: ${failure.message ?: failure.javaClass.simpleName}"
                         }
                     }
+                    if (entityIcon != null && entityIcon.isAlive) EntityIcons.render(graphics, entityIcon, iconX, iconY, 16)
                     pose.popPose()
-                    val wide = itemId != null || hasIcon
+                    val wide = itemId != null || hasIcon || entityIcon != null
                     val textX = x + if (wide) 28 else 8
                     val titleColor = if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF999FA9)
                     graphics.themeText(font, if (wide) titleWide else titleNarrow, textX, y + rowDy + 4, Anim.lerpColor(titleColor and 0x00FFFFFF, titleColor, rowA))
@@ -926,7 +953,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         graphics.enableScissor(left + 12, footerTop + dy, left + 12 + footerTextWidth, bottom + dy)
         val statusColor = if (error != null || themeWarning != null) SpotlightTheme.color(0xFFFFA49A) else SpotlightTheme.color(0xFF9DADC3)
         graphics.themeText(font, clipped(status, footerTextWidth), left + 12, footerTop + dy, Anim.lerpColor(statusColor and 0x00FFFFFF, statusColor, contentA))
-        font.split(Component.literal(footerHints()), footerTextWidth.coerceAtLeast(1)).take(footerLines.size).forEachIndexed { index, line ->
+        footerLines.forEachIndexed { index, line ->
             graphics.themeText(font, line, left + 12, footerTop + 13 + index * font.lineHeight + dy, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
         }
         graphics.disableScissor()
