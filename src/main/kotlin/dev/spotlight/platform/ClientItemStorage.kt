@@ -36,6 +36,10 @@ object ClientItemStorage {
     fun decode(raw: CompoundTag): ItemStack = ItemStack.CODEC.parse(ops(), raw).getOrThrow { IllegalArgumentException("Cannot restore with current registries: $it. Raw NBT preserved.") }.also {
         require(!it.isEmpty && it.count in 1..it.maxStackSize) { "Invalid stack count; raw NBT preserved" }
     }
+    // 1.21.1 equivalent of 26.x ItemStack.validateStrict: STRICT_CODEC runs component validation during parse.
+    private fun decodeStrict(raw: CompoundTag): ItemStack = ItemStack.STRICT_CODEC.parse(ops(), raw).getOrThrow { IllegalArgumentException("Cannot restore with current registries: $it. Raw NBT preserved.") }.also {
+        require(!it.isEmpty && it.count in 1..it.maxStackSize) { "Invalid stack count; raw NBT preserved" }
+    }
     private fun digest(raw: CompoundTag): String {
         fun canonical(tag: Tag): String = when (tag) {
             is CompoundTag -> tag.allKeys.sorted().joinToString(prefix = "{", postfix = "}") { key -> StringTag.valueOf(key).toString() + ":" + canonical(requireNotNull(tag.get(key))) }
@@ -122,6 +126,7 @@ object ClientItemStorage {
     }
     fun copyArchivePage(number: Int, raw: List<CompoundTag>) {
         require(raw.size <= 54) { "Page holds 54 slots" }
+        raw.forEach { tag -> decodeStrict(tag) }
         val previous = page(number)
         require(items(previous).isEmpty()) { "Destination page must be empty" }
         store().mutate { it.getCompound("Pages").put(number.toString(), container(previous.getString("Name"), raw.mapIndexed { index, tag -> index to tag.copy() }.toMap())) }
@@ -293,11 +298,28 @@ object ClientItemStorage {
         val imported = ItemVault.read(store().localFile(filename))
         require(imported.get("Items") is ListTag) { "Expected vanilla chest Items list; mod-specific formats not supported" }
         val stacks = items(imported)
+        stacks.values.forEach { raw -> decodeStrict(raw) }
         require(items(page(number)).isEmpty()) { "Import needs an empty page; original preserved" }
         store().mutate { it.getCompound("Pages").put(number.toString(), container(imported.getString("Name"), stacks)) }
     }
     fun history() = store().history()
-    fun restoreRevision(name: String) { store().restoreRevision(name); previousObserved = emptyList() }
+    fun restoreRevision(name: String) {
+        store().restoreRevision(name) { restored ->
+            fun validateStack(raw: CompoundTag) {
+                decodeStrict(raw)
+            }
+            restored.getCompound("Pages").let { pages ->
+                pages.allKeys.forEach { key -> items(pages.getCompound(key)).values.forEach(::validateStack) }
+            }
+            restored.getCompound("Kits").let { kits ->
+                kits.allKeys.forEach { key -> items(kits.getCompound(key)).values.forEach(::validateStack) }
+            }
+            restored.getCompound("Archive").let { archive ->
+                archive.allKeys.forEach { key -> validateStack(archive.getCompound(key)) }
+            }
+        }
+        previousObserved = emptyList()
+    }
     fun tick() {
         if (archiveStopped || failure != null || client.player == null || client.connection == null) return
         try {

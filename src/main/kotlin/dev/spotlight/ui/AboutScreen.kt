@@ -32,12 +32,14 @@ class AboutScreen(private val parent: Screen?) : Screen(catalogText("About Spotl
         addRenderableWidget(catalogButton("Back", left + 12, top + 188, panelWidth - 24) { onClose() })
     }
 
+    private val pfpTexture = ResourceLocation.parse("spotlight:textures/gui/pfp.png")
+
     override fun renderBackground(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         super.renderBackground(g, mouseX, mouseY, delta)
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(g)
         g.fill(left, top, left + panelWidth, top + 220, SpotlightTheme.color(0xFF202630))
-        g.blit(ResourceLocation.parse("spotlight:textures/gui/pfp.png"), left + 12, top + 12, 64, 64,
+        g.blit(pfpTexture, left + 12, top + 12, 64, 64,
             0f, 0f, 800, 800, 800, 800)
         g.themeText(font, "Spotlight", left + 88, top + 20, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, "Made by Horyzon", left + 88, top + 38, SpotlightTheme.color(0xFFF2F5FC))

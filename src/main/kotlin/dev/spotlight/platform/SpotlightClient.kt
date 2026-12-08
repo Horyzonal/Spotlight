@@ -13,7 +13,6 @@ import net.neoforged.neoforge.client.event.ClientTickEvent
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent
 import net.neoforged.neoforge.common.NeoForge
 
-
 @Mod(value = "spotlight", dist = [Dist.CLIENT])
 class SpotlightClient(modEventBus: IEventBus) {
     companion object {
@@ -26,6 +25,7 @@ class SpotlightClient(modEventBus: IEventBus) {
     }
 
     init {
+        // Open-path hooks/keybinds/ticks register FIRST so a bad config in initialize() cannot leave the mod half-armed.
         modEventBus.addListener { event: RegisterKeyMappingsEvent -> event.register(key) }
         modEventBus.addListener { event: FMLClientSetupEvent -> event.enqueueWork { initialize() } }
         NeoForge.EVENT_BUS.addListener { _: ClientTickEvent.Post -> tick() }
@@ -41,16 +41,21 @@ class SpotlightClient(modEventBus: IEventBus) {
     }
 
     private fun initialize() {
-        ExtendedOptions.initialize()
-        BlockHitActions.initialize()
-        ChatHistory.initialize()
-        registerBuiltIns()
-        Spotlight.initializeSpotlightSettings()
-        Spotlight.settings()
-        Spotlight.locations()
-        FindTargets.initialize()
-        RegionSelection.initialize()
-        Spotlight.loadExtensions()
+        val log = org.slf4j.LoggerFactory.getLogger("spotlight")
+        listOf<Pair<String, () -> Unit>>(
+            "ExtendedOptions" to { ExtendedOptions.initialize() },
+            "BlockHitActions" to { BlockHitActions.initialize() },
+            "ChatHistory" to { ChatHistory.initialize() },
+            "BuiltInCommands" to { registerBuiltIns() },
+            "SpotlightSettings" to { Spotlight.initializeSpotlightSettings() },
+            "Settings" to { Spotlight.settings() },
+            "Locations" to { Spotlight.locations() },
+            "FindTargets" to { FindTargets.initialize() },
+            "RegionSelection" to { RegionSelection.initialize() },
+            "Extensions" to { Spotlight.loadExtensions() },
+        ).forEach { (name, init) ->
+            runCatching(init).onFailure { log.error("Spotlight init step {} failed; remaining steps continue", name, it) }
+        }
     }
 
     private fun tick() {

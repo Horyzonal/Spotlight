@@ -94,6 +94,9 @@ tasks.withType(JavaExec).configureEach {
             def testTask = tasks.named('test').get()
             workingDir = testTask.workingDir
             systemProperties testTask.systemProperties
+            // Headless checks run production-like: FML sets FMLEnvironment.production when the
+            // "production" system property is present, so dev-only fail-open paths stay closed.
+            systemProperty 'production', 'true'
             jvmArgs testTask.jvmArgs
             testTask.jvmArgumentProviders.each { jvmArgs it.asArguments() }
             mainClass = 'dev.spotlight.validation.NeoForgeCheckLauncher'

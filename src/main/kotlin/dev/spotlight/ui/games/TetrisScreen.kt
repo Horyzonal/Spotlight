@@ -21,6 +21,8 @@ class TetrisScreen(private val parent: Screen?) : Screen(catalogText("Tetris")) 
     private val pieceColors = longArrayOf(0xFF81B8FF, 0xFFFFD27D, 0xFFFFC0A0, 0xFF9DADC3, 0xFFFFA49A, 0xFFE0AA85, 0xFFF2F5FC)
     private val renderCells = IntArray(TetrisGame.WIDTH * TetrisGame.HEIGHT)
     private var controlLines = emptyList<net.minecraft.util.FormattedCharSequence>()
+    private var headerKey = ""
+    private var headerLines = emptyList<net.minecraft.util.FormattedCharSequence>()
 
     override fun isPauseScreen() = false
 
@@ -62,7 +64,13 @@ class TetrisScreen(private val parent: Screen?) : Screen(catalogText("Tetris")) 
         super.render(graphics, mouseX, mouseY, delta)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), (height - 32).coerceAtLeast(1))
         val status = when { game.gameOver -> "Game over · $restartLabel"; game.paused -> "Paused · $pauseLabel"; else -> "Playing · $pauseLabel" }
-        val header = font.split(catalogText("Tetris · Score: ${game.score} · Lines: ${game.lines} · Level: ${game.level}\nNext: ${game.nextPiece} · $status"), (width - 16).coerceAtLeast(1))
+        val headerText = "Tetris · Score: ${game.score} · Lines: ${game.lines} · Level: ${game.level}\nNext: ${game.nextPiece} · $status"
+        val key = "$headerText|$width"
+        if (key != headerKey) {
+            headerKey = key
+            headerLines = font.split(catalogText(headerText), (width - 16).coerceAtLeast(1))
+        }
+        val header = headerLines
         header.forEachIndexed { i, line -> graphics.themeText(font, line, 8, 8 + i * font.lineHeight, SpotlightTheme.color(0xFFF2F5FC)) }
         val hints = controlLines
         val bottom = height - 40 - hints.size * font.lineHeight

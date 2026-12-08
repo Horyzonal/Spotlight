@@ -16,7 +16,7 @@ abstract class OptionInstanceMixin {
         if (value != null) callback.setReturnValue(value);
     }
 
-    @Inject(method = "set", at = @At("HEAD"))
+    @Inject(method = "set(Ljava/lang/Object;)V", at = @At("HEAD"))
     private void spotlight$set(Object value, CallbackInfo callback) {
         ExtendedOptions.clear((OptionInstance<?>)(Object)this);
     }

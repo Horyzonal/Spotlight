@@ -37,12 +37,13 @@ internal object FindTargets {
     private const val MAX_MARKERS = 64
     @Volatile private var highlights = emptyList<AABB>()
     private var highlightLevel: Any? = null
+    private var highlightDimension: Any? = null
     private var expires = 0L
 
     fun initialize() {
         NeoForge.EVENT_BUS.addListener { context: RenderLevelStageEvent ->
             if (context.stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS &&
-                Minecraft.getInstance().level === highlightLevel && System.nanoTime() < expires) {
+                Minecraft.getInstance().level === highlightLevel && Minecraft.getInstance().level?.dimension() == highlightDimension && System.nanoTime() < expires) {
                 highlights.forEach { drawWorldOutline(context, it, 0xff55ffff.toInt(), 2f) }
             }
         }
@@ -50,6 +51,7 @@ internal object FindTargets {
 
     private fun highlight(boxes: List<AABB>) {
         highlightLevel = Minecraft.getInstance().level
+        highlightDimension = Minecraft.getInstance().level?.dimension()
         highlights = boxes
         expires = System.nanoTime() + 15_000_000_000L
     }
@@ -100,7 +102,7 @@ internal object FindTargets {
         var taskId = 0L
         taskId = BackgroundTasks.register("Find entities: $text", "Searching loaded entities; stop in Tasks", tick = {
             val currentPlayer = client.player
-            if (client.level !== level || currentPlayer == null) {
+            if (client.level !== level || client.level?.dimension() != level.dimension() || currentPlayer == null) {
                 job.cancel()
                 true
             } else {
@@ -153,7 +155,7 @@ internal object FindTargets {
         var taskId = 0L
         taskId = BackgroundTasks.register("Find block: $id", "Searching loaded blocks; stop in Tasks", tick = {
             val currentPlayer = client.player
-            if (client.level !== level || currentPlayer == null) {
+            if (client.level !== level || client.level?.dimension() != level.dimension() || currentPlayer == null) {
                 job.cancel()
                 true
             } else {
