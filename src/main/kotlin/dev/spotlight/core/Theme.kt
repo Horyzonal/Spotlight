@@ -52,7 +52,7 @@ data class ThemeConfig(
 ) {
     fun color(defaultArgb: Long): Int = colors[defaultArgb and 0xFFFFFFFFL] ?: defaultArgb.toInt()
 
-    
+
     fun textShadow(): Boolean {
         val background = color(ThemeColor.PANEL_BACKGROUND.defaultArgb)
         fun linear(shift: Int): Double {
@@ -120,7 +120,7 @@ object Theme {
         return ThemeReport(ThemeConfig(colors.toMap(), metrics.toMap(), font), warnings.toList())
     }
 
-    
+
     fun load(path: Path): ThemeReport {
         var created = false
         return try {
@@ -131,16 +131,17 @@ object Theme {
                 try {
                     Files.writeString(temporary, template())
                     try {
-                        
+
                         Files.createLink(path.toAbsolutePath(), temporary)
                         created = true
                     } catch (_: FileAlreadyExistsException) {
-                        
+
                     }
                 } finally {
                     Files.deleteIfExists(temporary)
                 }
             }
+            require(Files.size(path) <= 1_048_576) { "Theme file too large" }
             parse(Files.readString(path)).copy(created = created)
         } catch (failure: Exception) {
             ThemeReport(defaults, listOf("Cannot load theme $path: ${failure.message ?: failure.javaClass.simpleName}"), created)

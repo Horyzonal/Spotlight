@@ -15,16 +15,6 @@ class SpotlightClient : ClientModInitializer {
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
     }
     override fun onInitializeClient() {
-        ExtendedOptions.initialize()
-        BlockHitActions.initialize()
-        ChatHistory.initialize()
-        registerBuiltIns()
-        Spotlight.initializeSpotlightSettings()
-        Spotlight.settings()
-        Spotlight.locations()
-        FindTargets.initialize()
-        RegionSelection.initialize()
-
 
         net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register { graphics, _ ->
             val client = net.minecraft.client.Minecraft.getInstance()
@@ -38,8 +28,6 @@ class SpotlightClient : ClientModInitializer {
             }
         }
 
-        FabricLoader.getInstance().getEntrypoints("spotlight", SpotlightExtension::class.java)
-            .forEach { it.registerCommands() }
         val key = KeyBindingHelper.registerKeyBinding(KeyMapping(
             "key.spotlight.open", InputConstants.Type.KEYSYM, InputConstants.KEY_GRAVE,
             "key.category.spotlight.controls",
@@ -55,6 +43,22 @@ class SpotlightClient : ClientModInitializer {
             while (key.consumeClick()) {
                 if (client.screen !is SpotlightScreen) Spotlight.open()
             }
+        }
+
+        val log = org.slf4j.LoggerFactory.getLogger("spotlight")
+        listOf<Pair<String, () -> Unit>>(
+            "ExtendedOptions" to { ExtendedOptions.initialize() },
+            "BlockHitActions" to { BlockHitActions.initialize() },
+            "ChatHistory" to { ChatHistory.initialize() },
+            "BuiltInCommands" to { registerBuiltIns() },
+            "SpotlightSettings" to { Spotlight.initializeSpotlightSettings() },
+            "Settings" to { Spotlight.settings() },
+            "Locations" to { Spotlight.locations() },
+            "FindTargets" to { FindTargets.initialize() },
+            "RegionSelection" to { RegionSelection.initialize() },
+            "Extensions" to { FabricLoader.getInstance().getEntrypoints("spotlight", SpotlightExtension::class.java).forEach { it.registerCommands() } },
+        ).forEach { (name, init) ->
+            runCatching(init).onFailure { log.error("Spotlight init step {} failed; remaining steps continue", name, it) }
         }
     }
 }

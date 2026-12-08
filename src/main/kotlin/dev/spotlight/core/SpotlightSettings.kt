@@ -15,6 +15,7 @@ class SpotlightSettings(private val path: Path) {
 
     init {
         if (Files.exists(path)) {
+            require(Files.size(path) <= 65536) { "Settings file too large" }
             Files.newInputStream(path).use { values.load(it) }
             replaceCommandKey = values.getProperty("replaceCommandKey")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "replaceCommandKey must be true or false" }

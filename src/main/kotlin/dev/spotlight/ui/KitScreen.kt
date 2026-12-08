@@ -36,22 +36,21 @@ class KitScreen(parent: Screen? = null) : StorageScreen(parent, "Saved kits · e
             repeat(9) { index -> slot(index, left + 20 + index * 20, top + 64, "Hotbar slot ${index + 1}") }
             cursorY += 88
             row("Replace saved kit with current inventory") {
-                minecraft!!.setScreen(net.minecraft.client.gui.screens.ConfirmScreen({ accepted ->
-                    minecraft!!.setScreen(this)
-                    if (accepted) attempt {
+                minecraft!!.setScreen(ConfirmSpotlightScreen(this, "Replace saved kit: ${kit.getString("Name")}?",
+                    "Overwrites this saved kit with your current inventory, armor and offhand. Your inventory and kit hotkeys stay unchanged.") {
+                    attempt {
                         ClientItemStorage.replaceKit(id)
                         notice = "Saved kit replaced with current inventory"
+                        notifySpotlight(notice)
                         rebuild()
                     }
-                }, net.minecraft.network.chat.Component.literal("Replace saved kit: ${kit.getString("Name")}?"),
-                    net.minecraft.network.chat.Component.literal("Overwrites this saved kit with your current inventory, armor and offhand. Your inventory and kit hotkeys stay unchanged."),
-                    net.minecraft.network.chat.Component.literal("Replace saved kit"), net.minecraft.network.chat.Component.literal("Cancel")))
+                })
             }
             row("Restore kit (creative; overwrites slots)") { ClientItemStorage.restoreKit(id); notifySpotlight("Kit restore requested") }
             row("Delete kit") {
-                minecraft!!.setScreen(net.minecraft.client.gui.screens.ConfirmScreen({ accepted ->
-                    minecraft!!.setScreen(this)
-                    if (accepted) attempt {
+                minecraft!!.setScreen(ConfirmSpotlightScreen(this, "Delete kit: ${kit.getString("Name")}?",
+                    "Deletes this saved kit and removes its restore command. Your current inventory is not changed.") {
+                    attempt {
                         ClientItemStorage.deleteKit(id)
                         selected = null
                         offset = 0
@@ -59,9 +58,7 @@ class KitScreen(parent: Screen? = null) : StorageScreen(parent, "Saved kits · e
                         notifySpotlight(notice)
                         rebuild()
                     }
-                }, net.minecraft.network.chat.Component.literal("Delete kit: ${kit.getString("Name")}?"),
-                    net.minecraft.network.chat.Component.literal("Deletes this saved kit and removes its restore command. Your current inventory is not changed."),
-                    net.minecraft.network.chat.Component.literal("Delete kit"), net.minecraft.network.chat.Component.literal("Cancel")))
+                })
             }
         } }
         text("Each kit exposes kit:<SHA-256> command for existing hotkey settings.")

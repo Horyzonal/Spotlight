@@ -125,6 +125,7 @@ object ClientItemStorage {
     }
     fun copyArchivePage(number: Int, raw: List<CompoundTag>) {
         require(raw.size <= 54) { "Page holds 54 slots" }
+        raw.forEach { tag -> decode(tag).also { validateStack(it) } }
         val previous = page(number)
         require(items(previous).isEmpty()) { "Destination page must be empty" }
         store().mutate { it.getCompound("Pages").put(number.toString(), container(previous.getString("Name"), raw.mapIndexed { index, tag -> index to tag.copy() }.toMap())) }
@@ -296,11 +297,28 @@ object ClientItemStorage {
         val imported = ItemVault.read(store().localFile(filename))
         require(imported.get("Items") is ListTag) { "Expected vanilla chest Items list; mod-specific formats not supported" }
         val stacks = items(imported)
+        stacks.values.forEach { raw -> decode(raw).also { validateStack(it) } }
         require(items(page(number)).isEmpty()) { "Import needs an empty page; original preserved" }
         store().mutate { it.getCompound("Pages").put(number.toString(), container(imported.getString("Name"), stacks)) }
     }
     fun history() = store().history()
-    fun restoreRevision(name: String) { store().restoreRevision(name); previousObserved = emptyList() }
+    fun restoreRevision(name: String) {
+        store().restoreRevision(name) { restored ->
+            fun validateRaw(raw: CompoundTag) {
+                decode(raw).also { validateStack(it) }
+            }
+            restored.getCompound("Pages").let { pages ->
+                pages.allKeys.forEach { key -> items(pages.getCompound(key)).values.forEach(::validateRaw) }
+            }
+            restored.getCompound("Kits").let { kits ->
+                kits.allKeys.forEach { key -> items(kits.getCompound(key)).values.forEach(::validateRaw) }
+            }
+            restored.getCompound("Archive").let { archive ->
+                archive.allKeys.forEach { key -> validateRaw(archive.getCompound(key)) }
+            }
+        }
+        previousObserved = emptyList()
+    }
     fun tick() {
         if (archiveStopped || failure != null || client.player == null || client.connection == null) return
         try {
