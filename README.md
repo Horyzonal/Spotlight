@@ -41,7 +41,7 @@ Requires Minecraft Java **1.20.1**, **Java 17**, **Forge 47.4.28+ within 47.x** 
 scripts/dev build
 ```
 
-Production artifact: `build/libs/spotlight-forge-mc1.20.1-1.1.0.jar`. Development runtime: `run/forge-1.20.1/`.
+Production artifact: `build/libs/spotlight-forge-mc1.20.1-1.1.1.jar`. Development runtime: `run/forge-1.20.1/`.
 
 
 ```sh

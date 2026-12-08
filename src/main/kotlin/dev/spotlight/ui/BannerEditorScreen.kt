@@ -68,7 +68,7 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         rows.clear()
         val flag = minecraft!!.entityModels.bakeLayer(ModelLayers.BANNER).getChild("flag")
         rows += listOf(
-            ColorPicker("Base", baseIcons, { base }) { base = it; store.saveDraft(base, layers.toList()); refresh() },
+            ColorPicker("Base", baseIcons, { base }) { base = it; saveDraft(); refresh() },
             ColorPicker("Layer", dyeIcons, { dye }) { dye = it; refresh() },
         )
         rows += listOf(
@@ -77,7 +77,7 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             },
             catalogButton("Reset", 0, 0, 100) {
                 base = DyeColor.WHITE; dye = DyeColor.WHITE; layers.clear()
-                notice = "Draft reset"; store.saveDraft(base, layers.toList()); refresh()
+                notice = "Draft reset"; saveDraft(); refresh()
             },
             catalogButton(if (historyOpen) "Hide history" else "History", 0, 0, 100) {
                 historyOpen = !historyOpen; importOpen = false; rebuildWidgets()
@@ -99,11 +99,12 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
                     }
                     rows += listOf(preview, catalogButton("${if (entry.shield) "Shield" else "Banner"} · ${entry.layers.size}L · ${formatChatTime(entry.timestamp)}", 0, 0, 100) {
                         base = entry.base; layers.clear(); layers += entry.layers
-                        notice = "Loaded from history"; store.saveDraft(base, layers.toList()); refresh()
+                        notice = "Loaded from history"; saveDraft(); refresh()
                     })
                 }
                 rows += listOf(catalogButton("Clear history", 0, 0, 100) {
-                    store.clearHistory(); notice = "History cleared"; rebuildWidgets()
+                    try { store.clearHistory(); notice = "History cleared" } catch (error: Exception) { notice = "Cannot clear history: ${error.message}" }
+                    rebuildWidgets()
                 })
             }
         }
@@ -129,7 +130,7 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         patternGrid = BannerPatternGrid(flag) { pattern ->
             if (failure == null && layers.size < CreativeBanner.MAX_LAYERS) {
                 layers += BannerLayer(pattern, dye)
-                notice = ""; store.saveDraft(base, layers.toList()); refresh()
+                notice = ""; saveDraft(); refresh()
             }
         }
         val preview = object : AbstractWidget(0, 0, 100, 120, catalogText("Current banner draft")) {
@@ -144,12 +145,12 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
         }
         rows += listOf(patternGrid, preview)
-        layerList = BannerLayersWidget(flag, layers) { notice = ""; store.saveDraft(base, layers.toList()); refresh() }
+        layerList = BannerLayersWidget(flag, layers) { notice = ""; saveDraft(); refresh() }
         rows += listOf(layerList)
         status = catalogDetails(0, 0, 100, 28, catalogText(notice), font)
         giveBanner = catalogButton("Give banner", 0, 0, 100) { give(false) }
         giveShield = catalogButton("Give shield", 0, 0, 100) { give(true) }
-        store.saveDraft(base, layers.toList())
+        try { store.saveDraft(base, layers.toList()) } catch (error: Exception) { failure = error.message ?: error.javaClass.simpleName }
         rows += listOf(status, giveBanner, giveShield)
         rows += listOf(catalogButton("Close", 0, 0, 100) { onClose() })
         form = addRenderableWidget(Form())
@@ -187,13 +188,18 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         refresh()
     }
 
+    private fun saveDraft() {
+        try { store.saveDraft(base, layers.toList()) }
+        catch (error: Exception) { notice = "Cannot save banner draft: ${error.message}" }
+    }
+
     private fun import(stack: ItemStack) {
         try {
             base = CreativeBanner.baseColor(stack)
             layers.clear()
             layers += CreativeBanner.patterns(stack)
             notice = "Imported ${stack.hoverName.string}: ${layers.size} layers"
-            store.saveDraft(base, layers.toList())
+            saveDraft()
         } catch (error: Exception) {
             notice = "Import failed: ${error.message ?: error.javaClass.simpleName}"
         }

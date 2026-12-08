@@ -19,6 +19,8 @@ class Game2048Screen(private val parent: Screen?) : Screen(catalogText("2048")) 
     private val backLabel = "Back [Esc]"
     private val controls = "Arrows / WASD: slide · $restartLabel · $backLabel"
     private var controlLines = emptyList<net.minecraft.util.FormattedCharSequence>()
+    private var headerKey = ""
+    private var headerLines = emptyList<net.minecraft.util.FormattedCharSequence>()
 
     override fun isPauseScreen() = false
 
@@ -61,7 +63,13 @@ class Game2048Screen(private val parent: Screen?) : Screen(catalogText("2048")) 
             game.won -> "2048 reached · Keep playing!"
             else -> "Merge matching tiles to reach 2048"
         }
-        val header = font.split(catalogText("2048 · Score: ${game.score}\n$status"), (width - 16).coerceAtLeast(1))
+        val headerText = "2048 · Score: ${game.score}\n$status"
+        val key = "$headerText|$width"
+        if (key != headerKey) {
+            headerKey = key
+            headerLines = font.split(catalogText(headerText), (width - 16).coerceAtLeast(1))
+        }
+        val header = headerLines
         header.forEachIndexed { i, line -> graphics.themeText(font, line, 8, 8 + i * font.lineHeight, SpotlightTheme.color(0xFFF2F5FC)) }
         val top = 16 + header.size * font.lineHeight
         val hintHeight = controlLines.size * font.lineHeight

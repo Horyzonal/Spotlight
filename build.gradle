@@ -557,6 +557,9 @@ tasks.withType(JavaExec).configureEach {
             jvmArgs vm
             systemProperty 'legacyClassPath.file', checkLegacy.absolutePath
             systemProperty 'spotlight.check.main', checkMain
+            // Headless checks run production-like: FML sets FMLEnvironment.production when the
+            // "production" system property is present, so dev-only fail-open paths stay closed.
+            systemProperty 'production', 'true'
             systemProperty 'fml.earlyprogresswindow', 'false'
             def program = new File(moddev, 'clientRunProgramArgs.txt').readLines().findAll { it && !it.startsWith('#') }
             program.remove(0)

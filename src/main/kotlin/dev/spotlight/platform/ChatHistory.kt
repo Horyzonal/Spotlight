@@ -45,7 +45,7 @@ internal data class DirectChat(
 internal object ChatHistory {
     private val public = ChatLog()
     private val direct = linkedMapOf<UUID, DirectChat>()
-    private val encrypted = mutableSetOf<UUID>()
+    private val encryption = mutableMapOf<UUID, ChatMode>()
     private var lastOpen: UUID? = null
     var revision = 0
         private set
@@ -59,30 +59,71 @@ internal object ChatHistory {
             when {
                 type.chatType() == ChatType.MSG_COMMAND_INCOMING -> {
                     val sender = profile ?: return@addListener
-                    if (EncryptedChat.isPacket(message.string)) {
-                        val decrypted = EncryptedChat.receive(message.string)
+                    if (EncryptedChat.startsWithPacket(message.string)) {
+                        val decrypted = EncryptedChat.receive(message.string, sender.id)
                         addDirect(sender.id, sender.name, if (decrypted == null) ChatMessage(null, null,
                             Component.literal("Unable to decrypt or unsupported C2C packet"))
                         else ChatMessage(sender, type.name(), Component.literal(decrypted), encrypted = true))
                     } else addDirect(sender.id, sender.name, entry)
                 }
                 type.chatType() == ChatType.MSG_COMMAND_OUTGOING -> {
-                    if (EncryptedChat.isPacket(message.string)) return@addListener
+                    if (EncryptedChat.startsWithPacket(message.string)) return@addListener
                     val target = type.targetName()?.string ?: return@addListener
                     val info = Minecraft.getInstance().connection?.onlinePlayers
                         ?.firstOrNull { it.profile.name.equals(target, ignoreCase = true) } ?: return@addListener
                     addDirect(info.profile.id, info.profile.name, entry)
                 }
+                profile != null && EncryptedChat.startsWithPacket(message.string) -> {
+                    val decrypted = EncryptedChat.receive(message.string, profile.id)
+                    addDirect(profile.id, profile.name, if (decrypted == null) ChatMessage(null, null,
+                        Component.literal("Unable to decrypt or unsupported C2C packet"))
+                    else ChatMessage(profile, type.name(), Component.literal(decrypted), encrypted = true))
+                }
                 else -> add(public, entry)
             }
         }
         MinecraftForge.EVENT_BUS.addListener<ClientChatReceivedEvent.System> { event ->
-            if (!event.isOverlay) add(public, ChatMessage(null, null, event.message))
+            if (event.isOverlay) return@addListener
+            // System lines are relay-controlled: never DMs, never trusted encrypted entries.
+            // Name-match attribution below is a display-only heuristic for team-decorated player chat.
+            val plain = stripChatFormatting(event.message.string)
+            if (EncryptedChat.startsWithPacket(plain)) {
+                val decrypted = EncryptedChat.receive(plain, null)
+                add(public, if (decrypted != null) ChatMessage(null, null, Component.literal("[Unverified system relay] $decrypted"))
+                    else ChatMessage(null, null, event.message))
+                return@addListener
+            }
+            val colon = plain.indexOf(':')
+            if (colon > 0) {
+                val info = matchOnlinePlayer(plain.substring(0, colon))
+                if (info != null) {
+                    add(public, ChatMessage(info.profile, Component.literal(info.profile.name), event.message))
+                    return@addListener
+                }
+            }
+            add(public, ChatMessage(null, null, event.message))
         }
         MinecraftForge.EVENT_BUS.addListener<ClientPlayerNetworkEvent.LoggingOut> {
             public.clear()
+            direct.clear()
+            encryption.clear()
+            lastOpen = null
             revision++
         }
+    }
+
+    private var namePatternKey: List<String> = emptyList()
+    private var namePattern: Regex? = null
+
+    private fun matchOnlinePlayer(head: String): net.minecraft.client.multiplayer.PlayerInfo? {
+        val players = Minecraft.getInstance()?.connection?.onlinePlayers ?: return null
+        val names = players.map { it.profile.name }
+        if (names != namePatternKey) {
+            namePatternKey = names
+            namePattern = chatNamePattern(names)
+        }
+        val matched = namePattern?.find(head)?.value ?: return null
+        return players.firstOrNull { it.profile.name.equals(matched, ignoreCase = true) }
     }
 
     private fun add(log: ChatLog, message: ChatMessage) {
@@ -134,14 +175,31 @@ internal object ChatHistory {
     fun messages(player: UUID?): List<ChatMessage> =
         if (player == null) public.messages() else direct[player]?.log?.messages().orEmpty()
 
-    fun isEncrypted(player: UUID): Boolean = player in encrypted
-    fun toggleEncrypted(player: UUID): Boolean = if (!encrypted.add(player)) {
-        encrypted.remove(player)
-        false
-    } else true
+    fun isEncrypted(player: UUID): Boolean = player in encryption
+    fun encryptionMode(player: UUID): ChatMode? = encryption[player]
+    fun cycleEncryption(player: UUID): ChatMode? {
+        val next = when (encryption[player]) {
+            null -> ChatMode.CC
+            ChatMode.CC -> ChatMode.SPOTLIGHT
+            ChatMode.SPOTLIGHT -> null
+        }
+        if (next == null) encryption.remove(player) else encryption[player] = next
+        return next
+    }
 }
 
 internal fun chatPlayerKey(name: String): String = name.trim().lowercase(Locale.ROOT)
+
+private val CHAT_FORMATTING_CODE = Regex("§[0-9A-FK-ORa-fk-or]")
+internal fun stripChatFormatting(text: String): String = CHAT_FORMATTING_CODE.replace(text, "")
+
+internal fun chatNamePattern(names: Collection<String>): Regex? {
+    val sorted = names.filter { it.isNotEmpty() }.sortedByDescending { it.length }
+    if (sorted.isEmpty()) return null
+    return Regex("(?<![A-Za-z0-9_])(" + sorted.joinToString("|") { Regex.escape(it) } + ")\\s*$", RegexOption.IGNORE_CASE)
+}
+
+internal fun matchChatPlayer(head: String, names: Collection<String>): String? = chatNamePattern(names)?.find(head)?.value
 internal fun chatTimestampNeeded(previous: Long?, current: Long): Boolean =
     previous == null || current - previous >= 300_000
 

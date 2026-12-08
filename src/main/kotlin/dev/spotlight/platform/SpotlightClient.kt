@@ -31,20 +31,6 @@ class SpotlightClient {
             key = KeyMapping("key.spotlight.open", InputConstants.Type.KEYSYM, InputConstants.KEY_GRAVE,
                 "key.category.spotlight.controls")
             MOD_BUS.addListener<RegisterKeyMappingsEvent> { it.register(key) }
-            MOD_BUS.addListener<FMLClientSetupEvent> { event ->
-                event.enqueueWork {
-                    ExtendedOptions.initialize()
-                    ChatHistory.initialize()
-                    registerBuiltIns()
-                    Spotlight.initializeSpotlightSettings()
-                    Spotlight.settings()
-                    Spotlight.locations()
-                    Spotlight.loadExtensions()
-                }
-            }
-            BlockHitActions.initialize()
-            FindTargets.initialize()
-            RegionSelection.initialize()
             MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.ScreenEvent.Init.Post> { event ->
                 dev.spotlight.ui.InventoryStorageButtons.attach(event)
             }
@@ -60,12 +46,31 @@ class SpotlightClient {
                 if (event.phase == TickEvent.Phase.END) {
                     LocationActions.tick()
                     FindTargets.tick()
-                      BackgroundTasks.tick()
+                    BackgroundTasks.tick()
                     RegionSelection.tick()
                     CommandHotkeys.tick()
                     ClientItemStorage.tick()
                     while (key.consumeClick()) {
                         if (Minecraft.getInstance().screen !is SpotlightScreen) Spotlight.open()
+                    }
+                }
+            }
+            MOD_BUS.addListener<FMLClientSetupEvent> { event ->
+                event.enqueueWork {
+                    val log = org.slf4j.LoggerFactory.getLogger("spotlight")
+                    listOf<Pair<String, () -> Unit>>(
+                        "ExtendedOptions" to { ExtendedOptions.initialize() },
+                        "BlockHitActions" to { BlockHitActions.initialize() },
+                        "ChatHistory" to { ChatHistory.initialize() },
+                        "BuiltInCommands" to { registerBuiltIns() },
+                        "SpotlightSettings" to { Spotlight.initializeSpotlightSettings() },
+                        "Settings" to { Spotlight.settings() },
+                        "Locations" to { Spotlight.locations() },
+                        "FindTargets" to { FindTargets.initialize() },
+                        "RegionSelection" to { RegionSelection.initialize() },
+                        "Extensions" to { Spotlight.loadExtensions() },
+                    ).forEach { (name, init) ->
+                        runCatching(init).onFailure { log.error("Spotlight init step {} failed; remaining steps continue", name, it) }
                     }
                 }
             }
