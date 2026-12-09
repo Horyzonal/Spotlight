@@ -159,10 +159,24 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
             notifySpotlight(notice)
         } catch (failure: Exception) { failed = true; notice = failure.message ?: failure.javaClass.simpleName }
     }
+    private fun applyHexAndReturn(key: String) {
+        // Draft already applied live by the field responder; Enter confirms valid hex and returns to the token list.
+        if (!fields.getValue(key).value.trim().matches(Regex("#[0-9a-fA-F]{8}"))) return
+        validate()
+        setFocused(form)
+    }
     override fun keyPressed(event: KeyEvent): Boolean {
         if (event.isEscape) { onClose(); return true }
         if (event.isConfirmation && primaryModifier(event) && !event.hasAltDown()) {
             commit(event.hasShiftDown()); return true
+        }
+        if (event.isConfirmation && !event.hasAltDown()) {
+            val key = fields.entries.firstOrNull { it.key.startsWith("colors.") && it.value.isFocused }?.key
+            if (key != null) { applyHexAndReturn(key); return true }
+        }
+        if (!event.hasAltDown() && (event.isDown || event.isUp) && (form.isFocused || form.children().any { it.isFocused })) {
+            form.moveFocus(if (event.isDown) 1 else -1)
+            return true
         }
         return super.keyPressed(event)
     }
@@ -204,12 +218,24 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
             super.setScrollAmount(amount)
             offsets.forEach { (widget, offset) -> widget.y = y + offset - scrollAmount().toInt() }
         }
+        fun moveFocus(delta: Int) {
+            if (keys.isEmpty()) return
+            val current = keys.indexOfFirst { fields.getValue(it).isFocused }
+            val target = (if (current < 0) 0 else current + delta).coerceIn(0, keys.lastIndex)
+            setFocused(fields.getValue(keys[target]))
+        }
         override fun setFocused(listener: GuiEventListener?) {
             super.setFocused(listener)
             val widget = listener as? AbstractWidget ?: return
             val top = offsets[widget] ?: return
             if (top < scrollAmount()) setScrollAmount(top.toDouble())
             else if (top + widget.height > scrollAmount() + height) setScrollAmount((top + widget.height - height).toDouble())
+            if (!layoutTab && listener is SpotlightEditBox) {
+                // Box already holds the current draft (responder keeps it in sync); select-all for immediate overwrite.
+                // Runs inside the container's own post-click setFocused, so no deferred tick() flag needed.
+                listener.setHighlightPos(0)
+                listener.moveCursorToEnd(true)
+            }
         }
         override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean =
             isMouseOver(event.x(), event.y()) && super.mouseClicked(event, doubleClick)

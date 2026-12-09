@@ -24,6 +24,12 @@ import java.util.Collections
 
 enum class CommandInput { NONE, ITEM, ITEM_QUANTITY, NUMBER, ENTITY, BLOCK, LOCATION }
 
+data class CommandAccess(
+    val menuSafe: Boolean = false,
+    val minPermission: Int = 0,
+    val gamemode: net.minecraft.world.level.GameType? = null,
+)
+
 data class CommandContext(val itemId: String? = null, val quantity: Int = 1, val text: String = "")
 
 data class SpotlightCommand(
@@ -32,6 +38,7 @@ data class SpotlightCommand(
     val description: String = "",
     val input: CommandInput = CommandInput.NONE,
     val unavailable: () -> String? = { null },
+    val access: CommandAccess = CommandAccess(),
     val execute: (CommandContext) -> Unit,
 )
 
@@ -136,11 +143,13 @@ object Spotlight {
     }
 
     fun dispatch(command: SpotlightCommand) {
+        accessError(command)?.let { error(it) }
         command.unavailable()?.let { error(it) }
         if (command.input == CommandInput.NONE) run(command, CommandContext()) else openCommand(command.id)
     }
 
     fun run(command: SpotlightCommand, context: CommandContext) {
+        accessError(command)?.let { error(it) }
         val before = dev.spotlight.ui.ToastManager.shown
         val screenBefore = Minecraft.getInstance().screen
         command.execute(context)
@@ -168,6 +177,18 @@ object Spotlight {
     fun locationSyncStatus(): String = LocationAdapters.status()
 
     fun preferences(): Preferences = savedPreferences
+
+    fun inMenu(): Boolean = Minecraft.getInstance().player == null
+
+    fun accessError(command: SpotlightCommand): String? {
+        val client = Minecraft.getInstance()
+        val access = command.access
+        val player = client.player
+        val granted = access.minPermission <= 0 || player?.permissions()?.hasPermission(
+            net.minecraft.server.permissions.Permission.HasCommandLevel(
+                net.minecraft.server.permissions.PermissionLevel.byId(access.minPermission))) == true
+        return accessReason(access, player == null, granted, client.gameMode?.playerMode)
+    }
 
     fun open(parent: Screen? = Minecraft.getInstance().screen) {
         Minecraft.getInstance().setScreen(SpotlightScreen(parent))
@@ -220,3 +241,15 @@ internal fun aliasesForCommand(commandId: String, user: Map<String, String>): Li
 
 internal fun worldUnavailable(): String? =
     if (Minecraft.getInstance().player == null || Minecraft.getInstance().connection == null) "Join a world first" else null
+
+internal fun accessReason(
+    access: CommandAccess,
+    inMenu: Boolean,
+    permissionGranted: Boolean,
+    currentGamemode: net.minecraft.world.level.GameType?,
+): String? = when {
+    inMenu -> if (access.menuSafe) null else "Only available in a world"
+    access.minPermission > 0 && !permissionGranted -> "Requires permission level ${access.minPermission}"
+    access.gamemode != null && currentGamemode != access.gamemode -> "Requires ${access.gamemode.name.lowercase()} mode"
+    else -> null
+}

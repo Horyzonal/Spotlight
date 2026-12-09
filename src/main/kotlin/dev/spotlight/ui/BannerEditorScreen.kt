@@ -51,6 +51,10 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
     private lateinit var giveBanner: Button
     private lateinit var giveShield: Button
     private lateinit var form: Form
+    private lateinit var dyePicker: ColorPicker
+    private var editingLayer = -1
+    private var focusDyePending = false
+    private var focusLayersPending = false
 
     override fun isPauseScreen() = false
     override fun onClose() { minecraft.setScreen(parent) }
@@ -71,16 +75,17 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         }
         rows.clear()
         val flag = BannerFlagModel(minecraft.entityModels.bakeLayer(ModelLayers.STANDING_BANNER_FLAG))
+        dyePicker = ColorPicker("Layer", dyeIcons, { dye }, { dye = it; refresh() }) { confirmDye(it) }
         rows += listOf(
-            ColorPicker("Base", baseIcons, { base }) { base = it; saveDraft(); refresh() },
-            ColorPicker("Layer", dyeIcons, { dye }) { dye = it; refresh() },
+            ColorPicker("Base", baseIcons, { base }, choose = { base = it; saveDraft(); refresh() }),
+            dyePicker,
         )
         rows += listOf(
             catalogButton(if (importOpen) "Hide import" else "Import", 0, 0, 100) {
                 importOpen = !importOpen; historyOpen = false; rebuildWidgets()
             },
             catalogButton("Reset", 0, 0, 100) {
-                base = DyeColor.WHITE; dye = DyeColor.WHITE; layers.clear()
+                base = DyeColor.WHITE; dye = DyeColor.WHITE; layers.clear(); editingLayer = -1
                 notice = "Draft reset"; saveDraft(); refresh()
             },
             catalogButton(if (historyOpen) "Hide history" else "History", 0, 0, 100) {
@@ -102,7 +107,7 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
                         override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
                     }
                     rows += listOf(preview, catalogButton("${if (entry.shield) "Shield" else "Banner"} · ${entry.layers.size}L · ${formatChatTime(entry.timestamp)}", 0, 0, 100) {
-                        base = entry.base; layers.clear(); layers += entry.layers
+                        base = entry.base; layers.clear(); layers += entry.layers; editingLayer = -1
                         notice = "Loaded from history"; saveDraft(); refresh()
                     })
                 }
@@ -149,7 +154,9 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
         }
         rows += listOf(patternGrid, preview)
-        layerList = BannerLayersWidget(flag, layers) { notice = ""; saveDraft(); refresh() }
+        layerList = BannerLayersWidget(flag, layers, { editingLayer = -1; notice = ""; saveDraft(); refresh() }) { index ->
+            editingLayer = index; dye = layers[index].color(); focusDyePending = true
+        }
         rows += listOf(layerList)
         status = catalogDetails(0, 0, 100, 28, catalogText(notice), font)
         giveBanner = catalogButton("Give banner", 0, 0, 100) { give(false) }
@@ -197,11 +204,23 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         catch (error: Exception) { notice = "Cannot save banner draft: ${error.message}" }
     }
 
+    private fun confirmDye(color: DyeColor) {
+        dye = color
+        val index = editingLayer
+        editingLayer = -1
+        if (index in layers.indices) {
+            layers[index] = BannerPatternLayers.Layer(layers[index].pattern(), color)
+            notice = ""; saveDraft(); refresh()
+            focusLayersPending = true
+        } else refresh()
+    }
+
     private fun import(stack: ItemStack) {
         try {
             base = CreativeBanner.baseColor(stack)
             layers.clear()
             layers += CreativeBanner.patterns(stack)
+            editingLayer = -1
             notice = "Imported ${stack.hoverName.string}: ${layers.size} layers"
             saveDraft()
         } catch (error: Exception) {
@@ -221,7 +240,11 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         if (status.message.string != message) status.message = catalogText(message)
     }
 
-    override fun tick() { refresh() }
+    override fun tick() {
+        if (focusDyePending) { focusDyePending = false; form.setFocused(dyePicker); dyePicker.focusCurrent() }
+        if (focusLayersPending) { focusLayersPending = false; form.setFocused(layerList); layerList.focusSelected() }
+        refresh()
+    }
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
@@ -259,8 +282,10 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         icons: Map<DyeColor, ItemStack>,
         private val current: () -> DyeColor,
         private val choose: (DyeColor) -> Unit,
+        private val confirm: (DyeColor) -> Unit = choose,
     ) : AbstractContainerWidget(0, 0, 100, 40, catalogText("$label color; arrows choose")) {
         private val swatches = DyeColor.entries.map { color -> Swatch(color, icons.getValue(color)) }
+        fun focusCurrent() { setFocused(swatches[DyeColor.entries.indexOf(current())]) }
         private fun columns() = if (width >= 16 * 18) 16 else 8
         private fun layoutSwatches() {
             val columns = columns()
@@ -298,10 +323,10 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         }
         private inner class Swatch(val color: DyeColor, private val stack: ItemStack) : AbstractWidget(0, 0, 18, 18, stack.hoverName) {
             init { setTooltip(Tooltip.create(message)) }
-            override fun onClick(event: MouseButtonEvent, doubleClick: Boolean) { choose(color) }
+            override fun onClick(event: MouseButtonEvent, doubleClick: Boolean) { confirm(color) }
             override fun keyPressed(event: KeyEvent): Boolean {
                 if (!event.isConfirmation && event.key() != InputConstants.KEY_SPACE) return false
-                choose(color)
+                confirm(color)
                 return true
             }
             override fun renderWidget(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {

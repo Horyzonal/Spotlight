@@ -18,23 +18,28 @@ internal fun searchVaultItems(query: String, items: List<Pair<String, CompoundTa
 }
 
 
+/** No menu, remote slot click, drop packet or real inventory pickup exists on this screen. */
 abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(parent, title) {
     protected open val transactionPage: Int get() = 1
     protected open val archiveSource: Boolean get() = false
     protected open val copySource: Boolean get() = archiveSource
     protected var searchQuery = ""
+    private var searchField: SpotlightEditBox? = null
     protected fun searchBox(changed: () -> Unit) {
         val search = addRenderableWidget(SpotlightEditBox(font, left, cursorY, 358, 20, catalogText("Search saved items")))
+        searchField = search
         search.setMaxLength(200)
+        // Detach responder around programmatic set so init never re-fires reload (ClientChestScreen "Clear search" trick).
+        search.setResponder { }
         search.value = searchQuery
         search.setResponder { value ->
-            val cursor = search.cursorPosition
             searchQuery = value
             changed()
             rebuild()
-            children().filterIsInstance<SpotlightEditBox>().firstOrNull()?.let {
+            // rebuild() recreated the box; searchField now points at the NEW widget, not the detached one.
+            searchField?.let {
                 setFocused(it)
-                it.cursorPosition = cursor.coerceAtMost(value.length)
+                it.moveCursorToEnd(false)
             }
         }
         cursorY += 24

@@ -31,6 +31,7 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
     private var matches = emptyList<Pair<String, CompoundTag>>()
     private var loadedRevision = -1L
     private lateinit var search: EditBox
+    private lateinit var rename: Button
     private lateinit var layout: ClientChestLayout
     companion object {
         private fun createMenu(): ClientChestMenu {
@@ -55,13 +56,13 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
         search.setMaxLength(200)
         search.value = query
         search.setResponder(searchResponder)
-        fun button(label: String, row: Int, action: () -> Unit) {
+        fun button(label: String, row: Int, action: () -> Unit): Button {
             val paired = row <= 1 || row >= 10
             val buttonWidth = if (paired) (layout.sidebarWidth - 2) / 2 else layout.sidebarWidth
             val x = layout.sidebarLeft + if (row == 1 || row == 11) buttonWidth + 2 else 0
             val y = topPos + (if (row <= 1) 0 else if (row >= 10) 9 else row - 1) * 18
             val caption = when (row) { 0 -> "Prev"; 1 -> "Next"; 8 -> "Copy held"; 9 -> "Obtain cursor"; 10 -> "Clear"; else -> label }
-            addRenderableWidget(Button.builder(catalogText(caption)) { attempt(action) }
+            return addRenderableWidget(Button.builder(catalogText(caption)) { attempt(action) }
                 .bounds(x, y, buttonWidth, 18).tooltip(Tooltip.create(catalogText(label))).build())
         }
         button("Previous", 0) { if (query.isBlank()) { if (page > 1) page-- } else offset = (offset - 54).coerceAtLeast(0); reload() }
@@ -72,7 +73,7 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
             require(pages.isNotEmpty()) { "No saved page matches" }
             minecraft.setScreen(PageMatchesScreen(this, pages) { page = it; query = "" })
         } }
-        button("Rename", 4) { requirePage(); prompt("Page name", ClientItemStorage.page(page).getStringOr("Name", "")) { ClientItemStorage.renamePage(page, it); notifySpotlight("Page renamed") } }
+        rename = button("Rename", 4) { requirePage(); prompt("Page name", ClientItemStorage.page(page).getStringOr("Name", ""), onResultFocus = { setFocused(rename) }) { ClientItemStorage.renamePage(page, it); notifySpotlight("Page renamed") } }
         button("Export .nbt", 5) { requirePage(); prompt("Export vanilla chest NBT", "page-$page.nbt", "Local exports folder · never overwrites") { ClientItemStorage.exportPage(page, it); notifySpotlight("Page exported") } }
         button("Import .nbt", 6) { requirePage(); prompt("Import vanilla chest NBT", "page-$page.nbt", "Local exports folder · empty page required") { ClientItemStorage.importPage(page, it); notifySpotlight("Page imported") } }
         button("Revisions", 7) { minecraft.setScreen(RevisionScreen(this)) }
@@ -88,8 +89,8 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
         attempt { reload() }
     }
     private fun requirePage() = check(query.isBlank()) { "Clear search to edit a page" }
-    private fun prompt(title: String, value: String = "", hint: String = "", action: (String) -> Unit) {
-        minecraft.setScreen(PromptScreen(this, title, value, hint, action))
+    private fun prompt(title: String, value: String = "", hint: String = "", onResultFocus: () -> Unit = {}, action: (String) -> Unit) {
+        minecraft.setScreen(PromptScreen(this, title, value, hint, action, onResultFocus))
     }
     private val searchResponder = java.util.function.Consumer<String> { value -> attempt { query = value; offset = 0; reload() } }
 
