@@ -47,6 +47,8 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
     private lateinit var fillTargetButton: Button
     private lateinit var filterTargetButton: Button
     private lateinit var anyBlockButton: Button
+    private lateinit var startButton: Button
+    private var focusStartPending = false
     private var selected = 0
     private var offset = 0
     private var count = 0
@@ -98,7 +100,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
             refresh()
         })
         addRenderableWidget(catalogButton("Back (Esc)", left, height - 54, panelWidth / 3 - 2) { onClose() })
-        addRenderableWidget(catalogButton("Start selection (Enter / $primaryModifierLabel+Enter)", left + panelWidth / 3 + 2,
+        startButton = addRenderableWidget(catalogButton("Start selection (Enter / $primaryModifierLabel+Enter)", left + panelWidth / 3 + 2,
             height - 54, panelWidth * 2 / 3 - 2) { start() })
         refresh()
         setInitialFocus(search)
@@ -106,6 +108,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
 
     override fun tick() {
         super.tick()
+        if (focusStartPending) { focusStartPending = false; setFocused(startButton) }
         if (++ticks % 20 != 0) return
         val current = Spotlight.blocks()
         if (current != entries) {
@@ -156,6 +159,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
                 choose()
                 refresh()
                 setFocused(search)
+                focusStartPending = chosenBlock != null
             })
         }
         fillTargetButton.message = catalogText(
@@ -195,9 +199,17 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
 
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
         val event = KeyEvent(keyCode, scanCode, modifiers)
-        if (event.isEscape) { onClose(); return true }
+        if (event.isEscape) {
+            when {
+                filterTarget -> target(false)
+                replaceBlock != null -> { replaceBlock = null; error = null; refresh() }
+                chosenBlock != null -> { chosenBlock = null; error = null; refresh(); setFocused(search) }
+                else -> onClose()
+            }
+            return true
+        }
         if (event.isConfirmation && !event.hasAltDown() && (search.isFocused || primaryModifier(event))) {
-            if (filterTarget && !primaryModifier(event)) { choose(); refresh() } else start()
+            if (filterTarget && !primaryModifier(event)) { choose(); refresh(); focusStartPending = chosenBlock != null } else start()
             return true
         }
         if (search.isFocused && !primaryModifier(event) && !event.hasAltDown() && (event.isDown || event.isUp)) {
@@ -236,7 +248,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
             graphics.themeText(font, catalogClip(font, text, panelWidth), left, height - 104 + index * 11,
                 SpotlightTheme.color(if (error != null && index == 0) 0xFFFFB4A9 else 0xFF9DADC3))
         }
-        catalogHints(graphics, font, width, height, "↑↓ Choose · Tab Next control · Enter Choose filter / Start · $primaryModifierLabel+Enter Start · Esc Back")
+        catalogHints(graphics, font, width, height, "↑↓ Choose · Tab Next control · Enter Choose filter / Start · $primaryModifierLabel+Enter Start · Esc Step back")
         menuEnd(graphics)
     }
 }
