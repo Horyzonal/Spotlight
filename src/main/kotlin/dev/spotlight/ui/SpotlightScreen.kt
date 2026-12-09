@@ -223,9 +223,17 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
     private fun currentEntry(): Entry? = results.getOrNull(selected)
     private fun unavailable(command: SpotlightCommand): String? = try {
-        command.unavailable()
+        Spotlight.accessError(command) ?: command.unavailable()
     } catch (failure: Exception) {
         "Availability check failed: ${failure.message ?: failure.javaClass.simpleName}"
+    }
+
+    private fun entryReason(entry: Entry): String? {
+        command(entry.id)?.let { return unavailable(it) }
+        if (entry.id.startsWith("item:") || entry.id.startsWith("block:") || entry.id.startsWith("entity:")) {
+            return dev.spotlight.platform.worldUnavailable()
+        }
+        return null
     }
 
     private fun refresh() {
@@ -233,7 +241,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         refreshing = true
         try {
             val state = flow.state
-            if (state.stage == PaletteStage.ROOT && state.query.startsWith('/')) {
+            if (state.stage == PaletteStage.ROOT && state.query.startsWith('/') && !Spotlight.inMenu()) {
                 refreshSlash(state.query)
                 return
             }
@@ -263,6 +271,10 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
                 else -> Fuzzy.search(
                 state.query, entries, preferences?.favorites.orEmpty(), preferences?.recent.orEmpty(), entries.size,
             )
+            }
+            if (state.stage == PaletteStage.ROOT && state.query.isBlank()) {
+                val (blocked, allowed) = results.partition { entryReason(it) != null }
+                results = allowed + blocked
             }
             selected = selected.coerceIn(0, (results.size - 1).coerceAtLeast(0))
             offset = offset.coerceIn(0, (results.size - visibleRows).coerceAtLeast(0))
@@ -399,7 +411,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         results.drop(offset).take(visibleRows).forEachIndexed { index, entry ->
             if (listTop + (index + 1) * rowHeight > footerTop - 4) return@forEachIndexed
             val absolute = offset + index
-            val reason = command(entry.id)?.let(::unavailable)
+            val reason = entryReason(entry)
             val caption = if (flow.state.stage == PaletteStage.QUANTITY) "Run ${entry.title}" else entry.title
             val detailText = detail(entry)
             val suggestion = suggestions[entry.id]
@@ -908,7 +920,45 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         if (::input.isInitialized) input.message.string else "Search commands and items")
 
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
-        graphics.fill(0, 0, width, height, SpotlightTheme.color(0x99060A12))
+        val behind = parent
+        if (behind != null) {
+            runCatching {
+                behind.renderBackground(graphics, mouseX, mouseY, delta)
+                behind.render(graphics, mouseX, mouseY, delta)
+            }
+            graphics.fill(0, 0, width, height, SpotlightTheme.color(0x66060A12))
+        } else {
+            graphics.fill(0, 0, width, height, SpotlightTheme.color(0x99060A12))
+        }
+    }
+
+    private fun clockTexts(): Pair<String, String> {
+        val ticks = ((minecraft!!.level?.dayTime ?: 0L) % 24000L).toInt()
+        val mc = "%02d:%02d".format((ticks / 1000 + 6) % 24, (ticks % 1000) * 60 / 1000)
+        val now = java.time.LocalTime.now()
+        return mc to "%02d:%02d:%02d".format(now.hour, now.minute, now.second)
+    }
+
+    private fun clockReserve(): Int {
+        val (mc, real) = clockTexts()
+        return (font.width("IRL") + 4 + font.width(real) + 12) + (font.width("MC") + 4 + font.width(mc) + 12) + 12
+    }
+
+    private fun renderClocks(graphics: GuiGraphics, rightX: Int, y: Int, contentA: Float) {
+        val (mc, real) = clockTexts()
+        val x = clockBox(graphics, "IRL", real, rightX, y, contentA, 0xFF7CFC9A.toInt())
+        clockBox(graphics, "MC", mc, x - 4, y, contentA, 0xFF81B8FF.toInt())
+    }
+
+    private fun clockBox(graphics: GuiGraphics, label: String, time: String, rightX: Int, y: Int, contentA: Float, digit: Int): Int {
+        val labelW = font.width(label)
+        val w = labelW + 4 + font.width(time) + 12
+        val x = rightX - w
+        graphics.fill(x, y, rightX, y + 18, Anim.lerpColor(SpotlightTheme.color(0xF20B1220) and 0x00FFFFFF, SpotlightTheme.color(0xF20B1220), contentA))
+        graphics.renderOutline(x, y, w, 18, Anim.lerpColor(SpotlightTheme.color(0xFF415877) and 0x00FFFFFF, SpotlightTheme.color(0xFF415877), contentA))
+        graphics.themeText(font, label, x + 6, y + 5, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
+        graphics.themeText(font, time, x + 6 + labelW + 4, y + 5, Anim.lerpColor(digit and 0x00FFFFFF, digit, contentA))
+        return x
         val exit = exitAnim
         val contentA = exit?.contentAlpha ?: entrance.contentAlpha
         val dy = if (exit != null) 0 else entrance.rowOffset(0).toInt()
@@ -931,7 +981,8 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             PaletteStage.LOCATION -> "${command(flow.state.commandId)?.title} › Location"
             PaletteStage.LOCATIONS -> "Locations"
         }
-        graphics.themeText(font, clipped(heading, (panelWidth - 24).coerceAtLeast(0)), left + 12, top + 12 + dy, Anim.lerpColor(SpotlightTheme.color(0xFFF2F5FC) and 0x00FFFFFF, SpotlightTheme.color(0xFFF2F5FC), contentA))
+        graphics.themeText(font, clipped(heading, (panelWidth - 24 - clockReserve()).coerceAtLeast(0)), left + 12, top + 12 + dy, Anim.lerpColor(SpotlightTheme.color(0xFFF2F5FC) and 0x00FFFFFF, SpotlightTheme.color(0xFFF2F5FC), contentA))
+        renderClocks(graphics, left + panelWidth - 8, top + 5 + dy, contentA)
         graphics.disableScissor()
     }
 

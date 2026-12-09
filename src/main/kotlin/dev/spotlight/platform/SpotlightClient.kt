@@ -16,6 +16,7 @@ import net.neoforged.neoforge.common.NeoForge
 @Mod(value = "spotlight", dist = [Dist.CLIENT])
 class SpotlightClient(modEventBus: IEventBus) {
     companion object {
+        private var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
     }
@@ -26,10 +27,20 @@ class SpotlightClient(modEventBus: IEventBus) {
 
     init {
         // Open-path hooks/keybinds/ticks register FIRST so a bad config in initialize() cannot leave the mod half-armed.
-        modEventBus.addListener { event: RegisterKeyMappingsEvent -> event.register(key) }
+        modEventBus.addListener { event: RegisterKeyMappingsEvent -> openKeyMapping = key; event.register(key) }
         modEventBus.addListener { event: FMLClientSetupEvent -> event.enqueueWork { initialize() } }
         NeoForge.EVENT_BUS.addListener { _: ClientTickEvent.Post -> tick() }
         NeoForge.EVENT_BUS.addListener { event: ScreenEvent.Init.Post -> dev.spotlight.ui.InventoryStorageButtons.attach(event) }
+        // NeoForge has no Fabric ScreenKeyboardEvents; KeyPressed.Pre is the equivalent cancelable menu-open hook.
+        NeoForge.EVENT_BUS.addListener { event: ScreenEvent.KeyPressed.Pre ->
+            val client = Minecraft.getInstance()
+            if (client.player == null && event.screen !is SpotlightScreen &&
+                event.screen.focused !is net.minecraft.client.gui.components.EditBox &&
+                openKeyMapping?.matches(event.keyCode, event.scanCode) == true) {
+                Spotlight.open()
+                event.isCanceled = true
+            }
+        }
         NeoForge.EVENT_BUS.addListener { event: net.neoforged.neoforge.client.event.RenderGuiEvent.Post ->
             val client = Minecraft.getInstance()
             if (client.screen == null)
