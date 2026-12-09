@@ -41,7 +41,7 @@ Requires Minecraft Java **26.2**, **Java 25**, Fabric Loader, Fabric API and Fab
 scripts/dev build
 ```
 
-Production artifact: `build/libs/spotlight-mc26.2-1.1.1.jar`.
+Production artifact: `build/libs/spotlight-mc26.2-1.2.0.jar`.
 
 
 ```sh

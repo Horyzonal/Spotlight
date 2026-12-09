@@ -12,6 +12,15 @@ class PlayerSkullScreen(parent: Screen? = null) : StorageScreen(parent, "Get pla
     private var loading = false
     private var raw: CompoundTag? = null
     private var description = "No player resolved"
+    private var refocusSkullPending = false
+    override fun tick() {
+        super.tick()
+        // Screen re-focuses the clicked button right after onClick; defer skull refocus past click handling.
+        if (refocusSkullPending) {
+            refocusSkullPending = false
+            children().filterIsInstance<CopySlot>().firstOrNull()?.let { setFocused(it) }
+        }
+    }
     override fun build() {
         text("Online/current profiles resolve locally.")
         text("Submitting another name/UUID sends it to Mojang via Minecraft.")
@@ -24,12 +33,17 @@ class PlayerSkullScreen(parent: Screen? = null) : StorageScreen(parent, "Get pla
             1 -> lookup()
             2 -> onClose()
         } }
-        grid(raw?.let { mapOf(0 to it) } ?: emptyMap())
+        grid(raw?.let { mapOf(0 to it) } ?: emptyMap()) { slot -> if (slot == 0) giveSkull() }
         row("Give skull", "Head database") { when (it) {
-            0 -> { ClientItemStorage.give(listOf(requireNotNull(raw) { "Resolve a player first" })); notice = "Creative copy requested"; notifySpotlight(notice) }
+            0 -> giveSkull()
             1 -> minecraft.gui.setScreen(HeadDatabaseScreen(this))
         } }
         text("Give needs Creative mode and free inventory capacity; never replaces slots.")
+    }
+    private fun giveSkull() {
+        ClientItemStorage.give(listOf(requireNotNull(raw) { "Resolve a player first" }))
+        notice = "Creative copy requested"; notifySpotlight(notice)
+        refocusSkullPending = true
     }
     private fun lookup() {
         check(!loading) { "Lookup already pending" }

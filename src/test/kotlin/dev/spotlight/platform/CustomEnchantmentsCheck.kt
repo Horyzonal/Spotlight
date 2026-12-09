@@ -95,6 +95,24 @@ object CustomEnchantmentsCheck {
             val encoded = ItemStack.CODEC.encodeStart(ops, stack).getOrThrow()
             check(ItemStack.matches(stack, ItemStack.CODEC.parse(ops, encoded).getOrThrow()))
         }
+        val removed = CustomEnchantments.buildWithout(changed, sharpness)
+        check(CustomEnchantments.enchantments(removed).getLevel(sharpness) == 0)
+        check(CustomEnchantments.enchantments(removed).getLevel(smite) == 254)
+        check(CustomEnchantments.enchantments(removed).getLevel(unbreaking) == 3)
+        check(ItemStack.matches(changed, CustomEnchantments.build(changed, emptyMap())))
+        check(runCatching { CustomEnchantments.buildWithout(ItemStack.EMPTY, sharpness) }.isFailure)
+        val dupBook = CustomEnchantments.duplicatedBook(changed)
+        check(dupBook.`is`(Items.ENCHANTED_BOOK))
+        check(dupBook.get(DataComponents.STORED_ENCHANTMENTS)?.getLevel(sharpness) == 255)
+        check(dupBook.get(DataComponents.STORED_ENCHANTMENTS)?.getLevel(smite) == 254)
+        check(dupBook.get(DataComponents.STORED_ENCHANTMENTS)?.getLevel(unbreaking) == 3)
+        check(runCatching { CustomEnchantments.duplicatedBook(baseline) }.isFailure)
+        for (stack in listOf(removed, dupBook)) {
+            ItemStack.validateStrict(stack).getOrThrow()
+            val ops = registries.createSerializationContext(JsonOps.INSTANCE)
+            val encoded = ItemStack.CODEC.encodeStart(ops, stack).getOrThrow()
+            check(ItemStack.matches(stack, ItemStack.CODEC.parse(ops, encoded).getOrThrow()))
+        }
         println("Custom enchantments: ASCII 1..255, native clamp, registry holders, unsafe combinations, upserts, books, copy/count/components/NBT and codec checks passed")
     }
 }

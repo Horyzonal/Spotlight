@@ -17,7 +17,7 @@ internal class AddLocationScreen(private val parent: Screen?) : Screen(catalogTe
         val w = minOf(SpotlightTheme.metric("locationWidth", 360, 160, 4096), (width - 20).coerceAtLeast(1))
         val x = (width - w) / 2
         val y = maxOf(28, (height - 152) / 2)
-        val current = addRenderableWidget(catalogButton("Current position · Enter", x, y, w) { choose { LocationActions.current() } })
+        val current = addRenderableWidget(catalogButton("Looked-at block or current · Enter", x, y, w) { choose { prefill() } })
         addRenderableWidget(catalogButton("Look at block · L · Up to 256 blocks", x, y + 26, w) { choose { LocationActions.lookedAt() } })
         addRenderableWidget(catalogButton("Custom coordinates · C · Starts at current", x, y + 52, w) { custom() })
         addRenderableWidget(catalogButton("Clipboard coordinates · V · X Y Z or X, Y, Z", x, y + 78, w) { clipboard() })
@@ -35,6 +35,9 @@ internal class AddLocationScreen(private val parent: Screen?) : Screen(catalogTe
         }
     }
 
+    // Raytrace-first default; lookedAt() throws when no world/player/block hit, so fall back to player position.
+    private fun prefill(): SavedLocation = runCatching { LocationActions.lookedAt() }.getOrElse { LocationActions.current() }
+
     private fun custom() = choose { LocationActions.current().copy(name = "New location") }
 
     private fun clipboard() = choose {
@@ -49,7 +52,7 @@ internal class AddLocationScreen(private val parent: Screen?) : Screen(catalogTe
         }
         if (focused !is EditBox && event.modifiers() == 0) {
             when {
-                event.isConfirmation -> { choose { LocationActions.current() }; return true }
+                event.isConfirmation -> { choose { prefill() }; return true }
                 event.key() == InputConstants.KEY_L -> { choose { LocationActions.lookedAt() }; return true }
                 event.key() == InputConstants.KEY_C -> { custom(); return true }
                 event.key() == InputConstants.KEY_V -> { clipboard(); return true }
