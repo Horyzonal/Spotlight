@@ -21,6 +21,7 @@ internal class BannerLayersWidget(
     private val flag: ModelPart,
     private val layers: MutableList<BannerLayer>,
     private val changed: () -> Unit,
+    private val onSelect: (Int) -> Unit = {},
 ) : UiScrollContainer(0, 0, 100, 180, catalogText("Layers: first bottom, last top. Arrows select; $primaryModifierLabel+arrows reorder; Delete removes. Drag handles reorder.")) {
     private var base = DyeColor.WHITE
     private var snapshot = emptyList<BannerLayer>()
@@ -38,6 +39,8 @@ internal class BannerLayersWidget(
         super.setFocused(rows.getOrNull(selected))
         setScrollAmount(scrollAmount())
     }
+
+    fun focusSelected() { setFocused(rows.getOrNull(selected)) }
 
     override fun children(): List<AbstractWidget> = rows
     override fun contentHeight() = rows.size * 32
@@ -70,6 +73,7 @@ internal class BannerLayersWidget(
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
         val event = KeyEvent(keyCode, scanCode, modifiers)
         if (event.key() == InputConstants.KEY_DELETE || event.key() == InputConstants.KEY_BACKSPACE) { remove(selected); return true }
+        if ((event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_SPACE) && selected in rows.indices) { onSelect(selected); return true }
         val offset = when (event.key()) {
             InputConstants.KEY_UP -> -1
             InputConstants.KEY_DOWN -> 1
@@ -90,6 +94,7 @@ internal class BannerLayersWidget(
             setFocused(row)
             if (event.x() >= row.right - 20) { remove(row.index); return true }
             draggingHandle = event.x() < row.x + 14
+            if (!draggingHandle) onSelect(row.index)
             return true
         }
         return super.mouseClicked(event.x(), event.y(), event.button())

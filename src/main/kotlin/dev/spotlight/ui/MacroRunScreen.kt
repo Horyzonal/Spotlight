@@ -84,8 +84,17 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
     private var runtimeVariables: Map<String, String>? = null
     private var variablesAttempted = false
     private var variableError: String? = null
+    private var runButton: Button? = null
+    private var acceptFocusTarget: Int? = null
 
     override fun isPauseScreen() = false
+    override fun tick() {
+        // Deferred past click handling: the screen re-focuses the clicked option row right after onClick.
+        acceptFocusTarget?.let { target ->
+            acceptFocusTarget = null
+            if (target < fields.size) focusArgument(target) else runButton?.let { setFocused(it) }
+        }
+    }
     override fun init() {
         if (execution.completed || execution.executing) return
         rows.clear()
@@ -148,6 +157,8 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
         val container = form ?: return
         setFocused(container)
         container.setFocused(fields[target])
+        fields[target].setHighlightPos(0)
+        fields[target].setCursorPosition(fields[target].value.length)
     }
 
     private fun loadOptions(argument: MacroArgument) {
@@ -235,7 +246,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
             input?.value = value
             if (dimension == null) locationDimensions.remove(argument.name) else locationDimensions[argument.name] = dimension
             error = null
-            focusArgument(index)
+            acceptFocusTarget = index + 1
         } catch (failure: Exception) { fail(failure) }
     }
 
@@ -273,7 +284,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
         val cancel = addRenderableWidget(macroButton("Cancel", left, y, cell) { onClose() })
         if (arguments.isEmpty()) setInitialFocus(cancel)
         addRenderableWidget(macroButton("Back · Esc", left + cell + 4, y, cell) { onClose() })
-        addRenderableWidget(macroButton("$label · ${primaryModifierLabel}+Enter", left + 2 * (cell + 4), y, cell, onPress = action))
+        runButton = addRenderableWidget(macroButton("$label · ${primaryModifierLabel}+Enter", left + 2 * (cell + 4), y, cell, onPress = action))
     }
 
     private fun checkDimensions() {
@@ -312,7 +323,10 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
     }
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
         val event = KeyEvent(keyCode, scanCode, modifiers)
-        if (event.isEscape) { onClose(); return true }
+        if (event.isEscape) {
+            if (arguments.isNotEmpty() && index > 0) focusArgument(index - 1) else onClose()
+            return true
+        }
         if (event.isConfirmation && primaryModifier(event) && !event.hasAltDown() && !event.hasShiftDown()) {
             submit()
             return true
