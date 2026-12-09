@@ -83,6 +83,10 @@ object EnchantmentCompatibilityCheck {
                     value.isSupportedItem(stack), value.isPrimaryItem(stack)))
             }
         }
+        val multishot = registry.getOrThrow(Enchantments.MULTISHOT)
+        val bow = ItemStack(Items.BOW)
+        check(enchantmentCard(multishot, bow).support ==
+            enchantmentSupport(false, multishot.value().isSupportedItem(bow), multishot.value().isPrimaryItem(bow)))
         println("Enchantment compatibility: native support/conflicts, search, book previews, read-only stacks and responsive card layout passed")
     }
 }

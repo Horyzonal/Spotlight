@@ -1,5 +1,6 @@
 package dev.spotlight.commands
 
+import dev.spotlight.platform.CommandAccess
 import dev.spotlight.platform.CommandContext
 import dev.spotlight.platform.CommandInput
 import dev.spotlight.platform.Spotlight
@@ -11,5 +12,6 @@ internal fun registerCommand(
     description: String = "",
     input: CommandInput = CommandInput.NONE,
     unavailable: () -> String? = { null },
+    access: CommandAccess = CommandAccess(),
     action: (CommandContext) -> Unit,
-) = Spotlight.register(SpotlightCommand("spotlight:$id", title, description, input, unavailable, action))
+) = Spotlight.register(SpotlightCommand("spotlight:$id", title, description, input, unavailable, access, action))

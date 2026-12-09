@@ -1,5 +1,6 @@
 package dev.spotlight.commands
 
+import dev.spotlight.platform.CommandAccess
 import dev.spotlight.ui.SpotlightSettingsScreen
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.PauseScreen
@@ -7,11 +8,11 @@ import net.minecraft.client.gui.screens.TitleScreen
 import net.minecraft.client.gui.screens.options.OptionsScreen
 
 internal fun registerSettings() {
-    registerCommand("settings", "Spotlight settings") {
+    registerCommand("settings", "Spotlight settings", access = CommandAccess(menuSafe = true)) {
         val client = Minecraft.getInstance()
         client.setScreen(SpotlightSettingsScreen(client.screen))
     }
-    registerCommand("minecraft_settings", "Minecraft settings") {
+    registerCommand("minecraft_settings", "Minecraft settings", access = CommandAccess(menuSafe = true)) {
         val client = Minecraft.getInstance()
         val parent = client.screen ?: if (client.level == null) TitleScreen() else PauseScreen(false)
         client.setScreen(OptionsScreen(parent, client.options, client.level != null))

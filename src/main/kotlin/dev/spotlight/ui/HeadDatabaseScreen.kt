@@ -189,6 +189,7 @@ class HeadDatabaseScreen(private val parent: Screen? = null, private val online:
             runCatching { HeadDatabase.give(requireNotNull(head)) }
                 .onSuccess { notice = "Creative copy requested; server may reject"; dev.spotlight.platform.notifySpotlight(notice) }
                 .onFailure { notice = it.message ?: "Cannot give head"; triggerImmediateNarration(true) }
+            this@HeadDatabaseScreen.setFocused(this)
         }
         override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
             if (isHoveredOrFocused) g.fill(x, y, right, bottom, SpotlightTheme.color(0x40667788))
