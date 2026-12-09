@@ -522,6 +522,7 @@ tasks.named('check') {
     clientItemStorageCheck: 'dev.spotlight.platform.ClientItemStorageCheck',
     encryptedChatCheck: 'dev.spotlight.platform.EncryptedChatCheck',
     itemFactsCheck: 'dev.spotlight.platform.ItemFactsCheck',
+    accessCheck: 'dev.spotlight.platform.AccessCheck',
 
     headDatabaseCheck: 'dev.spotlight.platform.HeadDatabaseCheck',
     remoteHeadsCheck: 'dev.spotlight.platform.NewRemoteHeadsCheck',
