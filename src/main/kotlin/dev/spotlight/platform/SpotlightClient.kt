@@ -11,6 +11,7 @@ import net.minecraft.client.KeyMapping
 
 class SpotlightClient : ClientModInitializer {
     companion object {
+        private var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
     }
@@ -26,12 +27,22 @@ class SpotlightClient : ClientModInitializer {
             net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterRender(screen).register { s, graphics, _, _, _ ->
                 dev.spotlight.ui.ToastManager.render(graphics, net.minecraft.client.Minecraft.getInstance().font, s.width, s.height)
             }
+            net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.allowKeyPress(screen).register { s, keyCode, scanCode, _ ->
+                val client = net.minecraft.client.Minecraft.getInstance()
+                if (client.player == null && s !is SpotlightScreen &&
+                    s.focused !is net.minecraft.client.gui.components.EditBox &&
+                    openKeyMapping?.matches(keyCode, scanCode) == true) {
+                    Spotlight.open()
+                    false
+                } else true
+            }
         }
 
         val key = KeyBindingHelper.registerKeyBinding(KeyMapping(
             "key.spotlight.open", InputConstants.Type.KEYSYM, InputConstants.KEY_GRAVE,
             "key.category.spotlight.controls",
         ))
+        openKeyMapping = key
         ClientTickEvents.END_CLIENT_TICK.register { client ->
             LocationActions.tick()
             FindTargets.tick()

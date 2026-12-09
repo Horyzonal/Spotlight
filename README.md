@@ -41,7 +41,7 @@ Requires Minecraft Java **1.20.1**, **Java 17**, Fabric Loader, Fabric API and F
 scripts/dev build
 ```
 
-Production artifact: `build/libs/spotlight-mc1.20.1-1.1.1.jar`.
+Production artifact: `build/libs/spotlight-mc1.20.1-1.2.0.jar`.
 
 
 ```sh
