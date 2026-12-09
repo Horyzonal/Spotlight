@@ -1,12 +1,13 @@
 package dev.spotlight.commands
 
+import dev.spotlight.platform.CommandAccess
 import dev.spotlight.platform.worldUnavailable
 import dev.spotlight.ui.FillScreen
 import net.minecraft.client.Minecraft
 
 internal fun registerFill() {
     registerCommand("fill", "fill", "fill {block} {type filling}; choose block and mode, then select two corners",
-        unavailable = { regionCommandUnavailable("fill") }) {
+        unavailable = { regionCommandUnavailable("fill") }, access = CommandAccess(minPermission = 2)) {
         regionCommandUnavailable("fill")?.let { error(it) }
         val client = Minecraft.getInstance()
         client.gui.setScreen(FillScreen(client.gui.screen()))
