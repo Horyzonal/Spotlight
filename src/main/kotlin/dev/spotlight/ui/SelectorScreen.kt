@@ -26,6 +26,9 @@ class SelectorScreen(
     private var error: String? = null
     private lateinit var selector: EditBox
     private lateinit var value: EditBox
+    private lateinit var flagButton: Button
+    private var focusValuePending = false
+    private var focusFlagPending = false
     private val choices = mutableListOf<Button>()
     private var page = 0
     private var totalChoices = 0
@@ -52,6 +55,16 @@ class SelectorScreen(
 
     override fun isPauseScreen() = false
 
+    override fun tick() {
+        if (focusValuePending) {
+            focusValuePending = false
+            setFocused(value)
+            value.setHighlightPos(0)
+            value.setCursorPosition(value.value.length)
+        }
+        if (focusFlagPending) { focusFlagPending = false; setFocused(flagButton) }
+    }
+
     override fun init() {
         choices.clear()
         panelWidth = minOf(SpotlightTheme.metric("selectorWidth", 520, 160, 4096), (width - 16).coerceAtLeast(1))
@@ -65,13 +78,13 @@ class SelectorScreen(
         val flags = SuggestionsBuilder("", 0)
         EntitySelectorOptions.suggestNames(EntitySelectorParser(StringReader("@e"), true), flags)
         val names = flags.build().list.map { it.text.removeSuffix("=") }.distinct()
-        lateinit var flagButton: Button
         flagButton = addRenderableWidget(catalogButton("Flag: $flag", left, top + 48, panelWidth / 2 - 2) {
             flag = names.getOrElse((names.indexOf(flag) + 1) % names.size.coerceAtLeast(1)) { "type" }
             flagButton.message = catalogText("Flag: $flag")
-            value.value = ""
+            value.value = Regex("\\b$flag=([^\\],]*)").find(draft)?.groupValues?.get(1) ?: ""
             page = 0
             rebuildChoices()
+            focusValuePending = true
         })
         addRenderableWidget(catalogButton("Add / replace flag", left + panelWidth / 2 + 2, top + 48, panelWidth / 2 - 2) { setFlag() })
         value = addRenderableWidget(SpotlightEditBox(font, left, top + 74, panelWidth, 20, catalogText("Flag value / fuzzy search")))
@@ -110,20 +123,20 @@ class SelectorScreen(
         filtered.drop(page * choiceCount).take(choiceCount).forEachIndexed { index, (id, title) ->
             choices += addRenderableWidget(catalogButton("$title · $id", left, top + 100 + index * rowStep, panelWidth) {
                 value.value = (if (value.value.startsWith('!')) "!" else "") + id
-                setFlag()
-                setFocused(value)
+                if (setFlag()) focusFlagPending = true
             })
         }
         if (hadChoiceFocus) setFocused(value)
     }
 
-    private fun setFlag() {
-        try {
+    private fun setFlag(): Boolean {
+        return try {
             model = SelectorModel.parse(selector.value).set(flag, value.value)
             selector.value = model.text()
             error = null
-        } catch (failure: IllegalArgumentException) { showError(failure.message ?: "Invalid flag") }
-        catch (failure: IllegalStateException) { showError(failure.message ?: "Invalid flag") }
+            true
+        } catch (failure: IllegalArgumentException) { showError(failure.message ?: "Invalid flag"); false }
+        catch (failure: IllegalStateException) { showError(failure.message ?: "Invalid flag"); false }
     }
 
     private fun apply() {
@@ -164,7 +177,7 @@ class SelectorScreen(
                 }
                 return true
             }
-            if (event.isConfirmation && value.isFocused) { setFlag(); return true }
+            if (event.isConfirmation && value.isFocused) { if (setFlag()) setFocused(flagButton); return true }
         }
         return super.keyPressed(event.key(), event.scancode(), event.modifiers())
     }

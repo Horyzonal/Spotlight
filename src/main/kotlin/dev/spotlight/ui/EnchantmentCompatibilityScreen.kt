@@ -150,7 +150,7 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
         menuEnd(g)
     }
 
-    private inner class CardGrid(x: Int, y: Int, width: Int, height: Int) : ScrollContainerWidget(
+    private inner class CardGrid(x: Int, y: Int, width: Int, height: Int) : UiScrollContainer(
         x, y, width, height, catalogText("Enchantment cards; arrows and Page Up / Page Down navigate; Enter selects details")) {
         private val tiles = mutableListOf<Card>()
         private var selected: Holder<Enchantment>? = null

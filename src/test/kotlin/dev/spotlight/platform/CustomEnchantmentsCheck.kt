@@ -34,6 +34,23 @@ object CustomEnchantmentsCheck {
         }
         check(sharpness.value().maxLevel == 5)
         check(runCatching { CustomEnchantments.build(ItemStack.EMPTY, emptyMap()) }.isFailure)
-        println("CustomEnchantmentsCheck passed: 1..255, native NBT, books, unsafe combinations, replacement, copy isolation and validation")
+        val sword = CustomEnchantments.build(ItemStack(Items.DIAMOND_SWORD), mapOf(sharpness to 255, smite to 254))
+        val removed = CustomEnchantments.buildWithout(sword, sharpness)
+        check((CustomEnchantments.enchantments(removed)[sharpness.value()] ?: 0) == 0)
+        check(CustomEnchantments.enchantments(removed)[smite.value()] == 254)
+        check(ItemStack.matches(sword, CustomEnchantments.build(sword, emptyMap())))
+        check(runCatching { CustomEnchantments.buildWithout(ItemStack.EMPTY, sharpness) }.isFailure)
+        val emptied = CustomEnchantments.buildWithout(CustomEnchantments.build(ItemStack(Items.STONE), mapOf(sharpness to 3)), sharpness)
+        check(CustomEnchantments.enchantments(emptied).isEmpty())
+        val dupBook = CustomEnchantments.duplicatedBook(sword)
+        check(dupBook.`is`(Items.ENCHANTED_BOOK))
+        check(CustomEnchantments.enchantments(dupBook)[sharpness.value()] == 255)
+        check(CustomEnchantments.enchantments(dupBook)[smite.value()] == 254)
+        check(runCatching { CustomEnchantments.duplicatedBook(ItemStack(Items.STONE)) }.isFailure)
+        for (stack in listOf(removed, emptied, dupBook)) {
+            ClientItemStorage.validateStack(stack)
+            check(ItemStack.matches(stack, ItemStack.of(stack.save(CompoundTag()))))
+        }
+        println("CustomEnchantmentsCheck passed: 1..255, native NBT, books, unsafe combinations, replacement, removal, duplicate-to-book, copy isolation and validation")
     }
 }
