@@ -24,6 +24,7 @@ internal class BannerLayersWidget(
     private val flag: BannerFlagModel,
     private val layers: MutableList<BannerPatternLayers.Layer>,
     private val changed: () -> Unit,
+    private val onSelect: (Int) -> Unit = {},
 ) : AbstractContainerWidget(0, 0, 100, 180, catalogText("Layers: first bottom, last top. Arrows select; $primaryModifierLabel+arrows reorder; Delete removes. Drag handles reorder."), defaultSettings(6)) {
     private var base = DyeColor.WHITE
     private var snapshot = emptyList<BannerPatternLayers.Layer>()
@@ -41,6 +42,8 @@ internal class BannerLayersWidget(
         super.setFocused(rows.getOrNull(selected))
         setScrollAmount(scrollAmount())
     }
+
+    fun focusSelected() { setFocused(rows.getOrNull(selected)) }
 
     override fun children(): List<AbstractWidget> = rows
     override fun contentHeight() = rows.size * 32
@@ -72,6 +75,7 @@ internal class BannerLayersWidget(
     }
     override fun keyPressed(event: KeyEvent): Boolean {
         if (event.key() == SDLKeycode.SDLK_DELETE || event.key() == SDLKeycode.SDLK_BACKSPACE) { remove(selected); return true }
+        if ((event.key() == SDLKeycode.SDLK_RETURN || event.key() == SDLKeycode.SDLK_SPACE) && selected in rows.indices) { onSelect(selected); return true }
         val offset = when (event.key()) {
             SDLKeycode.SDLK_UP -> -1
             SDLKeycode.SDLK_DOWN -> 1
@@ -90,6 +94,7 @@ internal class BannerLayersWidget(
             setFocused(row)
             if (event.x() >= row.right - 20) { remove(row.index); return true }
             draggingHandle = event.x() < row.x + 14
+            if (!draggingHandle) onSelect(row.index)
             return true
         }
         return super.mouseClicked(event, doubleClick)
