@@ -1,5 +1,6 @@
 package dev.spotlight.commands
 
+import dev.spotlight.platform.CommandAccess
 import dev.spotlight.platform.Spotlight
 import dev.spotlight.platform.worldUnavailable
 
@@ -11,7 +12,7 @@ internal fun registerGamemode() {
         "spectator" to "gmsp, gm3",
     )) {
         registerCommand("gamemode_$mode", "Gamemode: ${mode.replaceFirstChar { it.uppercaseChar() }}",
-            "Run /gamemode $mode ($aliases); server permission required", unavailable = ::worldUnavailable) {
+            "Run /gamemode $mode ($aliases); server permission required", unavailable = ::worldUnavailable, access = CommandAccess(minPermission = 2)) {
             Spotlight.executeSlash("/gamemode $mode")
         }
     }

@@ -20,6 +20,7 @@ class SpotlightClient {
     }
 
     companion object {
+        private var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
     }
@@ -31,8 +32,19 @@ class SpotlightClient {
             key = KeyMapping("key.spotlight.open", InputConstants.Type.KEYSYM, InputConstants.KEY_GRAVE,
                 "key.category.spotlight.controls")
             MOD_BUS.addListener<RegisterKeyMappingsEvent> { it.register(key) }
+            openKeyMapping = key
             MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.ScreenEvent.Init.Post> { event ->
                 dev.spotlight.ui.InventoryStorageButtons.attach(event)
+            }
+            // Menu-open hook: Forge has no Fabric ScreenKeyboardEvents; KeyPressed.Pre cancels like allowKeyPress=false.
+            MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.ScreenEvent.KeyPressed.Pre> { event ->
+                val client = Minecraft.getInstance()
+                if (client.player == null && event.screen !is SpotlightScreen &&
+                    event.screen.focused !is net.minecraft.client.gui.components.EditBox &&
+                    openKeyMapping?.matches(event.keyCode, event.scanCode) == true) {
+                    Spotlight.open()
+                    event.isCanceled = true
+                }
             }
             MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.RenderGuiEvent.Post> { event ->
                 val client = Minecraft.getInstance()

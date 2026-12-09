@@ -72,6 +72,10 @@ object EnchantmentCompatibilityCheck {
                     value.canEnchant(stack), value.category.canEnchant(stack.item)))
             }
         }
+        val multishot = registry.getOrThrow(BuiltInRegistries.ENCHANTMENT.getResourceKey(Enchantments.MULTISHOT).orElseThrow())
+        val bow = ItemStack(Items.BOW)
+        check(enchantmentCard(multishot, bow).support ==
+            enchantmentSupport(false, multishot.value().canEnchant(bow), multishot.value().category.canEnchant(bow.item)))
         println("Enchantment compatibility: native support/conflicts, search, book previews, read-only stacks and responsive card layout passed")
     }
 }

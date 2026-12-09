@@ -13,7 +13,12 @@ internal class PromptScreen(
     private val initial: String = "",
     private val hint: String = "",
     private val submit: (String) -> Unit,
+    private val onResultFocus: () -> Unit = {},
 ) : Screen(catalogText(title)) {
+    // Compat overload: existing trailing-lambda call sites must keep binding to submit, not onResultFocus.
+    constructor(parent: Screen, title: String, initial: String, hint: String, submit: (String) -> Unit) :
+        this(parent, title, initial, hint, submit, {})
+
     private lateinit var input: EditBox
     private var value = initial
     private var error: String? = null
@@ -38,6 +43,7 @@ internal class PromptScreen(
         try {
             submit(input.value)
             if (minecraft!!.screen === this) minecraft!!.setScreen(parent)
+            onResultFocus()
         } catch (failure: Exception) {
             error = failure.message ?: failure.javaClass.simpleName
             input.message = catalogText("${title.string}. $error")
