@@ -1,5 +1,6 @@
 package dev.spotlight.commands
 
+import dev.spotlight.platform.CommandAccess
 import dev.spotlight.platform.CommandInput
 import net.minecraft.client.Minecraft
 import dev.spotlight.platform.Spotlight
@@ -9,11 +10,12 @@ import dev.spotlight.platform.notifySpotlight
 import dev.spotlight.platform.CommandContext
 
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.level.GameType
 
 internal fun registerGive() {
 
-    registerCommand("creative_give", "Give item in Creative", "Requires Creative and enough inventory space", CommandInput.ITEM_QUANTITY, ::creativeUnavailable, ::creativeGive)
-    registerCommand("command_give", "Give item via command", "Uses /give; requires operator permission on the server", CommandInput.ITEM_QUANTITY, ::worldUnavailable, ::commandGive)
+    registerCommand("creative_give", "Give item in Creative", "Requires Creative and enough inventory space", CommandInput.ITEM_QUANTITY, ::creativeUnavailable, access = CommandAccess(gamemode = GameType.CREATIVE), action = ::creativeGive)
+    registerCommand("command_give", "Give item via command", "Uses /give; requires operator permission on the server", CommandInput.ITEM_QUANTITY, ::worldUnavailable, access = CommandAccess(minPermission = 2), action = ::commandGive)
 }
 
 private fun commandGive(context: CommandContext) {

@@ -16,6 +16,8 @@ class CloneScreen(private val parent: Screen?) : Screen(catalogText("clone")) {
     private var left = 0
     private var top = 0
     private var panelWidth = 1
+    private lateinit var startButton: Button
+    private var focusStartPending = false
 
     override fun isPauseScreen() = false
 
@@ -27,16 +29,23 @@ class CloneScreen(private val parent: Screen?) : Screen(catalogText("clone")) {
         maskButton = addRenderableWidget(catalogButton("Mask: $mask", left, top + 24, panelWidth) {
             mask = cloneMasks[(cloneMasks.indexOf(mask) + 1) % cloneMasks.size]
             maskButton.message = catalogText("Mask: $mask")
+            focusStartPending = true
         })
         lateinit var modeButton: Button
         modeButton = addRenderableWidget(catalogButton("Behavior: $mode", left, top + 66, panelWidth) {
             mode = cloneModes[(cloneModes.indexOf(mode) + 1) % cloneModes.size]
             modeButton.message = catalogText("Behavior: $mode")
+            focusStartPending = true
         })
         addRenderableWidget(catalogButton("Back (Esc)", left, top + 190, panelWidth / 3 - 2) { onClose() })
-        val start = addRenderableWidget(catalogButton("Start selection (Enter / $primaryModifierLabel+Enter)",
+        startButton = addRenderableWidget(catalogButton("Start selection (Enter / $primaryModifierLabel+Enter)",
             left + panelWidth / 3 + 2, top + 190, panelWidth * 2 / 3 - 2) { start() })
-        setInitialFocus(start)
+        setInitialFocus(startButton)
+    }
+
+    override fun tick() {
+        super.tick()
+        if (focusStartPending) { focusStartPending = false; setFocused(startButton) }
     }
 
     private fun start() {
