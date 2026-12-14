@@ -10,6 +10,9 @@ class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component,
     Button(x, y, width.coerceAtLeast(1), height.coerceAtLeast(1), label, OnPress { onPress() }, CreateNarration { it.get() }) {
     var animAlpha = 1f
     var animDy = 0
+    /** Persistent selection highlight, independent of hover/focus, so list screens
+     *  always show which row an action targets. */
+    var selected = false
     private val hover = AnimFloat(120f)
     override fun extractContents(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         val highlighted = active && (isHovered || isFocused)
@@ -18,10 +21,13 @@ class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component,
         val dy = animDy
         if (a <= 0f) return
         fun fade(c: Int) = Anim.lerpColor(c and 0x00FFFFFF, c, a)
-        val bg = Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF293F5B), hover.value)
+        val baseBg = if (selected) SpotlightTheme.color(0xFF22334B) else SpotlightTheme.color(0xFF161D29)
+        val bg = Anim.lerpColor(baseBg, SpotlightTheme.color(0xFF293F5B), hover.value)
         graphics.fill(this.x, this.y + dy, right, bottom + dy, fade(if (active) bg else SpotlightTheme.color(0xFF19202B)))
-        val border = Anim.lerpColor(SpotlightTheme.color(0xFF415877), SpotlightTheme.color(0xFF81B8FF), hover.value)
+        val baseBorder = if (selected) SpotlightTheme.color(0xFF81B8FF) else SpotlightTheme.color(0xFF415877)
+        val border = Anim.lerpColor(baseBorder, SpotlightTheme.color(0xFF81B8FF), hover.value)
         graphics.outline(this.x, this.y + dy, this.width, this.height, fade(border))
+        if (selected) graphics.fill(this.x, this.y + dy, this.x + 2, bottom + dy, fade(SpotlightTheme.color(0xFF81B8FF)))
         val font = Minecraft.getInstance().font
         graphics.enableScissor(this.x, this.y + dy, right, bottom + dy)
         graphics.themeText(font, message, this.x + (this.width - font.width(message)) / 2,
@@ -33,6 +39,12 @@ class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component,
 
 fun spotlightButton(label: String, x: Int, y: Int, width: Int, height: Int = 20, onPress: () -> Unit): SpotlightButton =
     SpotlightButton(x, y, width, height, Component.literal(label), onPress)
+
+/** Highlight the selected row in a list so actions always show their target,
+ *  even when focus is on the search box or an action button. */
+internal fun markSelected(rows: List<net.minecraft.client.gui.components.Button>, offset: Int, selected: Int) {
+    rows.forEachIndexed { index, button -> (button as? SpotlightButton)?.selected = offset + index == selected }
+}
 
 internal fun spotlightHints(graphics: GuiGraphicsExtractor, font: Font, width: Int, height: Int, text: String) {
     val lines = font.split(Component.literal(text), (width - 16).coerceAtLeast(1))

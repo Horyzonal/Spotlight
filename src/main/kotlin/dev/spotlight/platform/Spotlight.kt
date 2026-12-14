@@ -158,7 +158,7 @@ object Spotlight {
     }
 
     fun macroCommands(): List<SpotlightCommand> = MacroRuntime.commands()
-    fun allCommands(): List<SpotlightCommand> = commands + macroCommands() + serverCommands() + ClientItemStorage.kitCommands()
+    fun allCommands(): List<SpotlightCommand> = commands + macroCommands() + CustomCommands.commands() + serverCommands() + ClientItemStorage.kitCommands()
 
     fun openCommand(id: String) {
         val command = allCommands().firstOrNull { it.id == id } ?: error("Unknown command: $id")
@@ -189,8 +189,9 @@ object Spotlight {
         return accessReason(access, player == null, granted, client.gameMode?.playerMode)
     }
 
-    fun open(parent: Screen? = Minecraft.getInstance().screen) {
-        Minecraft.getInstance().setScreen(SpotlightScreen(parent))
+    @JvmOverloads
+    fun open(parent: Screen? = Minecraft.getInstance().screen, openedByKey: Boolean = false) {
+        Minecraft.getInstance().setScreen(SpotlightScreen(parent, openedByKey))
     }
 
     fun serverCommands(): List<SpotlightCommand> {
