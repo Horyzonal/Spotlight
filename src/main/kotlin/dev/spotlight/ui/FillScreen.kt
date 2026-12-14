@@ -162,6 +162,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
                 focusStartPending = chosenBlock != null
             })
         }
+        markSelected(rows, offset, selected)
         fillTargetButton.message = catalogText(
             "${if (!filterTarget) "• " else ""}Fill with: ${chosenBlock ?: if (!filterTarget) results.getOrNull(selected)?.detail ?: "Choose block" else "Choose block"}")
         filterTargetButton.message = catalogText(
