@@ -4,6 +4,25 @@ import com.mojang.blaze3d.platform.InputConstants
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.InputQuirks
 
+internal fun paletteHistoryFocused(columns: Int, inputFocused: Boolean, rowFocused: Boolean): Boolean =
+    inputFocused || (columns == 1 && rowFocused)
+
+internal fun paletteGridRows(listHeight: Int, listRowHeight: Int): Int {
+    val previousRows = (listHeight / maxOf(72, listRowHeight)).coerceAtLeast(1)
+    val targetHeight = (listHeight / previousRows * 2 / 3).coerceAtLeast(listRowHeight)
+    return (listHeight / targetHeight).coerceAtLeast(1)
+}
+
+internal fun paletteGridOffset(selected: Int, offset: Int, visibleRows: Int, columns: Int): Int {
+    val firstRow = offset / columns
+    val selectedRow = selected / columns
+    return when {
+        selectedRow < firstRow -> selectedRow * columns
+        selectedRow >= firstRow + visibleRows -> (selectedRow - visibleRows + 1) * columns
+        else -> firstRow * columns
+    }
+}
+
 internal val macShortcuts = InputQuirks.REPLACE_CTRL_KEY_WITH_CMD_KEY
 internal val primaryModifierLabel = if (macShortcuts) "Cmd" else "Ctrl"
 internal fun primaryModifier(event: KeyEvent): Boolean = event.hasControlDownWithQuirk()
