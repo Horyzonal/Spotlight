@@ -5,6 +5,24 @@ import org.lwjgl.glfw.GLFW
 
 object PaletteShortcutsCheck {
     @JvmStatic fun main(args: Array<String>) {
+        for (columns in listOf(1, 3)) {
+            check(paletteHistoryFocused(columns, inputFocused = true, rowFocused = false))
+            check(!paletteHistoryFocused(columns, inputFocused = false, rowFocused = false))
+        }
+        check(paletteHistoryFocused(1, inputFocused = false, rowFocused = true))
+        check(!paletteHistoryFocused(3, inputFocused = false, rowFocused = true))
+        check(paletteGridRows(270, 30) == 4)
+        check(270 / paletteGridRows(270, 30) == 67)
+        check(paletteGridRows(288, 24) == 6)
+        check(288 / paletteGridRows(288, 24) == 48)
+        check(paletteGridRows(120, 24) == 1)
+        check(paletteGridRows(24, 24) == 1)
+        check(paletteGridOffset(0, 0, 3, 3) == 0)
+        check(paletteGridOffset(8, 0, 3, 3) == 0)
+        check(paletteGridOffset(9, 0, 3, 3) == 3)
+        check(paletteGridOffset(2, 9, 3, 3) == 0)
+        check(paletteGridOffset(17, 0, 3, 3) == 9)
+        check(paletteGridOffset(9, 0, 3, 1) == 7)
         check(paletteShortcut(InputConstants.KEY_A, true, false, false, false) == null)
         check(paletteShortcut(InputConstants.KEY_A, true, true, false, false) == PaletteShortcut.ALIAS)
         check(paletteShortcut(InputConstants.KEY_H, true, true, false, false) == PaletteShortcut.HOTKEY)
