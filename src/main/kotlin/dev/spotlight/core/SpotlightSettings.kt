@@ -12,6 +12,10 @@ class SpotlightSettings(private val path: Path) {
         private set
     var animations: Boolean = true
         private set
+    var closeOnOpenKey: Boolean = true
+        private set
+    var gridMode: Boolean = false
+        private set
 
     init {
         if (Files.exists(path)) {
@@ -20,6 +24,12 @@ class SpotlightSettings(private val path: Path) {
             replaceCommandKey = values.getProperty("replaceCommandKey")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "replaceCommandKey must be true or false" }
             } ?: false
+            gridMode = values.getProperty("gridMode")?.let {
+                requireNotNull(it.toBooleanStrictOrNull()) { "gridMode must be true or false" }
+            } ?: false
+            closeOnOpenKey = values.getProperty("closeOnOpenKey")?.let {
+                requireNotNull(it.toBooleanStrictOrNull()) { "closeOnOpenKey must be true or false" }
+            } ?: true
             animations = values.getProperty("animations")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "animations must be true or false" }
             } ?: true
@@ -29,6 +39,16 @@ class SpotlightSettings(private val path: Path) {
     fun setReplaceCommandKey(enabled: Boolean) {
         persist("replaceCommandKey", enabled)
         replaceCommandKey = enabled
+    }
+
+    fun setGridMode(enabled: Boolean) {
+        persist("gridMode", enabled)
+        gridMode = enabled
+    }
+
+    fun setCloseOnOpenKey(enabled: Boolean) {
+        persist("closeOnOpenKey", enabled)
+        closeOnOpenKey = enabled
     }
 
     fun setAnimations(enabled: Boolean) {

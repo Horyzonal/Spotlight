@@ -444,6 +444,7 @@ tasks.named('check') {
     encryptedChatCheck: 'dev.spotlight.platform.EncryptedChatCheck',
     itemFactsCheck: 'dev.spotlight.platform.ItemFactsCheck',
     accessCheck: 'dev.spotlight.platform.AccessCheck',
+    customCommandsCheck: 'dev.spotlight.platform.CustomCommandsCheck',
 
     headDatabaseCheck: 'dev.spotlight.platform.HeadDatabaseCheck',
     remoteHeadsCheck: 'dev.spotlight.platform.NewRemoteHeadsCheck',
@@ -466,5 +467,5 @@ tasks.named('test') {
 }
 
 tasks.named('check') {
-    dependsOn 'coreCheck', 'platformCheck', 'paletteCheck', 'requestedCoreCheck', 'commandSuggestionCheck', 'paletteShortcutCheck', 'macroCheck', 'macroRuntimeCheck', 'themeCheck', 'menuLayoutCheck', 'macroCompletionCheck', 'addLocationCheck', 'nearestBlockSearchCheck', 'blockHitActionsCheck', 'paletteClickCheck', 'extendedOptionsCheck', 'runnerGamesCheck', 'puzzleGamesCheck', 'styledTextCheck', 'creativeBannerCheck', 'textEditorCheck', 'colorPickerCheck', 'regionSelectionCheck', 'ingredientAllocationCheck', 'recipeIndexCheck', 'soundControlsCheck', 'musicTracksCheck', 'nowPlayingWidgetCheck', 'themeLibraryCheck', 'bannerPatternGridCheck', 'serverPluginsCheck'
+    dependsOn 'coreCheck', 'platformCheck', 'paletteCheck', 'requestedCoreCheck', 'commandSuggestionCheck', 'paletteShortcutCheck', 'macroCheck', 'macroRuntimeCheck', 'themeCheck', 'menuLayoutCheck', 'macroCompletionCheck', 'addLocationCheck', 'nearestBlockSearchCheck', 'blockHitActionsCheck', 'paletteClickCheck', 'extendedOptionsCheck', 'runnerGamesCheck', 'puzzleGamesCheck', 'styledTextCheck', 'creativeBannerCheck', 'textEditorCheck', 'colorPickerCheck', 'regionSelectionCheck', 'ingredientAllocationCheck', 'recipeIndexCheck', 'soundControlsCheck', 'musicTracksCheck', 'nowPlayingWidgetCheck', 'themeLibraryCheck', 'bannerPatternGridCheck', 'serverPluginsCheck', 'customCommandsCheck'
 }
