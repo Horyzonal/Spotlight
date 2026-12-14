@@ -88,6 +88,7 @@ class UuidScreen(private val parent: Screen?) : Screen(catalogText("uuid")) {
             rows += addRenderableWidget(catalogButton("${if (offset + index == selected) "• " else ""}${entry.title} · ${entry.detail}",
                 left, 38 + index * rowStep, panelWidth) { copy(entry.id) })
         }
+        markSelected(rows, offset, selected)
         search.message = catalogText("Search names, types or UUIDs. ${results.getOrNull(selected)?.let { "${it.title}, ${it.detail}, ${it.id}" } ?: "No matches"}. ${error.orEmpty()}")
         setFocused(search)
     }

@@ -23,6 +23,7 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
     private lateinit var search: SpotlightEditBox
     private lateinit var apply: Button
     private lateinit var edit: Button
+        private lateinit var remove: Button
     private val rows = mutableListOf<Button>()
     private val swatches = listOf(ThemeColor.SCREEN_BACKGROUND, ThemeColor.ROW_SELECTED, ThemeColor.ACCENT, ThemeColor.TEXT, ThemeColor.ERROR)
 
@@ -39,12 +40,13 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
         try {
             entries = SpotlightTheme.library().list().sortedBy { if (it.id == "default") 0 else if (it.id == "current") 1 else if (it.builtin) 2 else 3 }
         } catch (failure: Exception) { entries = emptyList(); error(failure) }
-        val cell = ((panelWidth - 16) / 5).coerceAtLeast(1)
+        val cell = ((panelWidth - 20) / 6).coerceAtLeast(1)
         apply = addRenderableWidget(macroButton("Apply · Enter", left, height - 48, cell) { applySelected() })
         edit = addRenderableWidget(macroButton("Edit · $primaryModifierLabel+E", left + cell + 4, height - 48, cell) { editSelected() })
         addRenderableWidget(macroButton("New · $primaryModifierLabel+N", left + (cell + 4) * 2, height - 48, cell) { minecraft.gui.setScreen(ThemeEditorScreen(this)) })
         addRenderableWidget(macroButton("Import · $primaryModifierLabel+I", left + (cell + 4) * 3, height - 48, cell) { openImport() })
-                addRenderableWidget(macroButton("Back · Esc", left + (cell + 4) * 4, height - 48, cell) { onClose() })
+        remove = addRenderableWidget(macroButton("Remove", left + (cell + 4) * 4, height - 48, cell) { removeSelected() })
+        addRenderableWidget(macroButton("Back · Esc", left + (cell + 4) * 5, height - 48, cell) { onClose() })
         refresh()
         setInitialFocus(search)
     }
@@ -63,8 +65,10 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
                 refresh()
             })
         }
+        markSelected(rows, offset, selected)
         apply.active = chosen() != null
         edit.active = chosen() != null
+                remove.active = chosen()?.let { !it.builtin && it.id != "current" } == true
         search.message = catalogText("Search themes. Selected: ${chosen()?.name ?: "No matches"}. ${results.size} themes")
     }
 
@@ -80,6 +84,20 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
 
         private fun openImport() { minecraft.gui.setScreen(ThemeImportScreen(this)) }
         private fun chosen() = results.find { it.id == selectedId }
+    private fun removeSelected() {
+        val entry = chosen()?.takeIf { !it.builtin && it.id != "current" } ?: return
+        minecraft.gui.setScreen(ConfirmSpotlightScreen(this, "Remove theme: ${entry.name}?",
+            "Deletes its theme file. Current appearance stays unchanged.") {
+            try {
+                SpotlightTheme.library().remove(entry.id)
+                notice = "Removed ${entry.name}"
+                failed = false
+                notifySpotlight(notice)
+                rebuildWidgets()
+            } catch (failure: Exception) { error(failure) }
+        })
+    }
+
     private fun editSelected() { chosen()?.let { minecraft.gui.setScreen(ThemeEditorScreen(this, it)) } }
     private fun error(failure: Exception) { failed = true; notice = failure.message ?: failure.javaClass.simpleName }
     private fun applySelected() {
