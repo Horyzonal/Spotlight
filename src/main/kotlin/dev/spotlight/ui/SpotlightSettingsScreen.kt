@@ -12,7 +12,7 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
     override fun init() {
         val w = minOf(360, (width - 20).coerceAtLeast(1))
         val x = (width - w) / 2
-        val y = maxOf(36, (height - 100) / 2)
+        val y = maxOf(36, (height - 160) / 2)
         val settings = Spotlight.spotlightSettings
         val toggle = addRenderableWidget(catalogButton(label(), x, y, w) {
             try {
@@ -40,7 +40,31 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
         })
         animationsToggle.active = settings != null
         animationsToggle.setTooltip(Tooltip.create(catalogText("Menu, toast, and hover animations. OFF makes everything appear instantly.")))
-        addRenderableWidget(catalogButton("Back", x, y + 52, w) { onClose() })
+        val closeKeyToggle = addRenderableWidget(catalogButton("Press open key again to close: ${if (settings?.closeOnOpenKey != false) "ON" else "OFF"}", x, y + 52, w) {
+            try {
+                requireNotNull(settings) { "Spotlight settings unavailable" }.setCloseOnOpenKey(!settings.closeOnOpenKey)
+                error = null
+            } catch (failure: Exception) {
+                error = "Cannot save Spotlight settings: ${failure.message}"
+                notifySpotlight(error!!)
+            }
+            rebuildWidgets()
+        })
+        closeKeyToggle.active = settings != null
+        closeKeyToggle.setTooltip(Tooltip.create(catalogText("After opening Spotlight with its keybind, press that key again to close. Once you start typing, it becomes normal text. OFF always types normally.")))
+        val gridToggle = addRenderableWidget(catalogButton("Three-column grid: ${if (settings?.gridMode == true) "ON" else "OFF"}", x, y + 78, w) {
+            try {
+                requireNotNull(settings) { "Spotlight settings unavailable" }.setGridMode(!settings.gridMode)
+                error = null
+            } catch (failure: Exception) {
+                error = "Cannot save Spotlight settings: ${failure.message}"
+                notifySpotlight(error!!)
+            }
+            rebuildWidgets()
+        })
+        gridToggle.active = settings != null
+        gridToggle.setTooltip(Tooltip.create(catalogText("Replace the result list with three columns of rectangular cards. Arrow keys navigate the grid.")))
+        addRenderableWidget(catalogButton("Back", x, y + 104, w) { onClose() })
         setInitialFocus(toggle)
     }
 
@@ -52,9 +76,9 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xEE101722))
         menuBegin(graphics)
-        val y = maxOf(36, (height - 100) / 2)
+        val y = maxOf(36, (height - 160) / 2)
         graphics.themeText(font, catalogText(title), maxOf(10, (width - font.width(title)) / 2), y - 24, SpotlightTheme.color(0xFFF2F5FC))
-        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 76, SpotlightTheme.color(0xFFFFB4A9)) }
+        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 130, SpotlightTheme.color(0xFFFFB4A9)) }
         super.render(graphics, mouseX, mouseY, delta)
         menuEnd(graphics)
     }
