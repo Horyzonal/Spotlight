@@ -81,6 +81,7 @@ class PingScreen(private val parent: Screen?) : Screen(catalogText("Ping")) {
             rows += addRenderableWidget(catalogButton("${if (offset + index == selected) "• " else ""}${entry.title} · ${entry.detail}",
                 left, 52 + index * rowStep, panelWidth) { copy(entry.id) })
         }
+        markSelected(rows, offset, selected)
         search.message = catalogText("Search player names. ${results.size} of ${entries.size} online players. ${results.getOrNull(selected)?.let { "${it.title}, ${it.detail}" } ?: "No matches"}")
         setFocused(search)
     }
