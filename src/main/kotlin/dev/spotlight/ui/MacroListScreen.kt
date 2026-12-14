@@ -63,6 +63,7 @@ class MacroListScreen(private val parent: SpotlightScreen) : Screen(catalogText(
                 minecraft!!.setScreen(MacroEditorScreen(this, macro))
             })
         }
+        markSelected(rows, offset, selected)
         search.message = catalogText("Search macros. ${results.getOrNull(selected)?.name ?: "No matches"}. ${selected + 1} of ${results.size}. ${error.orEmpty()}")
     }
 

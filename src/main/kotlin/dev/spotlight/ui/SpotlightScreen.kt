@@ -31,7 +31,9 @@ import net.minecraft.world.item.ItemStack
 import com.mojang.blaze3d.platform.InputConstants
 import kotlin.math.sin
 
-class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("Spotlight")) {
+class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false) : Screen(Component.literal("Spotlight")) {
+    private var closeOnOpenKeyArmed = openedByKey
+    private var openingKeyReleased = false
     private val flow = PaletteFlow()
     private val history = HistoryNavigation()
     private var changingInput = false
@@ -54,6 +56,10 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     private var top = 0
     private var panelWidth = 0
     private var panelHeight = 0
+    private val columns get() = if (Spotlight.spotlightSettings?.gridMode == true) 3 else 1
+    private val visibleCapacity get() = visibleRows * columns
+    private val maxOffset get() = (((results.size + columns - 1) / columns - visibleRows).coerceAtLeast(0)) * columns
+    private val cardWidth get() = ((panelWidth - 24 - (columns - 1) * 6) / columns).coerceAtLeast(1)
     private var rowHeight = 30
     private var visibleRows = 1
     private var listTop = 0
@@ -69,9 +75,9 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     private var footerLines = emptyList<net.minecraft.util.FormattedCharSequence>()
     private val entrance = CurtainEntrance()
     private val tabs = mutableListOf<SpotlightButton>()
-    private var exitAnim: CurtainExit? = null
+
     private var pulseTicks = 0
-    private var closing = false
+
 
     override fun isPauseScreen() = false
 
@@ -81,6 +87,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         panelWidth = minOf(SpotlightTheme.metric("layout.paletteWidth", 560, 160), (width - 16).coerceAtLeast(1))
         rowHeight = if (height < 240) SpotlightTheme.metric("layout.compactRowHeight", 24, 22, 80)
             else SpotlightTheme.metric("layout.rowHeight", 30, 22, 80)
+
         val footerLayout = nowPlayingLayout(panelWidth)
         footerTextWidth = footerLayout.textWidth
         val hintWidth = footerTextWidth.coerceAtLeast(1)
@@ -92,6 +99,11 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         visibleRows = ((height - 90 - footerHeight) / rowHeight).coerceIn(1, 9)
 
         panelHeight = minOf(height, 86 + visibleRows * rowHeight + footerHeight)
+        if (columns == 3) {
+            val listHeight = visibleRows * rowHeight
+            visibleRows = paletteGridRows(listHeight, rowHeight)
+            rowHeight = listHeight / visibleRows
+        }
         left = (width - panelWidth) / 2
         top = ((height - panelHeight) / 2).coerceAtLeast(0)
         bottom = top + panelHeight
@@ -277,7 +289,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
                 results = allowed + blocked
             }
             selected = selected.coerceIn(0, (results.size - 1).coerceAtLeast(0))
-            offset = offset.coerceIn(0, (results.size - visibleRows).coerceAtLeast(0))
+            offset = offset.coerceIn(0, maxOffset)
             keepVisible()
             rebuildRows()
             updateSelection()
@@ -313,6 +325,8 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
 
     private fun validSlash(text: String): Boolean {
+        val name = text.drop(1).takeWhile { !it.isWhitespace() }
+        if (dev.spotlight.platform.CustomCommands.byName(name) != null) return true
         val connection = minecraft!!.connection ?: return false
         val parsed = connection.commands.parse(StringReader(CommandSuggestions.executionText(text)).also { it.cursor = 1 }, connection.suggestionsProvider)
         return !parsed.reader.canRead() && parsed.context.lastChild.command != null
@@ -374,8 +388,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
 
     private fun keepVisible() {
-        if (selected < offset) offset = selected
-        if (selected >= offset + visibleRows) offset = selected - visibleRows + 1
+        offset = paletteGridOffset(selected, offset, visibleRows, columns)
     }
 
     private fun itemStack(entry: Entry?): ItemStack? {
@@ -408,8 +421,8 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         val hadRowFocus = rows.any { it.isFocused }
         rows.forEach(::removeWidget)
         rows.clear()
-        results.drop(offset).take(visibleRows).forEachIndexed { index, entry ->
-            if (listTop + (index + 1) * rowHeight > footerTop - 4) return@forEachIndexed
+        results.drop(offset).take(visibleCapacity).forEachIndexed { index, entry ->
+            if (listTop + (index / columns + 1) * rowHeight > footerTop - 4) return@forEachIndexed
             val absolute = offset + index
             val reason = entryReason(entry)
             val caption = if (flow.state.stage == PaletteStage.QUANTITY) "Run ${entry.title}" else entry.title
@@ -424,19 +437,23 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
                     minecraft?.level?.entitiesForRendering()?.firstOrNull { it is LivingEntity && it.uuid.toString() == uuid } as? LivingEntity
                 } else key?.let { EntityIcons.dummy(it) }
             } else null
-            val textRoom = (panelWidth - 24).coerceAtLeast(1) - 20
+            val textRoom = cardWidth - 20
             val titleWide = clipped(caption, (textRoom - 28).coerceAtLeast(0))
             val detailWide = clipped(detailText, (textRoom - 28).coerceAtLeast(0))
             val titleNarrow = clipped(caption, (textRoom - 8).coerceAtLeast(0))
             val detailNarrow = clipped(detailText, (textRoom - 8).coerceAtLeast(0))
+            val gridTextWidth = (cardWidth - 48).coerceAtLeast(1)
+            val gridTitles = if (columns == 3) font.split(Component.literal(caption), gridTextWidth).take(2) else emptyList()
+            val gridDetailCount = ((rowHeight - 12) / font.lineHeight - gridTitles.size).coerceAtLeast(0)
+            val gridDetails = if (columns == 3) font.split(Component.literal(detailText), gridTextWidth).take(gridDetailCount) else emptyList()
             val narration = Component.literal("$caption. $detailText" + if (entry.id in preferences?.favorites.orEmpty()) ". Favorite" else "")
-            val button = object : Button(left + 10, listTop + index * rowHeight, (panelWidth - 24).coerceAtLeast(1), rowHeight - 2,
+            val button = object : Button(left + 10 + index % columns * (cardWidth + 6), listTop + index / columns * rowHeight, cardWidth, rowHeight - 2,
                 narration, OnPress { activateRow(entry.id) }, CreateNarration { supplier -> supplier.get() }) {
                 override fun renderWidget(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
                     val chosen = absolute == selected
                     val pulse = if (animationsEnabled) (sin(pulseTicks * 0.15f) * 0.5f + 0.5f) else 1f
-                    val rowA = exitAnim?.contentAlpha ?: entrance.rowAlpha(index)
-                    val rowDy = if (exitAnim != null) 0 else entrance.rowOffset(index).toInt()
+                    val rowA = entrance.rowAlpha(index / columns)
+                    val rowDy = entrance.rowOffset(index / columns).toInt()
                     val bg = when {
                         isHoveredOrFocused -> Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF2B3F59), Anim.easeOutCubic(if (isHoveredOrFocused) 1f else 0f))
                         chosen -> Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF22334B), Anim.easeOutCubic(1f))
@@ -469,8 +486,18 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
                     val wide = itemId != null || hasIcon || entityIcon != null
                     val textX = x + if (wide) 28 else 8
                     val titleColor = if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF999FA9)
-                    graphics.themeText(font, if (wide) titleWide else titleNarrow, textX, y + rowDy + 4, Anim.lerpColor(titleColor and 0x00FFFFFF, titleColor, rowA))
-                    if (height >= 22) {
+                    if (columns == 3) {
+                        gridTitles.forEachIndexed { line, text ->
+                            graphics.themeText(font, text, textX, y + rowDy + 5 + line * font.lineHeight, Anim.lerpColor(titleColor and 0x00FFFFFF, titleColor, rowA))
+                        }
+                        val detailColor = if (reason == null) SpotlightTheme.color(0xFF9DADC3) else SpotlightTheme.color(0xFFE0AA85)
+                        gridDetails.forEachIndexed { line, text ->
+                            graphics.themeText(font, text, textX, y + rowDy + 8 + (gridTitles.size + line) * font.lineHeight, Anim.lerpColor(detailColor and 0x00FFFFFF, detailColor, rowA))
+                        }
+                    } else {
+                        graphics.themeText(font, if (wide) titleWide else titleNarrow, textX, y + rowDy + 4, Anim.lerpColor(titleColor and 0x00FFFFFF, titleColor, rowA))
+                    }
+                    if (columns == 1 && height >= 22) {
                         val detailColor = if (reason == null) SpotlightTheme.color(0xFF9DADC3) else SpotlightTheme.color(0xFFE0AA85)
                         graphics.themeText(font, if (wide) detailWide else detailNarrow, textX, y + rowDy + 15, Anim.lerpColor(detailColor and 0x00FFFFFF, detailColor, rowA))
                     }
@@ -574,7 +601,13 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
 
     private fun runSlash(text: String) = attempt {
-        Spotlight.executeSlash(text)
+        val name = text.drop(1).takeWhile { !it.isWhitespace() }
+        val custom = dev.spotlight.platform.CustomCommands.byName(name)
+        if (custom != null) {
+            dev.spotlight.platform.CustomCommands.run(custom, text.drop(1 + name.length).trim())
+        } else {
+            Spotlight.executeSlash(text)
+        }
         CommandHistory.record(text)
         minecraft!!.setScreen(parent)
     }
@@ -710,9 +743,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
 
     override fun onClose() {
         if (flow.back()) enterStage() else {
-            if (closing) return
-            closing = true
-            exitAnim = CurtainExit()
+            minecraft!!.setScreen(parent)
         }
     }
 
@@ -720,10 +751,7 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         super.tick()
         pulseTicks++
         entrance.tick()
-        exitAnim?.let {
-            it.tick()
-            if (it.done) { minecraft!!.setScreen(parent); return }
-        }
+
         nowPlaying?.tick(font)
         val focusedRow = rows.indexOfFirst { it.isFocused }
         if (focusedRow >= 0 && selected != offset + focusedRow) {
@@ -833,8 +861,49 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
 
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
         val event = KeyEvent(keyCode, scanCode, modifiers)
+        val openKey = dev.spotlight.platform.SpotlightClient.matchesOpenKey(event)
+        if (closeOnOpenKeyArmed && openKey && Spotlight.spotlightSettings?.closeOnOpenKey != false) {
+            if (openingKeyReleased) minecraft!!.setScreen(parent)
+            return true
+        }
+
         if (handlePaletteShortcut(event)) return true
+        if (flow.state.stage == PaletteStage.ROOT && !primaryModifier(event) && !event.hasAltDown() &&
+            paletteHistoryFocused(columns, input.isFocused, rows.any { it.isFocused })) {
+            if (event.isUp) {
+                history.up(input.value, CommandHistory::snapshot)?.let {
+                    setQuery(it)
+                    setFocused(input)
+                    return true
+                }
+            } else if (event.isDown) {
+                history.down()?.let {
+                    setQuery(it)
+                    setFocused(input)
+                    return true
+                }
+            }
+        }
         when {
+            columns == 3 && !primaryModifier(event) && !event.hasAltDown() &&
+                (event.isUp || event.isDown || event.key() == InputConstants.KEY_LEFT || event.key() == InputConstants.KEY_RIGHT) &&
+                (input.isFocused || rows.any { it.isFocused }) -> {
+                if (results.isNotEmpty()) {
+                    val step = when {
+                        event.isUp -> -columns
+                        event.isDown -> columns
+                        event.key() == InputConstants.KEY_LEFT -> -1
+                        else -> 1
+                    }
+                    selected = (selected + step).coerceIn(0, results.lastIndex)
+                    keepVisible()
+                    rebuildRows()
+                    updateSelection()
+                    rows.getOrNull(selected - offset)?.let { setFocused(it) }
+                    triggerImmediateNarration(true)
+                }
+                return true
+            }
             event.key() == InputConstants.KEY_TAB && !event.hasShiftDown() && !event.hasAltDown() &&
                 input.isFocused && input.value.startsWith('/') -> {
                 completeSlash(); return true
@@ -855,19 +924,9 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             event.isEscape -> { onClose(); return true }
 
             (event.isUp || event.isDown) && (input.isFocused || rows.any { it.isFocused }) -> {
-                if (flow.state.stage == PaletteStage.ROOT) {
-                    if (event.isUp) {
-                        history.up(input.value, CommandHistory::snapshot)?.let {
-                            setQuery(it)
-                            setFocused(input)
-                            return true
-                        }
-                    } else {
-                        history.down()?.let { setQuery(it) }
-                    }
-                }
+
                 if (results.isNotEmpty()) {
-                    selected = Math.floorMod(selected + if (event.isDown) 1 else -1, results.size)
+                    selected = Math.floorMod(selected + if (event.isDown) columns else -columns, results.size)
                     keepVisible()
                     rebuildRows()
                     updateSelection()
@@ -891,20 +950,28 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         return super.keyPressed(event.key(), event.scancode(), event.modifiers())
     }
 
-    override fun charTyped(character: Char, modifiers: Int): Boolean {
+    override fun keyReleased(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
+        val event = KeyEvent(keyCode, scanCode, modifiers)
+        if (dev.spotlight.platform.SpotlightClient.matchesOpenKey(event)) openingKeyReleased = true
+        return super.keyReleased(keyCode, scanCode, modifiers)
+    }
+
+        override fun charTyped(character: Char, modifiers: Int): Boolean {
         val event = CharacterEvent(character.code, modifiers)
+        if (closeOnOpenKeyArmed && !openingKeyReleased && Spotlight.spotlightSettings?.closeOnOpenKey != false) return true
+        closeOnOpenKeyArmed = false
         if (!input.isFocused) setFocused(input)
         return super.charTyped(event.codepoint().toChar(), event.modifiers())
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean {
 
-        if (mouseX >= left && mouseX < left + panelWidth && mouseY >= listTop && mouseY < listTop + visibleRows * rowHeight) {
-            val next = (offset - if (vertical > 0) 1 else if (vertical < 0) -1 else 0)
-                .coerceIn(0, (results.size - visibleRows).coerceAtLeast(0))
+        if (results.isNotEmpty() && mouseX >= left && mouseX < left + panelWidth && mouseY >= listTop && mouseY < listTop + visibleRows * rowHeight) {
+            val next = (offset - if (vertical > 0) columns else if (vertical < 0) -columns else 0)
+                .coerceIn(0, maxOffset)
             if (offset != next) {
                 offset = next
-                selected = selected.coerceIn(offset, minOf(results.lastIndex, offset + visibleRows - 1))
+                selected = selected.coerceIn(offset, minOf(results.lastIndex, offset + visibleCapacity - 1))
                 rebuildRows()
                 updateSelection()
             }
@@ -930,31 +997,6 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
         } else {
             graphics.fill(0, 0, width, height, SpotlightTheme.color(0x99060A12))
         }
-        val exit = exitAnim
-        val contentA = exit?.contentAlpha ?: entrance.contentAlpha
-        val dy = if (exit != null) 0 else entrance.rowOffset(0).toInt()
-        val panelColor = Anim.lerpColor(SpotlightTheme.color(0xFA101722) and 0x00FFFFFF, SpotlightTheme.color(0xFA101722), contentA)
-        val borderColor = Anim.lerpColor(SpotlightTheme.color(0xFF415877) and 0x00FFFFFF, SpotlightTheme.color(0xFF415877), contentA)
-        graphics.fill(left, top + dy, left + panelWidth, bottom + dy, panelColor)
-        graphics.renderOutline(left, top + dy, panelWidth, panelHeight, borderColor)
-        val wireProgress = exit?.wire ?: entrance.wire
-        val wireW = (panelWidth * wireProgress).toInt()
-        if (wireW > 0) graphics.fill(left, top + dy, left + wireW, top + dy + 2, Anim.lerpColor(0x0081B8FF, SpotlightTheme.color(0xFF81B8FF), contentA))
-        graphics.enableScissor(left + 4, top + dy, left + panelWidth - 4, bottom + dy)
-        val heading = when (flow.state.stage) {
-            PaletteStage.ROOT -> "Spotlight"
-            PaletteStage.ITEMS -> "${command(flow.state.commandId)?.title.orEmpty()} › Choose item"
-            PaletteStage.ACTIONS -> "${items.firstOrNull { it.itemId == flow.state.itemId }?.title ?: flow.state.itemId} › Choose action"
-            PaletteStage.QUANTITY -> "${command(flow.state.commandId)?.title ?: "/give ${flow.state.give?.target}"} › Quantity"
-            PaletteStage.NUMBER -> "${command(flow.state.commandId)?.title} › Number"
-            PaletteStage.ENTITY -> "${command(flow.state.commandId)?.title} › Entity"
-            PaletteStage.BLOCK -> "${command(flow.state.commandId)?.title} › Block"
-            PaletteStage.LOCATION -> "${command(flow.state.commandId)?.title} › Location"
-            PaletteStage.LOCATIONS -> "Locations"
-        }
-        graphics.themeText(font, clipped(heading, (panelWidth - 24 - clockReserve()).coerceAtLeast(0)), left + 12, top + 12 + dy, Anim.lerpColor(SpotlightTheme.color(0xFFF2F5FC) and 0x00FFFFFF, SpotlightTheme.color(0xFFF2F5FC), contentA))
-        renderClocks(graphics, left + panelWidth - 8, top + 5 + dy, contentA)
-        graphics.disableScissor()
     }
 
     private fun clockTexts(): Pair<String, String> {
@@ -987,13 +1029,34 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
-        val exit = exitAnim
-        val contentA = exit?.contentAlpha ?: entrance.contentAlpha
-        val dy = if (exit != null) 0 else entrance.rowOffset(0).toInt()
+        val contentA = entrance.contentAlpha
+        val dy = entrance.rowOffset(0).toInt()
+        val panelColor = Anim.lerpColor(SpotlightTheme.color(0xFA101722) and 0x00FFFFFF, SpotlightTheme.color(0xFA101722), contentA)
+        val borderColor = Anim.lerpColor(SpotlightTheme.color(0xFF415877) and 0x00FFFFFF, SpotlightTheme.color(0xFF415877), contentA)
+        graphics.fill(left, top + dy, left + panelWidth, bottom + dy, panelColor)
+        graphics.renderOutline(left, top + dy, panelWidth, panelHeight, borderColor)
+        val wireProgress = entrance.wire
+        val wireW = (panelWidth * wireProgress).toInt()
+        if (wireW > 0) graphics.fill(left, top + dy, left + wireW, top + dy + 2, Anim.lerpColor(0x0081B8FF, SpotlightTheme.color(0xFF81B8FF), contentA))
+        graphics.enableScissor(left + 4, top + dy, left + panelWidth - 4, bottom + dy)
+        val heading = when (flow.state.stage) {
+            PaletteStage.ROOT -> "Spotlight"
+            PaletteStage.ITEMS -> "${command(flow.state.commandId)?.title.orEmpty()} › Choose item"
+            PaletteStage.ACTIONS -> "${items.firstOrNull { it.itemId == flow.state.itemId }?.title ?: flow.state.itemId} › Choose action"
+            PaletteStage.QUANTITY -> "${command(flow.state.commandId)?.title ?: "/give ${flow.state.give?.target}"} › Quantity"
+            PaletteStage.NUMBER -> "${command(flow.state.commandId)?.title} › Number"
+            PaletteStage.ENTITY -> "${command(flow.state.commandId)?.title} › Entity"
+            PaletteStage.BLOCK -> "${command(flow.state.commandId)?.title} › Block"
+            PaletteStage.LOCATION -> "${command(flow.state.commandId)?.title} › Location"
+            PaletteStage.LOCATIONS -> "Locations"
+        }
+        graphics.themeText(font, clipped(heading, (panelWidth - 24 - clockReserve()).coerceAtLeast(0)), left + 12, top + 12 + dy, Anim.lerpColor(SpotlightTheme.color(0xFFF2F5FC) and 0x00FFFFFF, SpotlightTheme.color(0xFFF2F5FC), contentA))
+        renderClocks(graphics, left + panelWidth - 8, top + 5 + dy, contentA)
+        graphics.disableScissor()
         if (::input.isInitialized) {
             input.y = top + 29 + dy
         }
-        tabs.forEachIndexed { i, tab -> tab.animAlpha = exit?.contentAlpha ?: entrance.rowAlpha(i); tab.animDy = if (exit != null) 0 else entrance.rowOffset(i).toInt(); tab.visible = tab.animAlpha > 0.02f }
+        tabs.forEachIndexed { i, tab -> tab.animAlpha = entrance.rowAlpha(i); tab.animDy = entrance.rowOffset(i).toInt(); tab.visible = tab.animAlpha > 0.02f }
         nowPlaying?.button?.let { it.animAlpha = contentA; it.animDy = dy; it.visible = it.active && contentA > 0.02f }
         super.render(graphics, mouseX, mouseY, delta)
         graphics.enableScissor(left + 4, top + dy, left + panelWidth - 4, bottom + dy)
@@ -1007,10 +1070,10 @@ class SpotlightScreen(private val parent: Screen?) : Screen(Component.literal("S
             graphics.themeText(font, line, left + 12, footerTop + 13 + index * font.lineHeight + dy, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
         }
         graphics.disableScissor()
-        if (results.size > visibleRows) {
+        if (results.size > visibleCapacity) {
             val track = minOf(visibleRows * rowHeight - 2, footerTop - listTop - 4).coerceAtLeast(1)
-            val thumb = (track * visibleRows / results.size).coerceAtLeast(6).coerceAtMost(track)
-            val y = listTop + (track - thumb) * offset / (results.size - visibleRows)
+            val thumb = (track * visibleCapacity / results.size).coerceAtLeast(6).coerceAtMost(track)
+            val y = listTop + (track - thumb) * offset / maxOffset.coerceAtLeast(1)
             graphics.fill(left + panelWidth - 9, listTop + dy, left + panelWidth - 7, listTop + track + dy, Anim.lerpColor(SpotlightTheme.color(0xFF243146) and 0x00FFFFFF, SpotlightTheme.color(0xFF243146), contentA))
             graphics.fill(left + panelWidth - 9, y + dy, left + panelWidth - 7, y + thumb + dy, Anim.lerpColor(SpotlightTheme.color(0xFF81B8FF) and 0x00FFFFFF, SpotlightTheme.color(0xFF81B8FF), contentA))
         }
