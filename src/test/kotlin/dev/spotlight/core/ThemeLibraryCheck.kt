@@ -14,8 +14,18 @@ object ThemeLibraryCheck {
             val library = ThemeLibrary(directory)
             val active = directory.resolve("spotlight-theme.properties")
             val backup = directory.resolve("spotlight-theme.properties.bak")
-            check(library.list().size == 6)
-            check(!Files.exists(directory))
+            check(library.list().size == 7)
+                        val bw = library.load("bw")
+                        check(!bw.builtin && bw.name == "B&W")
+                        val colored = setOf(ThemeColor.ERROR, ThemeColor.STATUS_ERROR, ThemeColor.UNAVAILABLE, ThemeColor.SELECTOR_HINT)
+                        ThemeColor.entries.forEach { token ->
+                            val value = bw.config.color(token.defaultArgb)
+                            check(value ushr 24 == token.defaultArgb.toInt() ushr 24)
+                            if (token in colored) check(value == token.defaultArgb.toInt())
+                            else check((value ushr 16 and 255) == (value ushr 8 and 255) && (value ushr 8 and 255) == (value and 255))
+                        }
+            check(Files.isDirectory(directory.resolve("spotlight/themes")))
+                        check(library.list().filter { it.builtin }.map { it.id } == listOf("default"))
             check(library.load("default").config == Theme.defaults)
             check(library.load("current").config == Theme.defaults)
             check(Theme.parse(ThemeLibrary.serialize(Theme.defaults)).config == Theme.defaults)
@@ -40,6 +50,35 @@ object ThemeLibraryCheck {
                 check(restored.warnings.isEmpty() && restored.config == config)
                 check(restored.config.textShadow() == config.textShadow())
             }
+            val presetDir = root.resolve("presets")
+            val presets = ThemeLibrary(presetDir)
+            presets.list()
+            val preset = presets.load("catppuccin-mocha")
+            check(!preset.builtin)
+            val editedPreset = presets.save(preset.id, "Edited Mocha", Theme.defaults)
+            check(editedPreset.id == preset.id)
+            check(ThemeLibrary(presetDir).load(preset.id) == editedPreset)
+            presets.remove(preset.id)
+            check(ThemeLibrary(presetDir).list().none { it.id == preset.id })
+            rejects { ThemeLibrary(presetDir).load(preset.id) }
+            rejects { presets.remove("default") }
+            rejects { presets.remove("current") }
+            rejects { presets.remove("../escape") }
+            check(presets.load("default").config == Theme.defaults)
+            val upgradeDir = root.resolve("upgrade-presets")
+            Files.createDirectories(upgradeDir.resolve("spotlight/themes"))
+            Files.writeString(upgradeDir.resolve("spotlight/.themes-seeded"), "1\n")
+            val upgrade = ThemeLibrary(upgradeDir)
+            check(upgrade.load("bw").config == bw.config)
+            check(upgrade.list().none { it.id.startsWith("catppuccin-") })
+            upgrade.remove("bw")
+            check(ThemeLibrary(upgradeDir).list().none { it.id == "bw" })
+            val existingDir = root.resolve("existing-presets")
+            Files.createDirectories(existingDir.resolve("spotlight/themes"))
+            Files.writeString(existingDir.resolve("spotlight/themes/catppuccin-mocha.properties"),
+                "# name: My Mocha\n" + ThemeLibrary.serialize(Theme.defaults))
+            check(ThemeLibrary(existingDir).load("catppuccin-mocha").name == "My Mocha")
+
             Files.createDirectories(directory)
             val original = "# existing settings\ncolors.text=#FF010203\nlayout.paletteWidth=700\n"
             Files.writeString(active, original)
@@ -173,7 +212,7 @@ object ThemeLibraryCheck {
             check(migration.load(oldId).name == "External")
             check(Files.readString(migrationDir.resolve("spotlight/themes/$oldId.properties")) == sourceText)
             val migratedList = migration.list()
-            check(migratedList.size == 10)
+            check(migratedList.size == 11)
             check(migration.load(conflict.id) == conflict)
             val collision = migratedList.single { it.name.endsWith(" (legacy)") }
             check(collision.id != conflict.id && collision.name.length == 64)
@@ -204,8 +243,8 @@ object ThemeLibraryCheck {
             rejects { ThemeLibrary(linkedStorageDir).importTheme("Bad", sourceText) }
 
             val full = ThemeLibrary(root.resolve("full"))
-            repeat(128) { full.save(null, "Same name", Theme.defaults) }
-            check(full.list().size == 134)
+            repeat(123) { full.save(null, "Same name", Theme.defaults) }
+            check(full.list().size == 130)
             rejects { full.save(null, "Overflow", Theme.defaults) }
             val existing = full.list().last()
             check(full.save(existing.id, "Still editable", Theme.defaults).id == existing.id)
