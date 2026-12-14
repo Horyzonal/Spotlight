@@ -19,6 +19,7 @@ class SpotlightClient(modEventBus: IEventBus) {
         private var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        fun matchesOpenKey(keyCode: Int, scanCode: Int): Boolean = openKeyMapping?.matches(keyCode, scanCode) == true
     }
     private val key by lazy {
         KeyMapping("key.spotlight.open", InputConstants.Type.KEYSYM, InputConstants.KEY_GRAVE,
@@ -37,7 +38,7 @@ class SpotlightClient(modEventBus: IEventBus) {
             if (client.player == null && event.screen !is SpotlightScreen &&
                 event.screen.focused !is net.minecraft.client.gui.components.EditBox &&
                 openKeyMapping?.matches(event.keyCode, event.scanCode) == true) {
-                Spotlight.open()
+                Spotlight.open(openedByKey = true)
                 event.isCanceled = true
             }
         }
@@ -77,8 +78,9 @@ class SpotlightClient(modEventBus: IEventBus) {
         RegionSelection.tick()
         CommandHotkeys.tick()
         ClientItemStorage.tick()
+        CustomCommands.tick()
         while (key.consumeClick()) {
-            if (client.screen !is SpotlightScreen) Spotlight.open()
+            if (client.screen !is SpotlightScreen) Spotlight.open(openedByKey = true)
         }
     }
 }
