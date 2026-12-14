@@ -15,6 +15,7 @@ class SpotlightClient : ClientModInitializer {
         private var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        fun matchesOpenKey(event: net.minecraft.client.input.KeyEvent): Boolean = openKeyMapping?.matches(event) == true
     }
     override fun onInitializeClient() {        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(Identifier.parse("spotlight:toasts")) { graphics, _ ->
             val client = net.minecraft.client.Minecraft.getInstance()
@@ -31,7 +32,7 @@ class SpotlightClient : ClientModInitializer {
                 if (client.player == null && s !is SpotlightScreen &&
                     s.focused !is net.minecraft.client.gui.components.EditBox &&
                     openKeyMapping?.matches(event) == true) {
-                    Spotlight.open()
+                    Spotlight.open(openedByKey = true)
                     false
                 } else true
             }
@@ -49,9 +50,10 @@ class SpotlightClient : ClientModInitializer {
             RegionSelection.tick()
             CommandHotkeys.tick()
             ClientItemStorage.tick()
+            CustomCommands.tick()
 
             while (key.consumeClick()) {
-                if (client.gui.screen() !is SpotlightScreen) Spotlight.open()
+                if (client.gui.screen() !is SpotlightScreen) Spotlight.open(openedByKey = true)
             }
         }
 

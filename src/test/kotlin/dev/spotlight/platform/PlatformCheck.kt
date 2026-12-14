@@ -113,7 +113,7 @@ internal object PlatformCheck {
         check(Spotlight.commands.drop(1).map { it.id.removePrefix("spotlight:") } == listOf(
             "about", "tasks", "look", "fov", "gamma", "find_entities", "find_blocks", "tp", "sync_locations", "add_location", "spawn_location", "copy_item_id",
             "creative_give", "command_give", "find_inventory", "copy_coordinates", "seed", "uuid", "ping",
-                        "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "settings", "minecraft_settings", "extensions_catalog",
+                        "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "settings", "custom_commands", "minecraft_settings", "extensions_catalog",
             "light_level", "biome", "chunk_info", "dimension_info", "world_time", "heightmap",
             "facing", "position", "fps", "memory", "player_info", "targeted_block", "targeted_entity", "effects", "connection", "server_plugins",
             "text_editor", "copy_item_data", "clear_item_name", "clear_item_lore", "fill", "clone",
