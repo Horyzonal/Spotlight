@@ -25,3 +25,8 @@ crash-reports/
 .classpath
 .project
 .settings/
+
+# Rust / Horizon
+target/
+.horizon/
+*.rs.bk

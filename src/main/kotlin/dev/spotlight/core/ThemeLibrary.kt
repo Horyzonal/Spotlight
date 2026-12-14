@@ -17,11 +17,30 @@ class ThemeLibrary(configDir: Path) {
     private val legacy = directory.resolve("spotlight-themes")
     private val active = directory.resolve("spotlight-theme.properties")
     private val backup = directory.resolve("spotlight-theme.properties.bak")
-    private val builtins = listOf(ThemeEntry("default", "Spotlight Default", true, Theme.defaults)) + CatppuccinThemes.entries
+    private val builtins = listOf(ThemeEntry("default", "Spotlight Default", true, Theme.defaults))
+        private val seeded = library.parent.resolve(".themes-seeded")
+            private val presets = CatppuccinThemes.entries + ThemeEntry("bw", "B&W", false, ThemeConfig(colors =
+                ThemeColor.entries.associate { color ->
+                    val rgb = when (color) {
+                        ThemeColor.OVERLAY -> 0x000000
+                        ThemeColor.LOCATION_BACKGROUND, ThemeColor.SCREEN_BACKGROUND, ThemeColor.PANEL_BACKGROUND -> 0x141414
+                        ThemeColor.BUTTON_BACKGROUND -> 0x202020
+                        ThemeColor.BUTTON_DISABLED, ThemeColor.ROW_SELECTED -> 0x333333
+                        ThemeColor.SEPARATOR, ThemeColor.BUTTON_HOVER, ThemeColor.ROW_HOVER -> 0x484848
+                        ThemeColor.BORDER -> 0x707070
+                        ThemeColor.ACCENT, ThemeColor.TEXT -> 0xFFFFFF
+                        ThemeColor.BUTTON_TEXT_DISABLED, ThemeColor.ROW_TEXT_DISABLED, ThemeColor.TEXT_MUTED -> 0xAAAAAA
+                        ThemeColor.ERROR, ThemeColor.STATUS_ERROR, ThemeColor.UNAVAILABLE, ThemeColor.SELECTOR_HINT ->
+                            color.defaultArgb.toInt() and 0xFFFFFF
+                        ThemeColor.FAVORITE -> 0xDDDDDD
+                    }
+                    color.defaultArgb to ((color.defaultArgb and 0xFF000000L).toInt() or rgb)
+                }))
 
     @Synchronized
     fun list(): List<ThemeEntry> {
         migrateLegacy()
+        seedPresets()
         return listOf(load("current")) + builtins + customPaths().map { readEntry(it) }.sortedBy { it.name }
     }
 
@@ -35,11 +54,12 @@ class ThemeLibrary(configDir: Path) {
         builtins.find { it.id == id }?.let { return it }
         val target = path(id)
         migrateLegacy()
+        seedPresets()
         checkLibraryDirectories()
         return readEntry(target)
     }
 
-    
+
     @Synchronized
     fun save(id: String?, name: String, config: ThemeConfig): ThemeEntry {
         val displayName = name.trim()
@@ -52,6 +72,7 @@ class ThemeLibrary(configDir: Path) {
         val entryId = if (create) UUID.randomUUID().toString() else requireNotNull(id)
         val target = path(entryId)
         migrateLegacy()
+        seedPresets()
         checkLibraryDirectories()
         Files.createDirectories(library)
         if (create) require(customPaths().size < MAX_THEMES) { "Theme library is limited to $MAX_THEMES custom themes" }
@@ -60,14 +81,14 @@ class ThemeLibrary(configDir: Path) {
         return ThemeEntry(entryId, displayName, false, parse(text))
     }
 
-    
+
     @Synchronized
     fun importTheme(name: String, text: String): ThemeEntry {
         require(text.toByteArray(Charsets.UTF_8).size < MAX_BYTES) { "Theme exceeds 128 KiB" }
         return save(null, name, parse(text))
     }
 
-    
+
     @Synchronized
     fun importFile(path: Path, name: String? = null): ThemeEntry {
         val source = path.toAbsolutePath().normalize()
@@ -81,7 +102,7 @@ class ThemeLibrary(configDir: Path) {
         return importTheme(name ?: readName(text), text)
     }
 
-    
+
     @Synchronized
     fun apply(id: String): ThemeReport = try {
         val entry = load(id)
@@ -98,8 +119,33 @@ class ThemeLibrary(configDir: Path) {
         ThemeReport(Theme.defaults, listOf("Cannot apply theme '$id': ${failure.message ?: failure.javaClass.simpleName}"))
     }
 
+    @Synchronized
+    fun remove(id: String) {
+        val target = path(id) // Rejects built-in default and the active snapshot.
+        checkLibraryDirectories()
+        require(Files.isRegularFile(target, NOFOLLOW_LINKS)) { "Theme must be a regular file: $target" }
+        Files.delete(target)
+    }
+
+    private fun seedPresets() {
+        checkLibraryDirectories()
+        val version = if (Files.exists(seeded, NOFOLLOW_LINKS)) read(seeded).trim() else null
+        if (version == "2") return
+        require(version == null || version == "1") { "Unknown theme preset version: $version" }
+        val pending = if (version == "1") presets.filter { it.id == "bw" } else presets
+        val missing = pending.filter { !Files.exists(path(it.id), NOFOLLOW_LINKS) }
+        require(customPaths().size + missing.size <= MAX_THEMES) { "Theme library is limited to $MAX_THEMES custom themes" }
+        Files.createDirectories(library)
+        for (entry in pending) {
+            val target = path(entry.id)
+            if (Files.exists(target, NOFOLLOW_LINKS)) readEntry(target)
+            else publish(target, ("# name: ${entry.name}\n" + serialize(entry.config)).toByteArray(Charsets.UTF_8), true)
+        }
+        publish(seeded, "2\n".toByteArray(Charsets.UTF_8), version == null)
+    }
+
     private fun path(id: String): Path {
-        require(UUID_PATTERN.matches(id)) { "Invalid custom theme ID: $id" }
+        require(UUID_PATTERN.matches(id) || presets.any { it.id == id }) { "Invalid custom theme ID: $id" }
         return library.resolve("$id.properties")
     }
 
@@ -152,7 +198,7 @@ class ThemeLibrary(configDir: Path) {
                 var migrated = bytes
                 if (Files.exists(target, NOFOLLOW_LINKS)) {
                     if (readBytes(target).contentEquals(bytes)) continue
-                    
+
                     val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
                     val collisionId = UUID.nameUUIDFromBytes(file.fileName.toString().toByteArray(Charsets.UTF_8) + hash).toString()
                     target = path(collisionId)
@@ -194,7 +240,7 @@ class ThemeLibrary(configDir: Path) {
             if (create) Files.createLink(target, temporary)
             else {
                 require(!Files.exists(target, NOFOLLOW_LINKS) || Files.isRegularFile(target, NOFOLLOW_LINKS)) { "Theme must be a regular file: $target" }
-                
+
                 Files.move(temporary, target, ATOMIC_MOVE, REPLACE_EXISTING)
             }
         } finally {
