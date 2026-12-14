@@ -14,6 +14,7 @@ class SpotlightClient : ClientModInitializer {
         private var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun matchesOpenKey(event: dev.spotlight.ui.KeyEvent): Boolean = openKeyMapping?.matches(event.key(), event.scancode()) == true
     }
     override fun onInitializeClient() {
 
@@ -32,7 +33,7 @@ class SpotlightClient : ClientModInitializer {
                 if (client.player == null && s !is SpotlightScreen &&
                     s.focused !is net.minecraft.client.gui.components.EditBox &&
                     openKeyMapping?.matches(keyCode, scanCode) == true) {
-                    Spotlight.open()
+                    Spotlight.open(openedByKey = true)
                     false
                 } else true
             }
@@ -50,9 +51,10 @@ class SpotlightClient : ClientModInitializer {
             RegionSelection.tick()
             CommandHotkeys.tick()
             ClientItemStorage.tick()
+            CustomCommands.tick()
 
             while (key.consumeClick()) {
-                if (client.screen !is SpotlightScreen) Spotlight.open()
+                if (client.screen !is SpotlightScreen) Spotlight.open(openedByKey = true)
             }
         }
 
