@@ -26,9 +26,9 @@ class SpotlightEditBox(font: Font, x: Int, y: Int, width: Int, height: Int, labe
     override fun isBordered(): Boolean = !extractingText && super.isBordered()
     override fun getInnerWidth(): Int = if (super.isBordered()) width - 8 else width
 
-    override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
         if (SpotlightTheme.isDefault()) {
-            super.extractWidgetRenderState(graphics, mouseX, mouseY, delta)
+            super.extractWidgetRenderState(graphics)
             return
         }
         if (!isVisible) return
@@ -38,7 +38,7 @@ class SpotlightEditBox(font: Font, x: Int, y: Int, width: Int, height: Int, labe
         
         extractingText = true
         try {
-            super.extractWidgetRenderState(graphics, mouseX, mouseY, delta)
+            super.extractWidgetRenderState(graphics)
         } finally {
             extractingText = false
         }

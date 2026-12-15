@@ -3,7 +3,7 @@ package dev.spotlight.platform
 import com.mojang.brigadier.suggestion.Suggestions
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientPacketListener
-import net.minecraft.client.multiplayer.ClientSuggestionProvider
+import net.minecraft.client.multiplayer.ClientSuggestionContext
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.CompletableFuture
@@ -26,7 +26,7 @@ internal object ServerPlugins {
     private val inFlight = Collections.newSetFromMap(IdentityHashMap<ClientPacketListener, Boolean>())
     
     private val pending = runCatching {
-        ClientSuggestionProvider::class.java.getDeclaredField("pendingSuggestionsFuture").apply { isAccessible = true }
+        ClientSuggestionContext::class.java.getDeclaredField("pendingSuggestionsFuture").apply { isAccessible = true }
     }.getOrNull()
 
     fun query() {
@@ -38,7 +38,7 @@ internal object ServerPlugins {
             notifySpotlight("Server plugin namespace request already in progress")
             return
         }
-        val roots = connection.commands.root.children.map { it.name }
+        val roots = connection.commandDispatcher().root.children.map { it.name }
         fun finish(suggestions: Suggestions?, status: String) {
             inFlight.remove(connection)
             if (client.connection !== connection || client.level !== level) return
@@ -53,7 +53,7 @@ internal object ServerPlugins {
             return
         }
         try {
-            val context = connection.commands.parse("/", provider).context.build("/")
+            val context = connection.commandSuggestions().parse("/", provider).parseResults().context.build("/")
             val future = provider.customSuggestion(context)
             notifySpotlight("Checking possible plugin namespaces; one completion request, up to 3 seconds; new tab completion may interrupt it")
             boundedPluginSuggestions(future).whenComplete { suggestions, error ->

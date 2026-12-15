@@ -17,14 +17,14 @@ class SpotlightClient : ClientModInitializer {
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
         fun matchesOpenKey(event: net.minecraft.client.input.KeyEvent): Boolean = openKeyMapping?.matches(event) == true
     }
-    override fun onInitializeClient() {        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(Identifier.parse("spotlight:toasts")) { graphics, _ ->
+    override fun onInitializeClient() {        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(Identifier.parse("spotlight:toasts")) { graphics ->
             val client = net.minecraft.client.Minecraft.getInstance()
             if (client.gui.screen() == null)
                 dev.spotlight.ui.ToastManager.render(graphics, client.font, client.window.guiScaledWidth, client.window.guiScaledHeight)
         }
         net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
             dev.spotlight.ui.InventoryStorageButtons.attach(screen)
-            net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterExtract(screen).register { s, graphics, _, _, _ ->
+            net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterExtract(screen).register { s, graphics ->
                 dev.spotlight.ui.ToastManager.render(graphics, net.minecraft.client.Minecraft.getInstance().font, s.width, s.height)
             }
             net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.allowKeyPress(screen).register { s, event ->

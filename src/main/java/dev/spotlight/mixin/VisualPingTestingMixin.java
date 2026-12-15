@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(MinecraftServer.class)
 abstract class VisualPingTestingMixin {
-    @Inject(method = "usesAuthentication", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "usesAuthentication()Z", at = @At("HEAD"), cancellable = true)
     private void spotlight$disableAuthenticationForVisualPing(CallbackInfoReturnable<Boolean> cir) {
         if (net.fabricmc.loader.api.FabricLoader.getInstance().isDevelopmentEnvironment()
             && System.getProperty("spotlight.visualPing") != null) cir.setReturnValue(false);

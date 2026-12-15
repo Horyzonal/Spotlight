@@ -131,7 +131,9 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
         return super.keyPressed(event)
     }
 
-    override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(g: GuiGraphicsExtractor) {
+        val mouseX = g.mouseX()
+        val mouseY = g.mouseY()
         g.fill(0, 0, width, height, color(ThemeColor.SCREEN_BACKGROUND))
         menuBegin(g)
         val left = search.x
@@ -145,7 +147,7 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
         g.themeText(font, catalogClip(font, if (held.isEmpty) "Hold an item" else held.hoverName.string,
             (available - 32).coerceAtLeast(0)), left + 28, 28, color(ThemeColor.TEXT))
         g.themeText(font, catalogClip(font, "Held-item rules · read only", (available - 32).coerceAtLeast(0)), left + 28, 40, color(ThemeColor.TEXT_MUTED))
-        super.extractRenderState(g, mouseX, mouseY, delta)
+        super.extractRenderState(g)
         if (failure != null || grid.children().isEmpty()) {
             g.themeText(font, catalogClip(font, failure ?: if (cards.isEmpty()) "No loaded enchantments" else "No matching enchantments", available),
                 left, 86, color(if (failure != null) ThemeColor.ERROR else ThemeColor.TEXT_MUTED))
@@ -207,15 +209,17 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
         }
         override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean =
             isMouseOver(mouseX, mouseY) && super.mouseScrolled(mouseX, mouseY, horizontal, vertical)
-        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun extractWidgetRenderState(g: GuiGraphicsExtractor) {
+            val mouseX = g.mouseX()
+            val mouseY = g.mouseY()
             layoutCards()
             g.enableScissor(x, y, right, bottom)
             val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
             tiles.filter { it.bottom > y && it.y < bottom }.forEach {
-                it.extractRenderState(g, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
+                if (inside) it.extractRenderState(g) else g.extractWithoutMouse { it.extractRenderState(g) }
             }
             g.disableScissor()
-            extractScrollbar(g, mouseX, mouseY)
+            extractScrollbar(g)
         }
         override fun updateWidgetNarration(output: NarrationElementOutput) { (focused as? AbstractWidget)?.updateNarration(output) }
 
@@ -228,9 +232,11 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
                 selected = card.holder
                 return true
             }
-            override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+            override fun extractWidgetRenderState(g: GuiGraphicsExtractor) {
+                val mouseX = g.mouseX()
+                val mouseY = g.mouseY()
                 g.fill(x, y, right, bottom, color(when {
-                    isHoveredOrFocused -> ThemeColor.ROW_HOVER
+                    isHighlighted -> ThemeColor.ROW_HOVER
                     selected == card.holder -> ThemeColor.ROW_SELECTED
                     else -> ThemeColor.BUTTON_BACKGROUND
                 }))

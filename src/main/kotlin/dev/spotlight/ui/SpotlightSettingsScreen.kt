@@ -73,13 +73,13 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
 
     override fun onClose() { minecraft.gui.setScreen(parent) }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xEE101722))
         menuBegin(graphics)
         val y = maxOf(36, (height - 160) / 2)
         graphics.themeText(font, catalogText(title), maxOf(10, (width - font.width(title)) / 2), y - 24, SpotlightTheme.color(0xFFF2F5FC))
         error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 130, SpotlightTheme.color(0xFFFFB4A9)) }
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         menuEnd(graphics)
     }
 }

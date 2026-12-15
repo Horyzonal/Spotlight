@@ -350,7 +350,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
     }
     override fun onClose() { minecraft.gui.setScreen(parent) }
     override fun getNarrationMessage(): Component = catalogText("${macro.name}. ${arguments.getOrNull(index)?.let { "${it.name}: ${it.type}. " }.orEmpty()}${command ?: liveText}. ${error ?: variableError.orEmpty()}")
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
         val heading = arguments.getOrNull(index)?.let { "${macro.name} · ${index + 1}/${arguments.size} · ${it.name}: ${it.type.name.lowercase()}" }
@@ -359,7 +359,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
         (error ?: variableError)?.let { font.split(catalogText(it), panelWidth).take(2).forEachIndexed { line, text ->
             graphics.themeText(font, text, left, height - 64 + line * font.lineHeight, SpotlightTheme.color(0xFFFFB4A9))
         } }
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         if (count > 0 && arguments.isNotEmpty()) graphics.themeText(font,
             catalogClip(font, "${arguments[index].name} suggestions · ↑↓ Select · Ctrl+Space Fill", panelWidth),
             left, optionsY - 12, SpotlightTheme.color(0xFF9DADC3))

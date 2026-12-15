@@ -5,7 +5,7 @@ import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.ConfirmLinkScreen
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.client.renderer.RenderPipelines
+import net.minecraft.client.gui.GuiPipeline
 import net.minecraft.resources.Identifier
 import java.net.URI
 
@@ -35,16 +35,16 @@ class AboutScreen(private val parent: Screen?) : Screen(catalogText("About Spotl
 
     private val pfpTexture = Identifier.parse("spotlight:textures/gui/pfp.png")
 
-    override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(g: GuiGraphicsExtractor) {
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(g)
         g.fill(left, top, left + panelWidth, top + 220, SpotlightTheme.color(0xFF202630))
-        g.blit(RenderPipelines.GUI_TEXTURED, pfpTexture, left + 12, top + 12,
+        g.blit(GuiPipeline.TEXTURED, pfpTexture, left + 12, top + 12,
             0f, 0f, 64, 64, 800, 800, 800, 800)
         g.themeText(font, "Spotlight", left + 88, top + 20, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, "Made by Horyzon", left + 88, top + 38, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, "Version ${metadata.version.friendlyString}", left + 88, top + 56, SpotlightTheme.color(0xFF9DADC3))
-        super.extractRenderState(g, mouseX, mouseY, delta)
+        super.extractRenderState(g)
         menuEnd(g)
     }
 }

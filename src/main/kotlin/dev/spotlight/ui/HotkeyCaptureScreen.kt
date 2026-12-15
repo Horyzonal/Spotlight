@@ -48,7 +48,7 @@ internal class HotkeyCaptureScreen(
 
     override fun onClose() { minecraft.gui.setScreen(parent) }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xEE101722))
         menuBegin(graphics)
         graphics.themeText(font, catalogText(title), maxOf(10, (width - font.width(catalogText(title))) / 2), height / 2 - 48, SpotlightTheme.color(0xFFF2F5FC))
@@ -56,7 +56,7 @@ internal class HotkeyCaptureScreen(
         graphics.themeText(font, prompt, maxOf(10, (width - font.width(prompt)) / 2), height / 2 - 10, SpotlightTheme.color(0xFF81B8FF))
         graphics.themeText(font, catalogClip(font, error ?: "Current: ${if (current.isEmpty()) "none" else displayChord(current)}. ESCAPE cancels capture.", (width - 20).coerceAtLeast(0)),
             10, height / 2 + 54, SpotlightTheme.color(if (error == null) 0xFF91A0B5 else 0xFFFFB4A9))
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         catalogHints(graphics, font, width, height, "Press keys to bind · Esc Cancel")
         menuEnd(graphics)
     }

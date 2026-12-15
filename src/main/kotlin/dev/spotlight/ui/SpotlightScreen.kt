@@ -15,7 +15,7 @@ import dev.spotlight.platform.ItemFacts
 import net.minecraft.client.Minecraft
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.client.gui.components.PlayerFaceExtractor
-import net.minecraft.client.renderer.RenderPipelines
+import net.minecraft.client.gui.GuiPipeline
 import net.minecraft.resources.Identifier
 import dev.spotlight.platform.CommandContext
 import dev.spotlight.platform.CommandInput
@@ -332,7 +332,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
         val name = text.drop(1).takeWhile { !it.isWhitespace() }
         if (dev.spotlight.platform.CustomCommands.byName(name) != null) return true
         val connection = minecraft.connection ?: return false
-        val parsed = connection.commands.parse(StringReader(CommandSuggestions.executionText(text)).also { it.cursor = 1 }, connection.suggestionsProvider)
+        val parsed = connection.commandSuggestions().parse(StringReader(CommandSuggestions.executionText(text)).also { it.cursor = 1 }, connection.suggestionsProvider).parseResults()
         return !parsed.reader.canRead() && parsed.context.lastChild.command != null
     }
 
@@ -378,7 +378,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
                     val id = Identifier.tryParse(suggestion.iconId ?: suggestion.value) ?: return false
                     val sprite = Identifier.fromNamespaceAndPath(id.namespace, "mob_effect/${id.path}")
                     if (minecraft.resourceManager.getResource(Identifier.fromNamespaceAndPath(id.namespace, "textures/gui/sprites/mob_effect/${id.path}.png")).isEmpty) return false
-                    graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, 16, 16)
+                    graphics.blitSprite(GuiPipeline.TEXTURED, sprite, x, y, 16, 16)
                     true
                 }
                 SelectionKind.ENTITY_TYPES -> {
@@ -457,13 +457,13 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
             val narration = Component.literal("$caption. $detailText" + if (entry.id in preferences?.favorites.orEmpty()) ". Favorite" else "")
             val button = object : Button(left + 10 + index % columns * (cardWidth + 6), listTop + index / columns * rowHeight, cardWidth, rowHeight - 2,
                 narration, OnPress { activateRow(entry.id) }, CreateNarration { supplier -> supplier.get() }) {
-                override fun extractContents(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+                override fun extractContents(graphics: GuiGraphicsExtractor) {
                     val chosen = absolute == selected
                     val pulse = if (animationsEnabled) (sin(pulseTicks * 0.15f) * 0.5f + 0.5f) else 1f
                     val rowA = entrance.rowAlpha(index / columns)
                     val rowDy = entrance.rowOffset(index / columns).toInt()
                     val bg = when {
-                        isHoveredOrFocused -> Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF2B3F59), Anim.easeOutCubic(if (isHoveredOrFocused) 1f else 0f))
+                        isHighlighted -> Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF2B3F59), Anim.easeOutCubic(if (isHighlighted) 1f else 0f))
                         chosen -> Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF22334B), Anim.easeOutCubic(1f))
                         else -> SpotlightTheme.color(0xFF161D29)
                     }
@@ -838,7 +838,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
     }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (nowPlaying?.button?.let { it.visible && it.isMouseOver(event.x(), event.y()) } == true)
+        if (nowPlaying?.button?.let { it.isVisible && it.isMouseOver(event.x(), event.y()) } == true)
             return super.mouseClicked(event, doubleClick)
         if (opensPaletteMenu(event.button(),
                 event.x() >= left && event.x() < left + panelWidth && event.y() >= top && event.y() < bottom,
@@ -992,12 +992,12 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
     override fun getNarrationMessage(): Component = Component.literal("Spotlight. " +
         if (::input.isInitialized) input.message.string else "Search commands and items")
 
-    override fun extractBackground(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractBackground(graphics: GuiGraphicsExtractor) {
         val behind = parent
         if (behind != null) {
             runCatching {
-                behind.extractBackground(graphics, mouseX, mouseY, delta)
-                behind.extractRenderState(graphics, mouseX, mouseY, delta)
+                behind.extractBackground(graphics)
+                behind.extractRenderState(graphics)
             }
             graphics.fill(0, 0, width, height, SpotlightTheme.color(0x66060A12))
         } else {
@@ -1034,7 +1034,9 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
         return x
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
+        val mouseX = graphics.mouseX()
+        val mouseY = graphics.mouseY()
         val contentA = entrance.contentAlpha
         val dy = entrance.rowOffset(0).toInt()
         val panelColor = Anim.lerpColor(SpotlightTheme.color(0xFA101722) and 0x00FFFFFF, SpotlightTheme.color(0xFA101722), contentA)
@@ -1062,9 +1064,9 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
         if (::input.isInitialized) {
             input.y = top + 29 + dy
         }
-        tabs.forEachIndexed { i, tab -> tab.animAlpha = entrance.rowAlpha(i); tab.animDy = entrance.rowOffset(i).toInt(); tab.visible = tab.animAlpha > 0.02f }
-        nowPlaying?.button?.let { it.animAlpha = contentA; it.animDy = dy; it.visible = it.active && contentA > 0.02f }
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        tabs.forEachIndexed { i, tab -> tab.animAlpha = entrance.rowAlpha(i); tab.animDy = entrance.rowOffset(i).toInt(); tab.isVisible = tab.animAlpha > 0.02f }
+        nowPlaying?.button?.let { it.animAlpha = contentA; it.animDy = dy; it.isVisible = it.active && contentA > 0.02f }
+        super.extractRenderState(graphics)
         graphics.enableScissor(left + 4, top + dy, left + panelWidth - 4, bottom + dy)
         if (results.isEmpty() && listTop + 20 < footerTop) graphics.themeText(font, argumentHint() ?: if (input.value.trim() == "/seed") "Custom seed copies known full seed · singleplayer only" else if (input.value.startsWith('/')) "Enter runs valid command · Tab completes · ${primaryModifierLabel}+Enter forces · ${primaryModifierLabel}+E edits target" else "No matches. Try an item ID or shorter query.", left + 15, listTop + 8 + dy, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
         val status = error ?: themeWarning ?: argumentHint() ?: (if (flow.state.stage == PaletteStage.LOCATIONS) Spotlight.locationSyncStatus() else null) ?: selectedDetail ?: "Search commands and every loaded item"

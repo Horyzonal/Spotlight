@@ -7,7 +7,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.components.Tooltip
-import net.minecraft.client.renderer.RenderPipelines
+import net.minecraft.client.gui.GuiPipeline
 import net.minecraft.resources.Identifier
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
@@ -109,7 +109,7 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
         } else ClientItemStorage.items(ClientItemStorage.page(page))
         local.load(items, ClientItemStorage.localInventory(), ClientItemStorage.cursor())
         local.readOnly = query.isNotBlank()
-        isQuickCrafting = false
+        resetLocalQuickCrafting()
         quickCraftSlots.clear()
         loadedRevision = ClientItemStorage.revision()
     }
@@ -142,14 +142,14 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
     override fun containerTick() { attempt { if (loadedRevision != ClientItemStorage.revision()) reload() } }
     override fun removed() { local.removed(local.actor) }
     override fun onClose() { minecraft.gui.setScreen(parent) }
-    override fun extractLabels(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int) {
+    override fun extractLabels(g: GuiGraphicsExtractor) {
         g.text(font, title, titleLabelX, titleLabelY, 0xFF404040.toInt(), false)
         g.text(font, catalogText("Local inventory"), inventoryLabelX, inventoryLabelY, 0xFF404040.toInt(), false)
     }
-    override fun extractBackground(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractBackground(g: GuiGraphicsExtractor) {
         val texture = Identifier.withDefaultNamespace("textures/gui/container/generic_54.png")
-        g.blit(RenderPipelines.GUI_TEXTURED, texture, leftPos, topPos, 0f, 0f, imageWidth, 125, 256, 256)
-        g.blit(RenderPipelines.GUI_TEXTURED, texture, leftPos, topPos + 125, 0f, 126f, imageWidth, 96, 256, 256)
+        g.blit(GuiPipeline.TEXTURED, texture, leftPos, topPos, 0f, 0f, imageWidth, 125, 256, 256)
+        g.blit(GuiPipeline.TEXTURED, texture, leftPos, topPos + 125, 0f, 126f, imageWidth, 96, 256, 256)
         g.fill(layout.sidebarLeft - 2, topPos - 2, layout.sidebarLeft + layout.sidebarWidth + 2, topPos + imageHeight, 0xB0101010.toInt())
         local.unavailable.filter { it in local.slots.indices }.forEach { index ->
             val slot = local.slots[index]
@@ -158,9 +158,11 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
             g.text(font, "?", x + 5, y + 4, 0xFFFFFFFF.toInt(), false)
         }
     }
-    override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(g: GuiGraphicsExtractor) {
+        val mouseX = g.mouseX()
+        val mouseY = g.mouseY()
         menuBegin(g)
-        super.extractRenderState(g, mouseX, mouseY, delta)
+        super.extractRenderState(g)
         val label = if (query.isBlank()) "Page $page · ${runCatching { ClientItemStorage.page(page).getStringOr("Name", "") }.getOrDefault("")}" else "${matches.size} matches · ${offset / 54 + 1} · click opens source"
         g.text(font, catalogClip(font, label, layout.sidebarWidth), layout.sidebarLeft, topPos - 13, 0xFFFFFFFF.toInt(), false)
         g.text(font, catalogClip(font, notice, layout.sidebarWidth), layout.sidebarLeft, topPos + 184, 0xFFFFCC99.toInt(), false)
@@ -170,7 +172,7 @@ class ClientChestScreen private constructor(private val parent: Screen?, private
             if (mouseY in topPos - 18 until topPos) g.setTooltipForNextFrame(catalogText(label), mouseX, mouseY)
             if (mouseY in topPos + 182 until topPos + imageHeight) g.setTooltipForNextFrame(catalogText("$notice · Real inventory unchanged · cursor saved on close"), mouseX, mouseY)
         }
-        hoveredSlot?.takeIf { it.index in local.unavailable }?.let { g.setTooltipForNextFrame(catalogText("Unavailable item · raw NBT preserved · slot locked"), mouseX, mouseY) }
+        hoveredSlot?.takeIf { it.slot().index in local.unavailable }?.let { g.setTooltipForNextFrame(catalogText("Unavailable item · raw NBT preserved · slot locked"), mouseX, mouseY) }
         menuEnd(g)
     }
 }
@@ -234,7 +236,11 @@ abstract class StorageScreen(private val parent: Screen?, title: String) : Scree
     protected fun prompt(title: String, value: String = "", hint: String = "", action: (String) -> Unit) { minecraft.gui.setScreen(PromptScreen(this, title, value, hint, action)) }
     protected fun text(value: String) {
         val y = cursorY
-        addRenderableOnly(net.minecraft.client.gui.components.Renderable { g, _, _, _ -> g.themeText(font, catalogClip(font, value, 360), left, y - scrollOffset, SpotlightTheme.color(0xFFF2F5FC)) })
+        addRenderableWidget(object : net.minecraft.client.gui.components.StringWidget(left, y, 360, 14, catalogText(value), font) {
+            override fun extractWidgetRenderState(g: GuiGraphicsExtractor) {
+                g.themeText(font, catalogClip(font, value, width), x, this.y, SpotlightTheme.color(0xFFF2F5FC))
+            }
+        })
         cursorY += 14
     }
     protected fun row(vararg labels: String, action: (Int) -> Unit) {
@@ -254,11 +260,14 @@ abstract class StorageScreen(private val parent: Screen?, title: String) : Scree
     }
     protected fun removalSlot(event: MouseButtonEvent): Int? = storageRemovalSlot(width, height, left, gridTop, event)
         protected fun gridSlot(x: Double, y: Double): Int? = storageGridSlot(width, height, left, gridTop, x, y)
-    override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(g: GuiGraphicsExtractor) {
+        val mouseX = g.mouseX()
+        val mouseY = g.mouseY()
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(g)
         g.enableScissor(0, 26, width, maxOf(26, height - 20))
-        super.extractRenderState(g, if (contentContains(mouseX.toDouble(), mouseY.toDouble())) mouseX else -1, if (contentContains(mouseX.toDouble(), mouseY.toDouble())) mouseY else -1, delta)
+        if (contentContains(mouseX.toDouble(), mouseY.toDouble())) super.extractRenderState(g)
+        else g.extractWithoutMouse { super.extractRenderState(g) }
         g.disableScissor()
         g.themeText(font, title, left, 10, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, catalogClip(font, notice, (width - 20).coerceAtLeast(1)), 10, height - 12, SpotlightTheme.color(0xFFFFB4A9))
@@ -277,12 +286,14 @@ internal fun storageRemovalSlot(width: Int, height: Int, left: Int, top: Int?, e
     if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) storageGridSlot(width, height, left, top, event.x(), event.y()) else null
 
 internal class CopySlot(x: Int, y: Int, private val stack: ItemStack, label: String, private val interactive: Boolean = true, private val choose: () -> Unit) : AbstractWidget(x, y, 20, 20, catalogText(if (stack.isEmpty) label else "$label: ${stack.hoverName.string} ×${stack.count}")) {
-    override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractWidgetRenderState(g: GuiGraphicsExtractor) {
+        val mouseX = g.mouseX()
+        val mouseY = g.mouseY()
         val client = net.minecraft.client.Minecraft.getInstance()
-        g.blitSprite(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, net.minecraft.resources.Identifier.withDefaultNamespace("container/slot"), x, y, 20, 20)
-        if (isHoveredOrFocused) g.fill(x + 1, y + 1, right - 1, bottom - 1, 0x40667788)
+        g.blitSprite(GuiPipeline.TEXTURED, net.minecraft.resources.Identifier.withDefaultNamespace("container/slot"), x, y, 20, 20)
+        if (isHighlighted) g.fill(x + 1, y + 1, right - 1, bottom - 1, 0x40667788)
         if (!stack.isEmpty) { g.fakeItem(stack, x + 2, y + 2); g.itemDecorations(client.font, stack, x + 2, y + 2) }
-        if (isHoveredOrFocused) {
+        if (isHighlighted) {
             if (stack.isEmpty) g.setTooltipForNextFrame(message, mouseX, mouseY)
             else g.setTooltipForNextFrame(client.font, stack, mouseX, mouseY)
         }

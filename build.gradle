@@ -32,6 +32,7 @@ processResources {
 loom {
     runs {
         client {
+            runDir = 'run/26.4'
             if (project.hasProperty('clientDebug')) {
                 vmArg '-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005'
             }
@@ -43,7 +44,7 @@ loom {
         }
         client2 {
             client()
-            runDir = 'run/client2'
+            runDir = 'run/26.4/client2'
             if (project.hasProperty('clientDebug')) {
                 vmArg '-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5006'
             }

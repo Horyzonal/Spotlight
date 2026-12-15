@@ -14,7 +14,7 @@ class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component,
      *  always show which row an action targets. */
     var selected = false
     private val hover = AnimFloat(120f)
-    override fun extractContents(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractContents(graphics: GuiGraphicsExtractor) {
         val highlighted = active && (isHovered || isFocused)
         hover.animate(if (highlighted) 1f else 0f); hover.tick()
         val a = animAlpha

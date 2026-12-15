@@ -84,7 +84,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
         repeat(8) { row ->
             completionRows += addWidget(macroButton("", left, 0, panelWidth) { acceptCompletion(first + row) }).also {
                 it.height = rowHeight
-                it.visible = false
+                it.isVisible = false
                 it.active = false
             }
         }
@@ -156,8 +156,8 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
             .coerceIn(4, (bottom - popupHeight).coerceAtLeast(4))
         completionRows.forEachIndexed { row, button ->
             val index = first + row
-            button.visible = listOpen && row < visibleRows
-            button.active = button.visible
+            button.isVisible = listOpen && row < visibleRows
+            button.active = button.isVisible
             button.x = popupX + 4
             button.y = popupY + 17 + row * rowHeight
             button.width = (popupWidth - 8).coerceAtLeast(1)
@@ -183,7 +183,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
             internals.second.invoke(editor)
         }.isSuccess
         if (!seeked) {
-            val leftKey = KeyEvent(InputConstants.KEY_LEFT, 0, 0)
+            val leftKey = KeyEvent(InputConstants.KEY_LEFT, 0, 0, false)
             repeat(edit.text.length - edit.cursor) { editor.keyPressed(leftKey); cursorState.keyPressed(leftKey) }
         }
         tracking = true
@@ -209,7 +209,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
     }
 
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        completionRows.firstOrNull { it.visible && it.isMouseOver(event.x(), event.y()) }?.let {
+        completionRows.firstOrNull { it.isVisible && it.isMouseOver(event.x(), event.y()) }?.let {
             return it.mouseClicked(event, doubleClick)
         }
         scrollbarDrag = editor.isMouseOver(event.x(), event.y()) && event.button() == InputConstants.MOUSE_BUTTON_LEFT && event.x() >= editor.right
@@ -322,7 +322,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
     }
 
     override fun onClose() { minecraft.gui.setScreen(parent) }
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
         graphics.themeText(font, catalogText("Macro name"), left, 17, SpotlightTheme.color(0xFFF2F5FC))
@@ -330,7 +330,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
                     if (error != null) SpotlightTheme.color(0xFFFFB4A9) else SpotlightTheme.color(0xFF9DADC3))
 
         if (catalogCustomFrame()) catalogFrame(graphics, editor)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         refreshCompletion()
         if (!listOpen) {
             val option = ghostOption()
@@ -349,7 +349,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
             graphics.enableScissor(popupX + 2, popupY + 2, popupX + popupWidth - 2, bottom - 2)
             graphics.themeText(font, catalogClip(font, "Placeholders · ${selected + 1}/${completion!!.options.size}", popupWidth - 12),
                 popupX + 6, popupY + 5, SpotlightTheme.color(0xFFF2F5FC))
-            completionRows.filter { it.visible }.forEach { it.extractRenderState(graphics, mouseX, mouseY, delta) }
+            completionRows.filter { it.isVisible }.forEach { it.extractRenderState(graphics) }
             graphics.themeText(font, catalogClip(font, "↑/↓ · PgUp/PgDn · Tab/Enter insert · Esc close", popupWidth - 12),
                 popupX + 6, bottom - 12, SpotlightTheme.color(0xFF9DADC3))
             graphics.disableScissor()

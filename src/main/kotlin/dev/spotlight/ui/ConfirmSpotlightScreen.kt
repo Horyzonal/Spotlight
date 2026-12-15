@@ -58,11 +58,11 @@ internal class ConfirmSpotlightScreen(
 
     override fun getNarrationMessage(): Component = Component.literal("${title.string}. $explanation. Cancel selected by default. ${primaryModifierLabel}+Enter confirms deletion. Escape cancels.")
 
-    override fun extractBackground(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractBackground(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0x99060A12))
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         menuBegin(graphics)
         graphics.fill(left, top, left + panelWidth, top + panelHeight, SpotlightTheme.color(0xFA101722))
         graphics.outline(left, top, panelWidth, panelHeight, SpotlightTheme.color(0xFF415877))
@@ -72,7 +72,7 @@ internal class ConfirmSpotlightScreen(
             graphics.themeText(font, line, left + 10, top + 10 + index * font.lineHeight, SpotlightTheme.color(0xFFF2F5FC))
         }
         graphics.disableScissor()
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         hints.forEachIndexed { index, line ->
             graphics.themeText(font, line, left + 10, top + panelHeight - 5 - (hints.size - index) * font.lineHeight, SpotlightTheme.color(0xFF9DADC3))
         }

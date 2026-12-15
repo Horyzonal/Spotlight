@@ -155,10 +155,10 @@ class HeadDatabaseScreen(private val parent: Screen? = null, private val online:
         } }
         loadSource()
     }
-    override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(g: GuiGraphicsExtractor) {
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(g)
-        super.extractRenderState(g, mouseX, mouseY, delta)
+        super.extractRenderState(g)
         g.themeText(font, "${if (online) "Head database" else "Server heads"} · ${if (online) category ?: "All heads" else "Client-visible heads"} · $matches matches${if (searching) " · Searching…" else ""} · Page ${page + 1}", left, 10, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, catalogClip(font, if (online) HeadDatabase.remoteStatus else "Only client-visible profiles, equipment and inventory; no hidden storage", panelWidth), left, height - 29, SpotlightTheme.color(0xFFF2F5FC))
         g.themeText(font, catalogClip(font, notice, panelWidth), left, height - 15, SpotlightTheme.color(0xFFFFB4A9))
@@ -191,8 +191,10 @@ class HeadDatabaseScreen(private val parent: Screen? = null, private val online:
                 .onFailure { notice = it.message ?: "Cannot give head"; triggerImmediateNarration(true) }
             this@HeadDatabaseScreen.setFocused(this)
         }
-        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-            if (isHoveredOrFocused) g.fill(x, y, right, bottom, SpotlightTheme.color(0x40667788))
+        override fun extractWidgetRenderState(g: GuiGraphicsExtractor) {
+            val mouseX = g.mouseX()
+            val mouseY = g.mouseY()
+            if (isHighlighted) g.fill(x, y, right, bottom, SpotlightTheme.color(0x40667788))
             val pose = g.pose()
             pose.pushMatrix()
             pose.translate((x + (width - 32) / 2).toFloat(), (y + 2).toFloat())
@@ -200,7 +202,7 @@ class HeadDatabaseScreen(private val parent: Screen? = null, private val online:
             g.fakeItem(stack, 0, 0)
             pose.popMatrix()
             g.themeText(font, catalogClip(font, head?.title.orEmpty(), width - 4), x + 2, y + 39, SpotlightTheme.color(0xFFF2F5FC))
-            if (isHoveredOrFocused) g.setTooltipForNextFrame(message, mouseX, mouseY)
+            if (isHighlighted) g.setTooltipForNextFrame(message, mouseX, mouseY)
         }
         override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
             if (active && visible && event.button() == InputConstants.MOUSE_BUTTON_LEFT && isMouseOver(event.x(), event.y())) { give(); return true }

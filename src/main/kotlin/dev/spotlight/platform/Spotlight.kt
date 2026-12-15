@@ -197,7 +197,7 @@ object Spotlight {
 
     fun serverCommands(): List<SpotlightCommand> {
         val connection = Minecraft.getInstance().connection ?: return emptyList()
-        return connection.commands.root.children.mapNotNull { node ->
+        return connection.commandDispatcher().root.children.mapNotNull { node ->
             val name = node.name
             if (!name.matches(Regex("[a-zA-Z0-9_:.+-]+"))) null
             else SpotlightCommand("server:$name", "/$name", "Execute server command directly via palette", unavailable = ::worldUnavailable) {

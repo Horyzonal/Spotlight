@@ -27,7 +27,11 @@ class ClientChestMenu internal constructor(
             addSlot(localSlot(actor.inventory, slot, 8 + index % 9 * 18, 139 + index / 9 * 18 + if (index >= 27) 4 else 0, 54 + index))
         }
     }
-    private fun localSlot(container: net.minecraft.world.Container, slot: Int, x: Int, y: Int, index: Int) = object : Slot(container, slot, x, y) {
+    private fun localSlot(container: net.minecraft.world.Container, slot: Int, x: Int, y: Int, index: Int) = object : Slot(container, slot, x, y, when {
+        index < 54 -> Slot.Section.CONTAINER
+        slot < 9 -> Slot.Section.HOTBAR
+        else -> Slot.Section.INVENTORY
+    }) {
         override fun mayPlace(stack: ItemStack) = !readOnly && index !in unavailable
         override fun mayPickup(player: Player) = !readOnly && index !in unavailable
     }

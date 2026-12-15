@@ -150,7 +150,7 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
         rows.forEachIndexed { row, button ->
             val index = start + row
             val recipe = matches.getOrNull(index)
-            button.visible = recipe != null && button.y + button.height <= minOf(detailY.takeIf { detailX == listX } ?: footerY - 28, footerY - 28)
+            button.isVisible = recipe != null && button.y + button.height <= minOf(detailY.takeIf { detailX == listX } ?: footerY - 28, footerY - 28)
             button.active = recipe != null
             button.message = catalogText(if (recipe == null) "" else "${if (index == selected) "> " else ""}${recipe.sourceTag} ${recipe.title}")
         }
@@ -193,11 +193,13 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
         graphics.themeText(font, catalogClip(font, value, available), x, y, SpotlightTheme.color(color))
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
+        val mouseX = graphics.mouseX()
+        val mouseY = graphics.mouseY()
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.disableScissor()
         val contentBottom = (footerY - 28).coerceAtLeast(0)
         graphics.enableScissor(detailX, minOf(detailY, contentBottom), detailX + detailWidth, contentBottom)

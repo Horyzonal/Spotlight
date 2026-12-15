@@ -63,7 +63,9 @@ internal class MacroFormLayout(
         return super.mouseDragged(event, dx, dy)
     }
 
-    override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
+        val mouseX = graphics.mouseX()
+        val mouseY = graphics.mouseY()
         positionFields()
         graphics.enableScissor(x, y, right, bottom)
         val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
@@ -71,11 +73,11 @@ internal class MacroFormLayout(
             if (field.bottom > y && field.y - 14 < bottom) {
                 graphics.themeText(font, catalogClip(font, labels[index], field.width), field.x, field.y - 12,
                     SpotlightTheme.color(0xFFF2F5FC))
-                field.extractRenderState(graphics, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
+                if (inside) field.extractRenderState(graphics) else graphics.extractWithoutMouse { field.extractRenderState(graphics) }
             }
         }
         graphics.disableScissor()
-        extractScrollbar(graphics, mouseX, mouseY)
+        extractScrollbar(graphics)
     }
 
     override fun updateWidgetNarration(output: NarrationElementOutput) {

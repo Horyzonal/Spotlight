@@ -264,10 +264,12 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
         return super.keyPressed(event)
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
+        val mouseX = graphics.mouseX()
+        val mouseY = graphics.mouseY()
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.themeText(font, title, form.x, 10, SpotlightTheme.color(0xFFF2F5FC))
         timeline.extractDragGhost(graphics, mouseX, mouseY)
         menuEnd(graphics)
@@ -338,7 +340,9 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
             return super.mouseDragged(event, dx, dy)
         }
 
-        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
+            val mouseX = graphics.mouseX()
+            val mouseY = graphics.mouseY()
             graphics.enableScissor(x, y, right, bottom)
             labels.forEach { (label, offset) ->
                 graphics.themeText(font, catalogClip(font, label, width - 12), x, y + offset - scrollAmount().toInt(), SpotlightTheme.color(0xFF9DADC3))
@@ -346,10 +350,10 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
             val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
             children().filter { it.bottom > y && it.y < bottom }.forEach {
                 if (it === editor && catalogCustomFrame()) catalogFrame(graphics, it)
-                it.extractRenderState(graphics, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
+                if (inside) it.extractRenderState(graphics) else graphics.extractWithoutMouse { it.extractRenderState(graphics) }
             }
             graphics.disableScissor()
-            extractScrollbar(graphics, mouseX, mouseY)
+            extractScrollbar(graphics)
         }
 
         override fun updateWidgetNarration(output: NarrationElementOutput) {

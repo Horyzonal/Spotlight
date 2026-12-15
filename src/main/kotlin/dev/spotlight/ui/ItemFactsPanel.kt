@@ -24,8 +24,8 @@ internal class ItemFactsPanel(font: Font, x: Int, y: Int, width: Int, height: In
         setScrollAmount(0.0)
     }
 
-    override fun extractContents(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-        super.extractContents(graphics, mouseX, mouseY, delta)
+    override fun extractContents(graphics: GuiGraphicsExtractor) {
+        super.extractContents(graphics)
         if (compact || stack.isEmpty) return
         graphics.enableScissor(x + 1, y + 1, right - 1, bottom - 1)
         val pose = graphics.pose()

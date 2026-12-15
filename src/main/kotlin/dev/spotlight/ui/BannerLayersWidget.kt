@@ -111,14 +111,16 @@ internal class BannerLayersWidget(
     }
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double) =
         isMouseOver(mouseX, mouseY) && super.mouseScrolled(mouseX, mouseY, horizontal, vertical)
-    override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
+        val mouseX = graphics.mouseX()
+        val mouseY = graphics.mouseY()
         layoutRows()
         graphics.enableScissor(x, y, right, bottom)
         if (rows.isEmpty()) graphics.themeText(Minecraft.getInstance().font, "No layers · click a pattern", x + 4, y + 6, SpotlightTheme.color(0xFFF2F5FC))
         val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
-        rows.filter { it.bottom > y && it.y < bottom }.forEach { it.extractRenderState(graphics, if (inside) mouseX else -1, if (inside) mouseY else -1, delta) }
+        rows.filter { it.bottom > y && it.y < bottom }.forEach { if (inside) it.extractRenderState(graphics) else graphics.extractWithoutMouse { it.extractRenderState(graphics) } }
         graphics.disableScissor()
-        extractScrollbar(graphics, mouseX, mouseY)
+        extractScrollbar(graphics)
     }
     override fun updateWidgetNarration(output: NarrationElementOutput) {
         if (focused is AbstractWidget) (focused as AbstractWidget).updateNarration(output) else defaultButtonNarrationText(output)
@@ -126,7 +128,9 @@ internal class BannerLayersWidget(
     private inner class Row(val index: Int, val cumulative: BannerPatternLayers, label: String) :
         AbstractWidget(0, 0, 100, 32, catalogText("Layer ${index + 1}: $label. $primaryModifierLabel+Up/Down moves; Delete removes.")) {
         init { setTooltip(Tooltip.create(message)) }
-        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
+            val mouseX = graphics.mouseX()
+            val mouseY = graphics.mouseY()
             val font = Minecraft.getInstance().font
             if (selected == index) graphics.outline(x, y, width, height, SpotlightTheme.color(0xFF81B8FF))
             graphics.themeText(font, "↕", x + 3, y + 11, SpotlightTheme.color(0xFFF2F5FC))

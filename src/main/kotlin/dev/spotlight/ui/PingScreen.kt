@@ -123,10 +123,10 @@ class PingScreen(private val parent: Screen?) : Screen(catalogText("Ping")) {
 
     override fun onClose() { minecraft.gui.setScreen(parent) }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
         graphics.themeText(font, catalogClip(font, "Ping · ${results.size}/${entries.size} online players · Player / Latency", panelWidth), left, 38, SpotlightTheme.color(0xFF9DADC3))
         if (results.isEmpty() && count > 0) graphics.themeText(font, catalogClip(font, worldUnavailable() ?: "No matching online players", panelWidth), left, 52, SpotlightTheme.color(0xFF9DADC3))

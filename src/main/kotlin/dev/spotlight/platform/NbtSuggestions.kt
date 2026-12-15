@@ -5,7 +5,7 @@ import com.mojang.brigadier.tree.ArgumentCommandNode
 import dev.spotlight.core.NbtCompletion
 import dev.spotlight.core.NbtShape
 import net.minecraft.client.Minecraft
-import net.minecraft.client.multiplayer.ClientSuggestionProvider
+import net.minecraft.commands.suggestions.SuggestionContext
 import net.minecraft.commands.arguments.ComponentArgument
 import net.minecraft.commands.arguments.StyleArgument
 import net.minecraft.commands.arguments.CompoundTagArgument
@@ -29,7 +29,7 @@ object NbtSuggestions {
     private var cachedText = ""
     private var cachedRows = emptyList<CommandSuggestion>()
 
-    fun request(dispatcher: CommandDispatcher<ClientSuggestionProvider>, source: ClientSuggestionProvider, text: String): List<CommandSuggestion> {
+    fun request(dispatcher: CommandDispatcher<SuggestionContext>, source: SuggestionContext, text: String): List<CommandSuggestion> {
         val client = Minecraft.getInstance()
         val level = client.level ?: return emptyList()
         if (!client.isSameThread || text.length > NbtCompletion.MAX_INPUT || text.toByteArray(Charsets.UTF_8).size > NbtCompletion.MAX_INPUT || !text.startsWith('/') || '\n' in text || '\r' in text) return emptyList()
@@ -43,10 +43,10 @@ object NbtSuggestions {
         return rows
     }
 
-    private fun collect(dispatcher: CommandDispatcher<ClientSuggestionProvider>, source: ClientSuggestionProvider, text: String): List<CommandSuggestion> {
+    private fun collect(dispatcher: CommandDispatcher<SuggestionContext>, source: SuggestionContext, text: String): List<CommandSuggestion> {
         for (start in (text.length downTo 1).asSequence().filter { text[it - 1].isWhitespace() }.take(128)) {
             val types = commandSuggestionChildren(dispatcher, source, text, start)
-                .filterIsInstance<ArgumentCommandNode<ClientSuggestionProvider, *>>().map { it.type }
+                .filterIsInstance<ArgumentCommandNode<SuggestionContext, *>>().map { commandArgument(it.type) }
             if (types.any { it is ItemArgument }) return item(text, start)
                         if (types.any { it is ComponentArgument || it is StyleArgument }) {
                             val client = Minecraft.getInstance()

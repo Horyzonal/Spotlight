@@ -2,7 +2,7 @@ package dev.spotlight.ui
 
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import net.minecraft.client.gui.screens.inventory.InventoryScreen
+import net.minecraft.client.gui.screens.social.EntityPortraitWidget
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.EntitySpawnReason
@@ -29,9 +29,9 @@ internal object EntityIcons {
 
     fun render(graphics: GuiGraphicsExtractor, entity: LivingEntity, x: Int, y: Int, size: Int) {
         graphics.enableScissor(x, y, x + size, y + size)
-        InventoryScreen.extractEntityInInventoryFollowsMouse(
-            graphics, x, y, x + size, y + size, size / 2,
-            0f, x + size / 2f, y + size / 2f, entity)
+        EntityPortraitWidget.extractEntityInInventoryFollowsMouse(
+            graphics, x, y, x + size, y + size, size / 2f,
+            0f, entity)
         graphics.disableScissor()
     }
 }

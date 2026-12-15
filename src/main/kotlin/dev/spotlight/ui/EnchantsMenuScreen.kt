@@ -178,14 +178,14 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         }
         list.layout()
         val catalogVisible = catalogOpen
-        search.visible = catalogVisible
-        level.visible = catalogVisible
-        maxLevel.visible = catalogVisible
-        add.visible = catalogVisible
-        remove.visible = catalogVisible
-        duplicate.visible = catalogVisible
-        backToSlots.visible = catalogVisible
-        selectionInfo.visible = catalogVisible
+        search.isVisible = catalogVisible
+        level.isVisible = catalogVisible
+        maxLevel.isVisible = catalogVisible
+        add.isVisible = catalogVisible
+        remove.isVisible = catalogVisible
+        duplicate.isVisible = catalogVisible
+        backToSlots.isVisible = catalogVisible
+        selectionInfo.isVisible = catalogVisible
         heldInfo.message = catalogText(
             (if (held.isEmpty) "Hold an item to enchant" else held.hoverName.string) + " · " +
                 (if (enchantments.keySet().isEmpty()) "no enchantments" else "${enchantments.keySet().size} enchantment(s)"))
@@ -236,9 +236,9 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         list.layout()
     }
 
-    override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(g: GuiGraphicsExtractor) {
         menuBegin(g)
-        super.extractRenderState(g, mouseX, mouseY, delta)
+        super.extractRenderState(g)
         g.themeText(font, title.string, 12, 12, -1)
         val held = minecraft.player?.mainHandItem ?: ItemStack.EMPTY
         val panelWidth = minOf(760, (width - 24).coerceAtLeast(1)).coerceAtLeast(580)
@@ -273,15 +273,17 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
             isMouseOver(event.x(), event.y()) && super.mouseClicked(event, doubleClick)
         override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean =
             isMouseOver(mouseX, mouseY) && super.mouseScrolled(mouseX, mouseY, horizontal, vertical)
-        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun extractWidgetRenderState(g: GuiGraphicsExtractor) {
+            val mouseX = g.mouseX()
+            val mouseY = g.mouseY()
             layout()
             g.enableScissor(x, y, right, bottom)
             val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
             rows.filter { it.bottom > y && it.y < bottom }.forEach {
-                it.extractRenderState(g, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
+                if (inside) it.extractRenderState(g) else g.extractWithoutMouse { it.extractRenderState(g) }
             }
             g.disableScissor()
-            extractScrollbar(g, mouseX, mouseY)
+            extractScrollbar(g)
         }
         override fun updateWidgetNarration(output: NarrationElementOutput) {
             (focused as? AbstractWidget)?.updateNarration(output) ?: defaultButtonNarrationText(output)

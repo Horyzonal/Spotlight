@@ -180,10 +180,10 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
         }
         return super.keyPressed(event)
     }
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.themeText(font, catalogText("Theme editor · Name"), left, 14, SpotlightTheme.color(0xFFF2F5FC))
         graphics.themeText(font, catalogClip(font, validation ?: notice, panelWidth), left, height - 50, SpotlightTheme.color(if (validation != null || failed) 0xFFFFB4A9 else 0xFF9DADC3))
         menuEnd(graphics)
@@ -241,7 +241,7 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
             isMouseOver(event.x(), event.y()) && super.mouseClicked(event, doubleClick)
         override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean =
             isMouseOver(mouseX, mouseY) && super.mouseScrolled(mouseX, mouseY, horizontal, vertical)
-        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
             graphics.enableScissor(x, y, right, bottom)
             keys.forEachIndexed { index, key ->
                 val top = y + index * 46 - scrollAmount().toInt()
@@ -254,9 +254,9 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
                     color?.let { graphics.fill(x + field.width + 4, top + 20, x + field.width + 18, top + 32, it) }
                 }
             }
-            children().forEach { it.extractRenderState(graphics, mouseX, mouseY, delta) }
+            children().forEach { it.extractRenderState(graphics) }
             graphics.disableScissor()
-            extractScrollbar(graphics, mouseX, mouseY)
+            extractScrollbar(graphics)
         }
         override fun updateWidgetNarration(output: NarrationElementOutput) { children().firstOrNull { it.isFocused }?.updateNarration(output) }
     }

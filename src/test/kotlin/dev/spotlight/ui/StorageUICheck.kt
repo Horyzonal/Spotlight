@@ -8,11 +8,12 @@ import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 
 object StorageUICheck {
-    @JvmStatic fun main(args: Array<String>) {
+    @JvmStatic fun main(args: Array<String>) = HeadlessInputClient().use {
+        check(net.minecraft.client.Minecraft.getInstance().lastInputType == net.minecraft.client.InputType.MOUSE)
         check(InputConstants.MOUSE_BUTTON_LEFT == 1)
         check(InputConstants.MOUSE_BUTTON_RIGHT == 3)
         fun mouse(button: Int, x: Double = 12.0, y: Double = 32.0) = MouseButtonEvent(x, y, MouseButtonInfo(button, 0))
-        fun key(code: Int) = KeyEvent(code, code, 0)
+        fun key(code: Int) = KeyEvent(code, code, 0, false)
         val saved = listOf("1:4 Tools" to net.minecraft.nbt.CompoundTag().apply { putString("id", "minecraft:diamond_sword") },
             "2:8 Blocks" to net.minecraft.nbt.CompoundTag().apply { putString("id", "minecraft:stone") })
         fun name(raw: net.minecraft.nbt.CompoundTag) = if (raw.getStringOr("id", "").endsWith("sword")) "Diamond Sword" else "Stone"
@@ -40,7 +41,7 @@ object StorageUICheck {
         check(!slot.mouseClicked(mouse(InputConstants.MOUSE_BUTTON_LEFT), false))
         check(!slot.keyPressed(key(InputConstants.KEY_RETURN)))
         slot.active = true
-        slot.visible = false
+        net.minecraft.client.gui.components.AbstractWidget::class.java.getDeclaredField("visible").apply { isAccessible = true }.setBoolean(slot, false)
         check(!slot.mouseClicked(mouse(InputConstants.MOUSE_BUTTON_LEFT), false))
         check(!slot.keyPressed(key(InputConstants.KEY_RETURN)))
         check(activations == 4)

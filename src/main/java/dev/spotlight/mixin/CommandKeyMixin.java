@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 @Mixin(Gui.class)
 public abstract class CommandKeyMixin {
     
-    @Redirect(method = "handleKeybinds", at = @At(value = "INVOKE",
+    @Redirect(method = "handleKeybinds()V", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/gui/Gui;openChatScreen(Lnet/minecraft/client/gui/components/ChatComponent$ChatMethod;)V",
         ordinal = 1), require = 1, allow = 1)
     private void spotlight$commandKey(Gui gui, ChatMethod method) {
