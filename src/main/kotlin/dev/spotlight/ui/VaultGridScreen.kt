@@ -183,9 +183,11 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
         }
         super.onClose()
     }
-    override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(g: GuiGraphicsExtractor) {
+        val mouseX = g.mouseX()
+        val mouseY = g.mouseY()
         menuBegin(g)
-        super.extractRenderState(g, mouseX, mouseY, delta)
+        super.extractRenderState(g)
         val revision = runCatching { ClientItemStorage.revision() }.getOrNull() ?: return menuEnd(g)
         if (revision != cursorRevision) {
             cursorRevision = revision

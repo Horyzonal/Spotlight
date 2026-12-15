@@ -148,7 +148,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
 
     private fun updateEncryptionButton() {
         if (!::encryptButton.isInitialized) return
-        encryptButton.visible = selected != null
+        encryptButton.isVisible = selected != null
         val mode = selected?.let(ChatHistory::encryptionMode)
         encryptButton.message = catalogText(when (mode) {
             null -> "Encrypted: off"
@@ -250,7 +250,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
             val name = (if (emojiOffset + index == emojiSelected) "• " else "") + entry.title
             emojiCells += addRenderableWidget(object : Button(x, y, emojiCellWidth - 4, 36,
                 catalogText("${entry.title} ${entry.detail}"), OnPress { insertEmoji(entry.id) }, CreateNarration { it.get() }) {
-                override fun extractContents(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+                override fun extractContents(graphics: GuiGraphicsExtractor) {
                     val pose = graphics.pose()
                     pose.pushMatrix()
                     pose.translate(x + this.width / 2f, y + 3f)
@@ -309,7 +309,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         layoutWidth = contentWidth
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xC0101722))
         menuBegin(graphics)
         graphics.fill(left, top, left + panelWidth, top + panelHeight, SpotlightTheme.color(0xFF202630))
@@ -346,7 +346,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
             graphics.themeText(font, catalogText("Emoji catalog · Enter Insert · Esc Close"), emojiPopupLeft + 12, emojiPopupTop + emojiPopupHeight - 28,
                 SpotlightTheme.color(0xFF9DADC3))
         }
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         menuEnd(graphics)
     }
 
@@ -498,7 +498,7 @@ private class CreateChatScreen(
         return super.keyPressed(event)
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
         graphics.themeText(font, catalogText("Create chat · choose an online player"), left, 20, SpotlightTheme.color(0xFFF2F5FC))
@@ -506,7 +506,7 @@ private class CreateChatScreen(
             left + panelWidth / 2, 86, SpotlightTheme.color(0xFF9DADC3))
         graphics.themeText(font, catalogText("${matches().size} players · page ${page + 1}"), left, height - 94,
             SpotlightTheme.color(0xFF9DADC3))
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         catalogHints(graphics, font, width, height, "Enter First match · Tab Next · Esc Back")
         menuEnd(graphics)
     }

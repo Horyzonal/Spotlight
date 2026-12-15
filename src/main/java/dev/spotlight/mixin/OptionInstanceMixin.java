@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(OptionInstance.class)
 abstract class OptionInstanceMixin {
-    @Inject(method = "get", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "get()Ljava/lang/Object;", at = @At("HEAD"), cancellable = true)
     private void spotlight$get(CallbackInfoReturnable<Object> callback) {
         Object value = ExtendedOptions.value((OptionInstance<?>)(Object)this);
         if (value != null) callback.setReturnValue(value);

@@ -91,7 +91,7 @@ class EmojiScreen(private val parent: Screen?, private val onSelect: ((String) -
             val name = (if (offset + index == selected) "• " else "") + entry.title
             cells += addRenderableWidget(object : Button(x, y, cellWidth - 4, 36,
                 catalogText("${entry.title} ${entry.detail}"), OnPress { copy(entry.id) }, CreateNarration { it.get() }) {
-                override fun extractContents(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+                override fun extractContents(graphics: GuiGraphicsExtractor) {
                     val pose = graphics.pose()
                     pose.pushMatrix()
                     pose.translate(x + this.width / 2f, y + 3f)
@@ -149,11 +149,11 @@ class EmojiScreen(private val parent: Screen?, private val onSelect: ((String) -
 
     override fun onClose() { minecraft.gui.setScreen(parent) }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         menuBegin(graphics)
         graphics.fill(left, top, left + panelWidth, top + panelHeight, SpotlightTheme.color(0xFF161D29))
         graphics.outline(left, top, panelWidth, panelHeight, SpotlightTheme.color(0xFF415877))
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         if (results.isEmpty()) graphics.themeText(font, catalogText("No matching emoji"), left + 12, top + 52, SpotlightTheme.color(0xFF9DADC3))
         graphics.themeCenteredText(font, catalogText("↑↓←→ Select · Enter Copy · Scroll Browse"), width / 2, top + panelHeight - 48, SpotlightTheme.color(0xFF9DADC3))
         menuEnd(graphics)

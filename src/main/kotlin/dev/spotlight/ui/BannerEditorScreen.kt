@@ -95,7 +95,7 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             } else {
                 entries.forEach { entry ->
                     val preview = object : AbstractWidget(0, 0, 28, 36, catalogText("History preview")) {
-                        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+                        override fun extractWidgetRenderState(g: GuiGraphicsExtractor) {
                             g.enableScissor(x, y - 6, right, bottom)
                             g.bannerPattern(flag, entry.base, BannerPatternLayers(entry.layers), x + 2, y + 6, x + 26, y + 34)
                             g.disableScissor()
@@ -122,9 +122,9 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
                     object : AbstractWidget(0, 0, 20, 20, stack.hoverName) {
                         init { setTooltip(Tooltip.create(stack.hoverName)) }
                         override fun onClick(event: MouseButtonEvent, doubleClick: Boolean) { import(stack) }
-                        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+                        override fun extractWidgetRenderState(g: GuiGraphicsExtractor) {
                             g.item(stack, x + 2, y + 2)
-                            if (isHoveredOrFocused) g.outline(x, y, width, height, SpotlightTheme.color(0xFFF2F5FC))
+                            if (isHighlighted) g.outline(x, y, width, height, SpotlightTheme.color(0xFFF2F5FC))
                         }
                         override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
                     }
@@ -139,7 +139,7 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             }
         }
         val preview = object : AbstractWidget(0, 0, 100, 120, catalogText("Current banner draft")) {
-            override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+            override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
                 graphics.enableScissor(x, y - 8, right, bottom)
                 graphics.themeText(font, catalogClip(font, "Draft", width), x + 4, y + 2, SpotlightTheme.color(0xFFF2F5FC))
                 val bw = minOf(48, (width - 8).coerceAtLeast(0), ((height - 16) / 2).coerceAtLeast(0))
@@ -241,10 +241,10 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         if (focusLayersPending) { focusLayersPending = false; form.setFocused(layerList); layerList.focusSelected() }
         refresh()
     }
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.themeText(font, catalogClip(font, failure ?: title.string, (width - 24).coerceAtLeast(1)), 12, 12, SpotlightTheme.color(0xFFF2F5FC))
         menuEnd(graphics)
     }
@@ -261,11 +261,13 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             layout()
             return event.button() == 1 && isMouseOver(event.x(), event.y()) && super.mouseClicked(event, doubleClick)
         }
-        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun extractWidgetRenderState(g: GuiGraphicsExtractor) {
+            val mouseX = g.mouseX()
+            val mouseY = g.mouseY()
             layout()
             g.enableScissor(x, y, right, bottom)
             val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
-            icons.filter { it.right > x && it.x < right }.forEach { it.extractRenderState(g, if (inside) mouseX else -1, if (inside) mouseY else -1, delta) }
+            icons.filter { it.right > x && it.x < right }.forEach { if (inside) it.extractRenderState(g) else g.extractWithoutMouse { it.extractRenderState(g) } }
             g.disableScissor()
         }
         override fun updateWidgetNarration(output: NarrationElementOutput) {
@@ -307,11 +309,11 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             layoutSwatches()
             return event.button() == 1 && isMouseOver(event.x(), event.y()) && super.mouseClicked(event, doubleClick)
         }
-        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
             layoutSwatches()
             graphics.enableScissor(x, y, right, bottom)
             graphics.themeText(font, message.string.substringBefore(';'), x, y + 1, SpotlightTheme.color(0xFFF2F5FC))
-            swatches.forEach { it.extractRenderState(graphics, mouseX, mouseY, delta) }
+            swatches.forEach { it.extractRenderState(graphics) }
             graphics.disableScissor()
         }
         override fun updateWidgetNarration(output: NarrationElementOutput) {
@@ -325,9 +327,9 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
                 confirm(color)
                 return true
             }
-            override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+            override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
                 graphics.item(stack, x + 1, y + 1)
-                if (current() == color || isHoveredOrFocused) graphics.outline(x, y, width, height,
+                if (current() == color || isHighlighted) graphics.outline(x, y, width, height,
                     SpotlightTheme.color(if (current() == color) 0xFF81B8FF else 0xFFF2F5FC))
             }
             override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
@@ -376,14 +378,16 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             if (layerList.isMouseOver(mouseX, mouseY) && layerList.mouseScrolled(mouseX, mouseY, horizontal, vertical)) return true
             return super.mouseScrolled(mouseX, mouseY, horizontal, vertical)
         }
-        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
+            val mouseX = graphics.mouseX()
+            val mouseY = graphics.mouseY()
             graphics.enableScissor(x, y - 10, right, bottom)
             val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
             children().filter { it.bottom > y - 10 && it.y < bottom }.forEach {
-                it.extractRenderState(graphics, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
+                if (inside) it.extractRenderState(graphics) else graphics.extractWithoutMouse { it.extractRenderState(graphics) }
             }
             graphics.disableScissor()
-            extractScrollbar(graphics, mouseX, mouseY)
+            extractScrollbar(graphics)
         }
         override fun updateWidgetNarration(output: NarrationElementOutput) { (focused as? AbstractWidget)?.updateNarration(output) }
     }

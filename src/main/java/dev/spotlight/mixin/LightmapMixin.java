@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.Slice;
 
 @Mixin(LightmapRenderStateExtractor.class)
 abstract class LightmapMixin {
-    @Redirect(method = "extract", slice = @Slice(from = @At(value = "INVOKE", target = "Lnet/minecraft/client/Options;gamma()Lnet/minecraft/client/OptionInstance;")),
+    @Redirect(method = "extract(Lnet/minecraft/client/renderer/state/LightmapRenderState;F)V", slice = @Slice(from = @At(value = "INVOKE", target = "Lnet/minecraft/client/Options;gamma()Lnet/minecraft/client/OptionInstance;")),
         at = @At(value = "INVOKE", target = "Ljava/lang/Math;max(FF)F", ordinal = 0), require = 1, allow = 1)
     private float spotlight$gamma(float minimum, float brightness) {
         return ExtendedOptions.gammaActive() ? brightness : Math.max(minimum, brightness);

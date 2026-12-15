@@ -19,7 +19,7 @@ internal class NowPlayingWidget(font: Font, x: Int, y: Int, width: Int, onPress:
     private var ticks = 0
 
     init {
-        button.visible = width > 0
+        button.isVisible = width > 0
         refresh(font)
     }
 
@@ -32,8 +32,8 @@ internal class NowPlayingWidget(font: Font, x: Int, y: Int, width: Int, onPress:
 
     private fun refresh(font: Font) {
         val song = CurrentMusic.snapshot()
-        button.visible = song != null && button.width > 0
-        button.active = button.visible
+        button.isVisible = song != null && button.width > 0
+        button.active = button.isVisible
         if (song == null) {
             button.setTooltip(null)
             return

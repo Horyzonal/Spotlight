@@ -53,9 +53,9 @@ object PaletteShortcutsCheck {
         check(slashCommandName("/") == null)
         check(slashCommandName("give") == null)
 
-        for (modifier in listOf(1024, 2048)) check(primaryModifier(KeyEvent(0, 0, modifier)) == macShortcuts)
-        for (modifier in listOf(64, 128)) check(primaryModifier(KeyEvent(0, 0, modifier)) != macShortcuts)
-        check(!primaryModifier(KeyEvent(0, 0, 0)))
+        for (modifier in listOf(1024, 2048)) check(primaryModifier(KeyEvent(0, 0, modifier, false)) == macShortcuts)
+        for (modifier in listOf(64, 128)) check(primaryModifier(KeyEvent(0, 0, modifier, false)) != macShortcuts)
+        check(!primaryModifier(KeyEvent(0, 0, 0, false)))
         checkMacroLocationSelection()
         CommandHistoryCheck.run()
         println("Palette shortcut and history checks passed")

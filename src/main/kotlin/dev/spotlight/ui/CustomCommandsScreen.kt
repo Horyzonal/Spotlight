@@ -140,10 +140,10 @@ class CustomCommandsScreen(private val parent: Screen?) : Screen(catalogText("Cu
 
     override fun onClose() { minecraft.gui.setScreen(parent) }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.themeText(font, catalogText("Custom Commands · config/spotlight/commands"), left, 20, SpotlightTheme.color(0xFFF2F5FC))
         if (results.isEmpty()) graphics.themeText(font, catalogText("No bundles. Drop .json files in config/spotlight/commands/ — they hot-reload."), left, 76, SpotlightTheme.color(0xFF9DADC3))
         chosen()?.let { bundle ->

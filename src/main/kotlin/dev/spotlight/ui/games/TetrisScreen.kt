@@ -53,10 +53,10 @@ class TetrisScreen(private val parent: Screen?) : Screen(catalogText("Tetris")) 
         return true
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.enableScissor(0, 0, width.coerceAtLeast(1), (height - 32).coerceAtLeast(1))
         val status = when { game.gameOver -> "Game over · $restartLabel"; game.paused -> "Paused · $pauseLabel"; else -> "Playing · $pauseLabel" }
         val headerText = "Tetris · Score: ${game.score} · Lines: ${game.lines} · Level: ${game.level}\nNext: ${game.nextPiece} · $status"

@@ -140,10 +140,10 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
         }
         return super.mouseScrolled(mouseX, mouseY, horizontal, vertical)
     }
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.themeText(font, title, left, 12, SpotlightTheme.color(0xFFF2F5FC))
         rows.forEachIndexed { index, row ->
             results.getOrNull(offset + index)?.let { entry ->

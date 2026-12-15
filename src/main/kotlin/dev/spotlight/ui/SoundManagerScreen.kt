@@ -60,7 +60,9 @@ internal class SoundMenuList(
             setSelected(this)
             return true
         }
-        override fun extractContent(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, hovered: Boolean, delta: Float) {
+        override fun extractContent(graphics: GuiGraphicsExtractor, hovered: Boolean) {
+            val mouseX = graphics.mouseX()
+            val mouseY = graphics.mouseY()
             graphics.themeText(textFont, catalogClip(textFont, label, contentWidth), contentX, contentY + 3, foreground)
             if (hovered) graphics.setTooltipForNextFrame(catalogText(label), mouseX, mouseY)
         }
@@ -117,8 +119,8 @@ class SoundManagerScreen(private val parent: Screen?) : Screen(catalogText("Soun
         pitch = addRenderableWidget(SpotlightEditBox(font, left + half, bottom - 62, fieldWidth, 20, catalogText("Pitch (0.5–2)")))
         pitch.value = pitchText
         pitch.setResponder { pitchText = it }
-        volume.visible = manual
-        pitch.visible = manual
+        volume.isVisible = manual
+        pitch.isVisible = manual
         val third = panelWidth / 3
         addRenderableWidget(catalogButton(if (manual) "Play (Enter)" else "Stop selected ($primaryModifierLabel+S)", left, bottom - 22, third) { act() })
         addRenderableWidget(catalogButton("Stop all…", left + third, bottom - 22, third) {
@@ -173,10 +175,10 @@ class SoundManagerScreen(private val parent: Screen?) : Screen(catalogText("Soun
         return super.keyPressed(event)
     }
     override fun onClose() { minecraft.gui.setScreen(parent) }
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, background)
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         if (manual) {
             graphics.themeText(font, catalogClip(font, "Volume 0–1", panelWidth / 2), left, bottom - 74, foreground)
             graphics.themeText(font, catalogClip(font, "Pitch 0.5–2", panelWidth / 2), left + panelWidth / 2, bottom - 74, foreground)

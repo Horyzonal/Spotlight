@@ -48,7 +48,7 @@ internal class CommandMenuScreen(
             val narration = listOf(action.group, action.label, action.shortcut).filter { it.isNotEmpty() }.joinToString(". ")
             val button = object : Button(left + 4, top + 17 + index * 22, (menuWidth - 8).coerceAtLeast(1), 20,
                 Component.literal(narration), OnPress { choose(row.actionIndex) }, CreateNarration { it.get() }) {
-                override fun extractContents(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+                override fun extractContents(graphics: GuiGraphicsExtractor) {
                     val highlighted = active && (isHovered || isFocused)
                     graphics.fill(x, y, right, bottom, SpotlightTheme.color(when {
                         !active -> 0xFF19202B
@@ -105,11 +105,11 @@ internal class CommandMenuScreen(
         return true
     }
 
-    override fun extractBackground(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractBackground(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0x99060A12))
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         menuBegin(graphics)
         graphics.fill(left, top, left + menuWidth, top + menuHeight, SpotlightTheme.color(0xFA101722))
         graphics.outline(left, top, menuWidth, menuHeight, SpotlightTheme.color(0xFF415877))
@@ -119,7 +119,7 @@ internal class CommandMenuScreen(
             if (row.actionIndex < 0) graphics.themeText(font, row.heading, left + 10, top + 23 + index * 22,
                 SpotlightTheme.color(0xFF9DADC3))
         }
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.themeText(font, "↑↓ / Tab Navigate · Enter Run · Esc Back", left + 5, top + menuHeight - 12, SpotlightTheme.color(0xFF9DADC3))
         graphics.disableScissor()
         menuEnd(graphics)

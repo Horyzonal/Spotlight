@@ -135,10 +135,10 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, private v
         return super.mouseReleased(event)
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         val ink = SpotlightTheme.color(0xFFF2F5FC)
         graphics.themeText(font, title, left, 10, ink)
         graphics.themeText(font, catalogText("Hex RGB"), left, fieldY - 11, ink)
@@ -179,7 +179,7 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, private v
             return true
         }
 
-        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
             val opaque = 0xFF000000.toInt()
             if (isHue) {
                 for (row in 0 until height) graphics.fill(x, y + row, right, y + row + 1,

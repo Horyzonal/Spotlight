@@ -109,8 +109,8 @@ internal class TrackSoundInstance(file: Identifier) : AbstractSoundInstance(
         relative = true
         attenuation = SoundInstance.Attenuation.NONE
         sound = Sound(file, ConstantFloat.of(1f), ConstantFloat.of(1f), 1, Sound.Type.FILE, true, false, 16)
-        soundEvent = WeighedSoundEvents(file, null).also { it.addSound(requireNotNull(sound)) }
+        soundEvent = WeighedSoundEvents(null).also { it.addSound(requireNotNull(sound)) }
     }
 
-    override fun getOrResolve(manager: SoundManager): WeighedSoundEvents = requireNotNull(soundEvent)
+    override fun resolveAndSelectSound(manager: SoundManager): Boolean = true
 }

@@ -74,7 +74,7 @@ class VisualPingScreen(private val parent: Screen?) : Screen(catalogText("Visual
 
     override fun onClose() { minecraft.gui.setScreen(parent) }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         val foreground = SpotlightTheme.color(0xFFF2F5FC)
         val muted = SpotlightTheme.color(0xFF9DADC3)
         val accent = SpotlightTheme.color(0xFF81B8FF)
@@ -125,7 +125,7 @@ class VisualPingScreen(private val parent: Screen?) : Screen(catalogText("Visual
         }
         val trips = if (lastLatency >= 0) "Round trips: $roundTrips · Last: $lastLatency ms" else "Round trips: $roundTrips"
         graphics.themeCenteredText(font, catalogText(trips), width / 2, top + 182, muted)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         menuEnd(graphics)
     }
 

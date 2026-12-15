@@ -6,14 +6,15 @@ import com.mojang.brigadier.arguments.ArgumentType
 import com.mojang.brigadier.tree.ArgumentCommandNode
 import com.mojang.brigadier.tree.LiteralCommandNode
 import net.minecraft.client.Minecraft
-import net.minecraft.client.multiplayer.ClientSuggestionProvider
+import net.minecraft.commands.suggestions.SuggestionContext
 import net.minecraft.commands.arguments.*
 import net.minecraft.commands.arguments.blocks.BlockPredicateArgument
 import net.minecraft.commands.arguments.blocks.BlockStateArgument
 import net.minecraft.commands.arguments.item.ItemArgument
 import net.minecraft.commands.arguments.item.ItemPredicateArgument
-import net.minecraft.commands.synchronization.ArgumentTypeInfos
-import net.minecraft.commands.synchronization.SuggestionProviders
+import net.minecraft.commands.suggestions.CustomSuggestion
+import net.minecraft.core.registries.BuiltInRegistries
+import com.mojang.serialization.JsonOps
 import net.minecraft.world.Difficulty
 
 
@@ -31,8 +32,8 @@ object CommandSuggestions {
     fun expandAlias(text: String, cursor: Int): Pair<String, Int>? {
         val client = Minecraft.getInstance()
         val connection = client.connection ?: return null
-        return expandCommandAlias(connection.commands, connection.suggestionsProvider, text, cursor) { type, selector ->
-            when (type) {
+        return expandCommandAlias(connection.commandDispatcher(), connection.suggestionsProvider, text, cursor) { type, selector ->
+            when (val type = commandArgument(type)) {
                 is EntityArgument -> selector
                 is GameProfileArgument -> if (selector == "@s") client.player?.gameProfile?.name else null
                 else -> null
@@ -43,7 +44,7 @@ object CommandSuggestions {
 
     fun argumentHint(text: String): String? {
         val connection = Minecraft.getInstance().connection ?: return null
-        return commandArgumentHint(connection.commands, connection.suggestionsProvider, text)
+        return commandArgumentHint(connection.commandDispatcher(), connection.suggestionsProvider, text)
     }
 
 
@@ -53,8 +54,8 @@ object CommandSuggestions {
     fun completeOnSpace(text: String, cursor: Int, candidates: List<CommandSuggestion> = emptyList()): Pair<String, Int>? {
         expandAlias(text, cursor)?.let { return it }
         val connection = Minecraft.getInstance().connection ?: return null
-        return completeCommandOnSpace(connection.commands, connection.suggestionsProvider, text, cursor, candidates) { query ->
-            localSuggestions(connection.commands, connection.suggestionsProvider, query).ranked
+        return completeCommandOnSpace(connection.commandDispatcher(), connection.suggestionsProvider, text, cursor, candidates) { query ->
+            localSuggestions(connection.commandDispatcher(), connection.suggestionsProvider, query).ranked
         }
     }
 
@@ -65,13 +66,13 @@ object CommandSuggestions {
     )
 
     private fun localSuggestions(
-        dispatcher: com.mojang.brigadier.CommandDispatcher<ClientSuggestionProvider>,
-        source: ClientSuggestionProvider, text: String
+        dispatcher: com.mojang.brigadier.CommandDispatcher<SuggestionContext>,
+        source: SuggestionContext, text: String
     ): LocalSuggestions {
         val start = commandTokenStart(text)
         val query = text.substring(start)
         val children = commandSuggestionChildren(dispatcher, source, text, start)
-        val literals = children.filterIsInstance<LiteralCommandNode<ClientSuggestionProvider>>().map { it.literal }
+        val literals = children.filterIsInstance<LiteralCommandNode<SuggestionContext>>().map { it.literal }
         val local = mutableListOf<CommandSuggestion>()
         val knownRows = mutableMapOf<String, CommandSuggestion>()
         var inferredKind: SelectionKind? = null
@@ -90,25 +91,25 @@ object CommandSuggestions {
                 knownRows[row.value] = row
                 continue
             }
-            if (node !is ArgumentCommandNode<ClientSuggestionProvider, *>) continue
-            val type = node.type
-            val metadata = argumentMetadata(type)
+            if (node !is ArgumentCommandNode<SuggestionContext, *>) continue
+            val type = commandArgument(node.type)
+            val metadata = argumentMetadata(node.type)
             val registryId = commandRegistryId(metadata)
             val path = dispatcher.getPath(node).toList()
             val kind = if (path.dropLast(1).lastOrNull() in setOf("ban-ip", "pardon-ip") && node.name == "target") SelectionKind.IP
-                else kind(type, registryId, node.customSuggestions?.let { SuggestionProviders.getName(it).toString() }, node.name)
+                else kind(type, registryId, node.customSuggestions?.let { BuiltInRegistries.COMMAND_SUGGESTION_TYPE.getKey(CustomSuggestion.unwrapOrThrow(it).serializable().type()).toString() }, node.name)
             if (kind != null) inferredKind = kind
             val candidates = if (registryId != null) {
                 val registry = CommandCatalog.registry(registryId)
-                val tagType = type is ResourceOrTagArgument<*> || type is ResourceOrTagKeyArgument<*> || type is ResourceSelectorArgument<*>
+                val tagType = type is ResourceOrTagArgument || type is ResourceSelectorArgument
                 if (registry != null) CommandCatalog.entries(registry, kind ?: SelectionKind.REGISTRY) +
                     (if (tagType) CommandCatalog.entries(registry, SelectionKind.TAGS, tags = true) else emptyList())
                 else kind?.let { catalog(it) }.orEmpty()
             } else when (type) {
                 is EntityArgument -> catalog(SelectionKind.PLAYERS) + catalog(SelectionKind.ENTITIES).filter {
 
-                    val playersOnly = metadata.get("type")?.asString == "players"
-                    val single = metadata.get("amount")?.asString == "single"
+                    val playersOnly = metadata.get("players_only")?.asBoolean == true
+                    val single = metadata.get("single_result")?.asBoolean == true
                     (!playersOnly || it.value != "@e") && (!single || it.value !in setOf("@a", "@e"))
                 }
                 is TimeArgument -> emptyList()
@@ -150,10 +151,10 @@ object CommandSuggestions {
         }
         if (!validCommandText(text) && text != "/") { accept(emptyList()); return }
         val connection = client.connection ?: run { accept(emptyList()); return }
-        val dispatcher = connection.commands
+        val dispatcher = connection.commandDispatcher()
         val source = connection.suggestionsProvider
         val reader = StringReader(text).also { it.cursor = 1 }
-        val parsed = dispatcher.parse(reader, source)
+        val parsed = connection.commandSuggestions().parse(reader, source)
         val local = localSuggestions(dispatcher, source, text)
                 val ranked = (NbtSuggestions.request(dispatcher, source, text) + local.ranked)
                     .distinctBy { Triple(it.start, it.end, it.value) }.take(LIMIT)
@@ -162,12 +163,12 @@ object CommandSuggestions {
 
 
 
-        val future = try { boundedCommandCompletion(dispatcher.getCompletionSuggestions(parsed)) }
+        val future = try { boundedCommandCompletion(parsed.computeSuggestions()) }
             catch (_: com.mojang.brigadier.exceptions.CommandSyntaxException) { null }
         accept(ranked)
         future?.whenComplete { suggestions, error ->
             client.execute {
-                if (error != null || suggestions == null || client.connection !== connection || connection.commands !== dispatcher) return@execute
+                if (error != null || suggestions == null || client.connection !== connection || connection.commandDispatcher() !== dispatcher) return@execute
                 val remote = suggestions.list.asSequence().take(LIMIT).map { s ->
                     val known = knownRows[s.text]
                     CommandSuggestion(s.text, known?.title ?: s.text, s.tooltip?.string ?: known?.detail.orEmpty(),
@@ -179,17 +180,13 @@ object CommandSuggestions {
         }
     }
 
-    private fun <A : ArgumentType<*>> argumentMetadata(type: A): JsonObject {
-        if (!ArgumentTypeInfos.isClassRecognized(type.javaClass)) return JsonObject()
-        val info = ArgumentTypeInfos.byClass(type)
-        return serializeMetadata(info, type)
+    private fun argumentMetadata(type: ArgumentType<*>): JsonObject {
+        val argument = (type as? SerializableArgument.BrigadierWrapper<*>)?.argument() ?: return JsonObject()
+        return SerializableArgumentTypes.CODEC.encodeStart(JsonOps.INSTANCE, argument).result().orElse(null)
+            ?.takeIf { it.isJsonObject }?.asJsonObject ?: JsonObject()
     }
 
-    private fun <A : ArgumentType<*>, T : net.minecraft.commands.synchronization.ArgumentTypeInfo.Template<A>> serializeMetadata(
-        info: net.minecraft.commands.synchronization.ArgumentTypeInfo<A, T>, type: A
-    ): JsonObject = JsonObject().also { info.serializeToJson(info.unpack(type), it) }
-
-    private fun kind(type: ArgumentType<*>, registry: String?, provider: String?, name: String): SelectionKind? {
+    private fun kind(type: Any, registry: String?, provider: String?, name: String): SelectionKind? {
         if (registry != null) return selectionRegistries.entries.firstOrNull { "minecraft:${it.value}" == registry }?.key ?: SelectionKind.REGISTRY
         return when (type) {
             is ItemArgument, is ItemPredicateArgument -> SelectionKind.ITEMS

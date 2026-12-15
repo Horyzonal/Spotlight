@@ -55,13 +55,13 @@ class ThemeImportScreen(private val parent: ThemesScreen) : Screen(catalogText("
         editor.setCharacterLimit(128 * 1024)
         editor.value = text
         editor.setValueListener { text = it; failure = null; validate() }
-        editor.visible = !fileMode
+        editor.isVisible = !fileMode
         editor.active = !fileMode
         source = addRenderableWidget(SpotlightEditBox(font, left, 106, panelWidth, 20, catalogText("Local .properties file path")))
         source.setMaxLength(4096)
         source.value = path
         source.setResponder { path = it; failure = null; validate() }
-        source.visible = fileMode
+        source.isVisible = fileMode
         source.active = fileMode
         val pasteY = if (fileMode) 132 else editor.bottom + 4
         addRenderableWidget(macroButton(if (fileMode) "Paste path" else "Paste", left, pasteY, panelWidth) { paste() })
@@ -163,10 +163,10 @@ class ThemeImportScreen(private val parent: ThemesScreen) : Screen(catalogText("
         return super.keyPressed(event)
     }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         graphics.themeText(font, title, left, 10, SpotlightTheme.color(0xFFF2F5FC))
         graphics.themeText(font, catalogClip(font, if (fileMode) "Name (optional; uses file header)" else "Name (required)", panelWidth), left, 51, SpotlightTheme.color(0xFF9DADC3))
         graphics.themeText(font, catalogClip(font, if (fileMode) "Local .properties path · no URLs" else "Theme properties · scroll to edit", panelWidth), left, 94, SpotlightTheme.color(0xFF9DADC3))

@@ -143,10 +143,10 @@ class MusicPlayerScreen(private val parent: Screen?) : Screen(catalogText("Music
         return super.keyPressed(event)
     }
     override fun onClose() { minecraft.gui.setScreen(parent) }
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, background)
         menuBegin(graphics)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         fun text(value: String, y: Int, color: Int) = graphics.themeText(font, catalogClip(font, value, panelWidth), left, y, color)
         text(current, search.y - 12, foreground)
         text("Endless skips native music gaps; keeps biome and dimension choices", bottom - 78, muted)

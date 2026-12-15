@@ -15,8 +15,12 @@ import net.minecraft.commands.arguments.GameProfileArgument
 import net.minecraft.SharedConstants
 import net.minecraft.commands.CommandBuildContext
 import net.minecraft.commands.CommandSourceStack
-import net.minecraft.commands.arguments.ResourceKeyArgument
-import net.minecraft.commands.synchronization.ArgumentTypeInfos
+import net.minecraft.commands.arguments.ResourceArgument
+import net.minecraft.commands.arguments.SerializableArgument
+import net.minecraft.commands.arguments.SerializableArgumentTypes
+import net.minecraft.commands.ParseContext
+import net.minecraft.server.permissions.PermissionSet
+import com.mojang.serialization.JsonOps
 import net.minecraft.core.registries.Registries
 import net.minecraft.data.registries.VanillaRegistries
 import net.minecraft.server.Bootstrap
@@ -50,16 +54,29 @@ object CommandSuggestionTreeCheck {
 
         SharedConstants.tryDetectVersion()
         Bootstrap.bootStrap()
-        val aliases = CommandDispatcher<Boolean>()
-        val targets = aliases.register(literal<Boolean>("target")
-            .then(argument<Boolean, net.minecraft.commands.arguments.selector.EntitySelector>("who", EntityArgument.entities())))
-        aliases.register(literal<Boolean>("redirect").redirect(targets))
-        aliases.register(literal<Boolean>("player").then(argument("who", EntityArgument.player())))
-        aliases.register(literal<Boolean>("profile").then(argument("who", GameProfileArgument.gameProfile())))
-        aliases.register(literal<Boolean>("say").then(argument("message", StringArgumentType.greedyString())))
-        aliases.register(literal<Boolean>("locked").requires { it }.redirect(targets))
-        fun expand(text: String, cursor: Int = text.length) = expandCommandAlias(aliases, false, text, cursor) { argument, selector ->
-            when (argument) {
+        val lookup = VanillaRegistries.createWorldLookup()
+        fun context(allowed: Boolean): ParseContext = java.lang.reflect.Proxy.newProxyInstance(
+            ParseContext::class.java.classLoader, arrayOf(ParseContext::class.java)
+        ) { _, method, _ ->
+            when (method.name) {
+                "holderGetters" -> lookup
+                "allowsSelectors" -> true
+                "enabledFeatures" -> FeatureFlags.DEFAULT_FLAGS
+                "permissions" -> if (allowed) PermissionSet.ALL_PERMISSIONS else PermissionSet.NO_PERMISSIONS
+                else -> error("Unexpected parse-context method: ${method.name}")
+            }
+        } as ParseContext
+        val source = context(false)
+        val aliases = CommandDispatcher<ParseContext>()
+        val targets = aliases.register(literal<ParseContext>("target")
+            .then(argument<ParseContext, net.minecraft.commands.arguments.selector.EntitySelector>("who", EntityArgument.entities())))
+        aliases.register(literal<ParseContext>("redirect").redirect(targets))
+        aliases.register(literal<ParseContext>("player").then(argument("who", EntityArgument.player())))
+        aliases.register(literal<ParseContext>("profile").then(argument("who", GameProfileArgument.gameProfile())))
+        aliases.register(literal<ParseContext>("say").then(argument("message", StringArgumentType.greedyString())))
+        aliases.register(literal<ParseContext>("locked").requires { it.permissions() === PermissionSet.ALL_PERMISSIONS }.redirect(targets))
+        fun expand(text: String, cursor: Int = text.length) = expandCommandAlias(aliases, source, text, cursor) { argument, selector ->
+            when (commandArgument(argument)) {
                 is EntityArgument -> selector
                 is GameProfileArgument -> if (selector == "@s") "LocalPlayer" else null
                 else -> null
@@ -89,23 +106,22 @@ object CommandSuggestionTreeCheck {
         check(expand("/target me trailing", 11) == null)
         check(expand("/target me ", -1) == null)
         check(expand("/target me ", 100) == null)
-        val completion = CommandDispatcher<Boolean>()
-        completion.register(literal<Boolean>("tp").then(argument("who", StringArgumentType.word())))
-        completion.register(literal<Boolean>("target").then(argument("who", EntityArgument.player())))
-        completion.register(literal<Boolean>("profile").then(argument("who", GameProfileArgument.gameProfile())))
-        completion.register(literal<Boolean>("say").then(argument("message", StringArgumentType.greedyString())))
-        completion.register(literal<Boolean>("quote").then(argument("message", StringArgumentType.string())))
-        completion.register(literal<Boolean>("message").then(argument("message", net.minecraft.commands.arguments.MessageArgument.message())))
-        completion.register(literal<Boolean>("component").then(argument("value", net.minecraft.commands.arguments.ComponentArgument.textComponent(
-            CommandBuildContext.simple(VanillaRegistries.createWorldLookup(), FeatureFlags.DEFAULT_FLAGS)))))
-        completion.register(literal<Boolean>("mode").then(literal<Boolean>("creative")))
-        completion.register(literal<Boolean>("bool").then(argument("value", BoolArgumentType.bool())))
-        completion.register(literal<Boolean>("number").then(argument("value", IntegerArgumentType.integer())))
-        completion.register(literal<Boolean>("locked").requires { it }.then(argument("who", StringArgumentType.word())))
+        val completion = CommandDispatcher<ParseContext>()
+        completion.register(literal<ParseContext>("tp").then(argument("who", StringArgumentType.word())))
+        completion.register(literal<ParseContext>("target").then(argument("who", EntityArgument.player())))
+        completion.register(literal<ParseContext>("profile").then(argument("who", GameProfileArgument.gameProfile())))
+        completion.register(literal<ParseContext>("say").then(argument("message", StringArgumentType.greedyString())))
+        completion.register(literal<ParseContext>("quote").then(argument("message", StringArgumentType.string())))
+        completion.register(literal<ParseContext>("message").then(argument("message", net.minecraft.commands.arguments.MessageArgument.message())))
+        completion.register(literal<ParseContext>("component").then(argument("value", net.minecraft.commands.arguments.ComponentArgument.textComponent())))
+        completion.register(literal<ParseContext>("mode").then(literal<ParseContext>("creative")))
+        completion.register(literal<ParseContext>("bool").then(argument("value", BoolArgumentType.bool())))
+        completion.register(literal<ParseContext>("number").then(argument("value", IntegerArgumentType.integer())))
+        completion.register(literal<ParseContext>("locked").requires { it.permissions() === PermissionSet.ALL_PERMISSIONS }.then(argument("who", StringArgumentType.word())))
         fun complete(text: String, value: String = "Player778", cursor: Int = text.length): Pair<String, Int>? {
             val end = cursor - 1
             val start = commandTokenStart(text.substring(0, end))
-            return completeCommandOnSpace(completion, false, text, cursor,
+            return completeCommandOnSpace(completion, source, text, cursor,
                 listOf(CommandSuggestion(value, value, start = start, end = end)))
         }
         check(complete("/tp Pl ") == "/tp Player778 " to 14)
@@ -127,16 +143,16 @@ object CommandSuggestionTreeCheck {
         check(complete("/tp zzz ") == null)
         check(complete("/tp Pl ", "Player778 extra") == null)
         check(complete("/tp Pl ", "Player778[foo]") == null)
-        check(completeCommandOnSpace(completion, false, "/tp Pl ", 7,
+        check(completeCommandOnSpace(completion, source, "/tp Pl ", 7,
             listOf(CommandSuggestion("Player778", "Player778", start = 4, end = 5))) == null)
-        check(completeCommandOnSpace(completion, false, "/tp Pl ", 7,
+        check(completeCommandOnSpace(completion, source, "/tp Pl ", 7,
             listOf(CommandSuggestion("Player778", "Player778", start = 0, end = 0))) == null)
-        check(completeCommandOnSpace(completion, false, "/tp Pl ", 7) { query ->
+        check(completeCommandOnSpace(completion, source, "/tp Pl ", 7) { query ->
             check(query == "/tp Pl")
             listOf(CommandSuggestion("Player778", "Player778", start = 4, end = 6))
         }?.first == "/tp Player778 ")
         check(expand("/target m ")?.first == "/target @s ")
-        check(singleTokenCommandArgument(ResourceKeyArgument.key(Registries.RECIPE)))
+        check(singleTokenCommandArgument(ResourceArgument.resource(Registries.RECIPE)))
         check(!singleTokenCommandArgument(net.minecraft.commands.arguments.CompoundTagArgument.compoundTag()))
         check(commandArgumentHint(dispatcher, false, "/give ") == "Enter a number")
         check(commandArgumentHint(dispatcher, false, "/give nope") == "Enter a number")
@@ -150,18 +166,15 @@ object CommandSuggestionTreeCheck {
             check(commandArgumentHint(numbers, false, "/number ") == "Enter a number")
             check(commandArgumentHint(numbers, false, "/number 2 ") == null)
         }
-        val type = ResourceKeyArgument.key(Registries.RECIPE)
-        val info = ArgumentTypeInfos.byClass(type)
-        val json = JsonObject()
-        fun <A : com.mojang.brigadier.arguments.ArgumentType<*>, T : net.minecraft.commands.synchronization.ArgumentTypeInfo.Template<A>> serialize(
-            i: net.minecraft.commands.synchronization.ArgumentTypeInfo<A, T>, a: A
-        ) { i.serializeToJson(i.unpack(a), json) }
-        serialize(info, type)
-        check(commandRegistryId(json) == "minecraft:recipe")
+        val type = ResourceArgument.resource(Registries.RECIPE)
+        val serialized = SerializableArgumentTypes.CODEC.encodeStart(
+            JsonOps.INSTANCE, SerializableArgument.unwrapOrThrow(type)
+        ).getOrThrow().asJsonObject
+        check(commandRegistryId(serialized) == "minecraft:recipe")
         val rules = CommandDispatcher<CommandSourceStack>()
-        GameRuleCommand.register(rules, CommandBuildContext.simple(VanillaRegistries.createWorldLookup(), FeatureFlags.DEFAULT_FLAGS))
+        GameRuleCommand.register(rules, CommandBuildContext.simple(FeatureFlags.DEFAULT_FLAGS))
         val types = rules.root.getChild("gamerule").children.flatMap { it.children }.mapNotNull {
-            (it as? com.mojang.brigadier.tree.ArgumentCommandNode<*, *>)?.type
+            (it as? com.mojang.brigadier.tree.ArgumentCommandNode<*, *>)?.type?.let(::commandArgument)
         }
         check(types.any { it is BoolArgumentType } && types.any { it is IntegerArgumentType })
 

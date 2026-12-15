@@ -9,8 +9,9 @@ import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
-import net.minecraft.client.renderer.RenderPipelines
-import net.minecraft.client.renderer.texture.DynamicTexture
+import net.minecraft.client.gui.GuiPipeline
+import net.minecraft.client.renderer.texture.TextureResources
+import net.minecraft.client.renderer.texture.ExternalTextureProvider
 import net.minecraft.resources.Identifier
 import kotlin.math.PI
 import kotlin.math.sin
@@ -43,7 +44,7 @@ class CurrentSongScreen(private val parent: Screen?) : Screen(catalogText("Curre
         val controlsY = top + panelHeight - 72
         play = addRenderableWidget(object : Button(center - 26, controlsY, 52, 30, catalogText("Pause playback"),
             OnPress { control { CurrentMusic.togglePause() } }, CreateNarration { it.get() }) {
-            override fun extractContents(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+            override fun extractContents(graphics: GuiGraphicsExtractor) {
                 val highlighted = active && (isHovered || isFocused)
                 graphics.fill(x, y, right, bottom, SpotlightTheme.color(if (highlighted) 0xFF293F5B else 0xFF161D29))
                 graphics.outline(x, y, this.width, this.height, SpotlightTheme.color(if (highlighted) 0xFF81B8FF else 0xFF415877))
@@ -109,15 +110,17 @@ class CurrentSongScreen(private val parent: Screen?) : Screen(catalogText("Curre
             SpotlightTheme.color(0xFF81B8FF), SpotlightTheme.color(0xFFF2F5FC))
         val pixels = songArtwork(track.id.hashCode(), palette)
         val image = NativeImage(64, 64, false)
-        var texture: DynamicTexture? = null
+        var texture: TextureResources? = null
         try {
             for (y in 0 until 64) for (x in 0 until 64) image.setPixel(x, y, pixels[y * 64 + x])
-            texture = DynamicTexture({ "Spotlight generated song artwork" }, image)
-            minecraft.textureManager.register(textureId, texture)
+            texture = TextureResources.from2dImage({ "Spotlight generated song artwork" }, image)
+            minecraft.textureManager.registerProvider(textureId, ExternalTextureProvider(texture))
             hasTexture = true
         } catch (failure: Throwable) {
-            if (texture != null) texture.close() else image.close()
+            texture?.close()
             throw failure
+        } finally {
+            image.close()
         }
     }
 
@@ -145,7 +148,9 @@ class CurrentSongScreen(private val parent: Screen?) : Screen(catalogText("Curre
 
     override fun onClose() { minecraft.gui.setScreen(parent) }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
+        val mouseX = graphics.mouseX()
+        val mouseY = graphics.mouseY()
         val foreground = SpotlightTheme.color(0xFFF2F5FC)
         val muted = SpotlightTheme.color(0xFF9DADC3)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
@@ -161,7 +166,7 @@ class CurrentSongScreen(private val parent: Screen?) : Screen(catalogText("Curre
             pose.pushMatrix()
             pose.translate(cx.toFloat(), cy.toFloat())
             pose.rotate(angle)
-            graphics.blit(RenderPipelines.GUI_TEXTURED, textureId, -discSize / 2, -discSize / 2,
+            graphics.blit(GuiPipeline.TEXTURED, textureId, -discSize / 2, -discSize / 2,
                 0f, 0f, discSize, discSize, 64, 64, 64, 64)
             pose.popMatrix()
             val dx = mouseX - cx
@@ -186,7 +191,7 @@ class CurrentSongScreen(private val parent: Screen?) : Screen(catalogText("Curre
         graphics.themeCenteredText(font, catalogText(state), cx, titleY + 37, muted)
         if (mouseX in left + 12 until left + panelWidth - 12 && mouseY in titleY until titleY + 34 && song != null)
             graphics.setTooltipForNextFrame(catalogText("${song!!.title}\n${song!!.artist ?: "Unknown artist"}"), mouseX, mouseY)
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         if (status.isNotEmpty()) {
             graphics.themeCenteredText(font, catalogClip(font, status, (panelWidth - 16).coerceAtLeast(1)), cx, top + panelHeight - 12, foreground)
             if (mouseY in top + panelHeight - 14 until top + panelHeight)

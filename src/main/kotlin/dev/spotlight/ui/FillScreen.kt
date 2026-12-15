@@ -68,7 +68,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
         panelWidth = minOf(SpotlightTheme.metric("selectorWidth", 520, 160, 4096), (width - 16).coerceAtLeast(1))
         left = (width - panelWidth) / 2
         count = ((height - 218) / rowStep).coerceIn(0, 12)
-        modes = fillModes(minecraft.connection?.commands?.root?.getChild("fill")?.getChild("from")
+        modes = fillModes(minecraft.connection?.let { it.commandSuggestions().parse("", it.suggestionsProvider).parseResults().context.rootNode }?.getChild("fill")?.getChild("from")
             ?.getChild("to")?.getChild("block")?.children.orEmpty().map { it.name })
         if (mode !in modes) mode = modes.first()
         entries = Spotlight.blocks()
@@ -226,11 +226,11 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
 
     override fun onClose() { minecraft.gui.setScreen(parent) }
 
-    override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
         graphics.themeText(font, catalogText("fill · choose block and mode"), left, 12, SpotlightTheme.color(0xFFF2F5FC))
-        super.extractRenderState(graphics, mouseX, mouseY, delta)
+        super.extractRenderState(graphics)
         results.drop(offset).take(count).forEachIndexed { index, entry ->
             val stack = fillBlockIcon(entry.detail)
             if (!stack.isEmpty) graphics.item(stack, left + 3, 86 + index * rowStep)

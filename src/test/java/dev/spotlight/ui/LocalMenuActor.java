@@ -21,7 +21,7 @@ public final class LocalMenuActor extends Player {
     @Override public GameType gameMode() { return GameType.SURVIVAL; }
     @Override public void updateTutorialInventoryAction(ItemStack held, ItemStack slot, ClickAction action) {}
     public static final class TestLevel extends ServerLevel {
-        private TestLevel() { super(null, null, null, null, null, null, false, 0, null, false); }
+        private TestLevel() { super(null, null, null, null, null, null, null, false); }
         @Override public FeatureFlagSet enabledFeatures() { return FeatureFlags.VANILLA_SET; }
     }
     public static Player create() throws Exception {

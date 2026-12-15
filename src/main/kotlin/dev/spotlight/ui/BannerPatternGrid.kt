@@ -10,7 +10,7 @@ import net.minecraft.client.gui.narration.NarrationElementOutput
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.client.model.`object`.banner.BannerFlagModel
-import net.minecraft.client.renderer.RenderPipelines
+import net.minecraft.client.gui.GuiPipeline
 import net.minecraft.core.Holder
 
 import net.minecraft.resources.Identifier
@@ -100,15 +100,17 @@ internal class BannerPatternGrid(
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean =
         isMouseOver(mouseX, mouseY) && super.mouseScrolled(mouseX, mouseY, horizontal, vertical)
 
-    override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+    override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
+        val mouseX = graphics.mouseX()
+        val mouseY = graphics.mouseY()
         layoutTiles()
         graphics.enableScissor(x, y - 8, right, bottom)
         val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
         tiles.filter { it.bottom > y - 8 && it.y < bottom }.forEach {
-            it.extractRenderState(graphics, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
+            if (inside) it.extractRenderState(graphics) else graphics.extractWithoutMouse { it.extractRenderState(graphics) }
         }
         graphics.disableScissor()
-        extractScrollbar(graphics, mouseX, mouseY)
+        extractScrollbar(graphics)
     }
 
     override fun updateWidgetNarration(output: NarrationElementOutput) {
@@ -125,9 +127,9 @@ internal class BannerPatternGrid(
             add()
             return true
         }
-        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-            val state = if (selected == pattern) "pattern_selected" else if (isHoveredOrFocused) "pattern_highlighted" else "pattern"
-            graphics.blitSprite(RenderPipelines.GUI_TEXTURED, Identifier.withDefaultNamespace("container/loom/$state"), x, y, width, height)
+        override fun extractWidgetRenderState(graphics: GuiGraphicsExtractor) {
+            val state = if (selected == pattern) "pattern_selected" else if (isHighlighted) "pattern_highlighted" else "pattern"
+            graphics.blitSprite(GuiPipeline.TEXTURED, Identifier.withDefaultNamespace("container/loom/$state"), x, y, width, height)
             val bannerWidth = minOf(14, (width - 6).coerceAtLeast(0))
             if (bannerWidth > 0) graphics.bannerPattern(flag, requireNotNull(cachedBase), preview,
                 x + (width - bannerWidth) / 2, y + 6, x + (width + bannerWidth) / 2, y + 6 + bannerWidth * 2)

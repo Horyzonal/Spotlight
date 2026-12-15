@@ -20,11 +20,40 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 
+private val originalCommandArgument = BrigadierWrapperArgument::class.java.getDeclaredField("original").apply { isAccessible = true }
+
+internal fun commandArgument(type: ArgumentType<*>): Any =
+    (type as? SerializableArgument.BrigadierWrapper<*>)?.argument()?.let {
+        if (it is BrigadierWrapperArgument<*, *>) originalCommandArgument.get(it) else it
+    } ?: type
+
+private object CommandParseContext : net.minecraft.commands.CommandBox<net.minecraft.commands.ParseContext>(CommandDispatcher()) {
+    fun <T> with(source: Any?, action: () -> T): T {
+        if (source !is net.minecraft.commands.ParseContext) return action()
+        var result: T? = null
+        runWithParseContext(Runnable { result = action() }, source)
+        @Suppress("UNCHECKED_CAST")
+        return result as T
+    }
+}
+
+private var cachedCommandBox: net.minecraft.commands.SuggestionBox? = null
+private var cachedDispatcher: CommandDispatcher<net.minecraft.commands.suggestions.SuggestionContext>? = null
+
+internal fun net.minecraft.client.multiplayer.ClientPacketListener.commandDispatcher(): CommandDispatcher<net.minecraft.commands.suggestions.SuggestionContext> {
+    val box = commandSuggestions()
+    if (box !== cachedCommandBox) {
+        cachedDispatcher = CommandDispatcher(box.parse("", suggestionsProvider).parseResults().context.rootNode as com.mojang.brigadier.tree.RootCommandNode<net.minecraft.commands.suggestions.SuggestionContext>)
+        cachedCommandBox = box
+    }
+    return requireNotNull(cachedDispatcher)
+}
+
 internal fun <S> commandSuggestionChildren(
     dispatcher: CommandDispatcher<S>, source: S, text: String, start: Int
 ): List<CommandNode<S>> {
     val reader = StringReader(text.substring(0, start)).also { it.cursor = 1 }
-    val parsed = dispatcher.parse(reader, source)
+    val parsed = CommandParseContext.with(source) { dispatcher.parse(reader, source) }
     if (parsed.reader.remaining.any { it != ' ' }) return emptyList()
     val context = try { parsed.context.findSuggestionContext(start) } catch (_: IllegalStateException) { return emptyList() }
     val parent = context.parent
@@ -48,7 +77,7 @@ internal fun <S> expandCommandAlias(
     val values = children.filterIsInstance<ArgumentCommandNode<S, *>>().mapNotNull { node ->
         val value = replacement(node.type, alias) ?: return@mapNotNull null
         val reader = StringReader(value)
-        try { node.type.parse(reader) } catch (_: com.mojang.brigadier.exceptions.CommandSyntaxException) { return@mapNotNull null }
+        try { CommandParseContext.with(source) { node.type.parse(reader) } } catch (_: com.mojang.brigadier.exceptions.CommandSyntaxException) { return@mapNotNull null }
         value.takeUnless { reader.canRead() }
     }.distinct()
     val value = values.singleOrNull() ?: return null
@@ -58,11 +87,11 @@ internal fun <S> expandCommandAlias(
 }
 
 
-internal fun singleTokenCommandArgument(type: ArgumentType<*>): Boolean = when (type) {
+internal fun singleTokenCommandArgument(type: ArgumentType<*>): Boolean = when (val type = commandArgument(type)) {
     is StringArgumentType -> type.type == StringArgumentType.StringType.SINGLE_WORD
     is BoolArgumentType, is IntegerArgumentType, is LongArgumentType, is FloatArgumentType, is DoubleArgumentType,
-    is EntityArgument, is GameProfileArgument, is ResourceArgument<*>, is ResourceKeyArgument<*>,
-    is ResourceOrTagArgument<*>, is ResourceOrTagKeyArgument<*>, is ResourceSelectorArgument<*>,
+    is EntityArgument, is GameProfileArgument, is ResourceArgument,
+    is ResourceOrTagArgument, is ResourceSelectorArgument,
     is ItemArgument, is BlockStateArgument, is GameModeArgument, is DimensionArgument, is TimeArgument -> true
     else -> false
 }
@@ -70,10 +99,10 @@ internal fun singleTokenCommandArgument(type: ArgumentType<*>): Boolean = when (
 private fun plainCommandToken(value: String): Boolean = value.isNotEmpty() &&
     value.none { it.isWhitespace() || it.isISOControl() || it in "@\"'[]{}()\\" }
 
-private fun parsesCommandToken(type: ArgumentType<*>, value: String): Boolean {
+private fun parsesCommandToken(type: ArgumentType<*>, value: String, source: Any?): Boolean {
     val reader = StringReader(value)
     return try {
-        type.parse(reader)
+        CommandParseContext.with(source) { type.parse(reader) }
         !reader.canRead()
     } catch (_: com.mojang.brigadier.exceptions.CommandSyntaxException) { false }
 }
@@ -87,7 +116,7 @@ internal fun <S> completeCommandOnSpace(
     val end = cursor - 1
     val queryText = text.substring(0, end)
     val start = commandTokenStart(queryText)
-    if (start <= 1) return null 
+    if (start <= 1) return null
     val query = queryText.substring(start)
     if (!plainCommandToken(query)) return null
     val children = commandSuggestionChildren(dispatcher, source, queryText, start)
@@ -95,16 +124,16 @@ internal fun <S> completeCommandOnSpace(
     val arguments = children.filterIsInstance<ArgumentCommandNode<S, *>>().filter { singleTokenCommandArgument(it.type) }
     if (literals.any { it.literal == query }) return null
     if (arguments.any {
-        val type = it.type
+        val type = commandArgument(it.type)
         (type is IntegerArgumentType || type is LongArgumentType || type is FloatArgumentType ||
-            type is DoubleArgumentType || type is TimeArgument) && parsesCommandToken(type, query)
+            type is DoubleArgumentType || type is TimeArgument) && parsesCommandToken(it.type, query, source)
     }) return null
     if (literals.isEmpty() && arguments.isEmpty()) return null
     val rows = candidates + localCandidates(queryText)
     val value = rows.asSequence().filter {
         it.start == start && it.end == end && plainCommandToken(it.value) &&
             commandMatch(query, it.value) != Int.MAX_VALUE &&
-            (literals.any { node -> node.literal == it.value } || arguments.any { node -> parsesCommandToken(node.type, it.value) })
+            (literals.any { node -> node.literal == it.value } || arguments.any { node -> parsesCommandToken(node.type, it.value, source) })
     }.minByOrNull { commandMatch(query, it.value) }?.value ?: return null
     if (value == query) return null
     val completed = text.replaceRange(start, end, value)
@@ -115,7 +144,7 @@ internal fun <S> commandArgumentHint(dispatcher: CommandDispatcher<S>, source: S
     if (!validCommandText(text)) return null
     val children = commandSuggestionChildren(dispatcher, source, text, commandTokenStart(text))
     return if (children.any {
-        val type = (it as? ArgumentCommandNode<S, *>)?.type
+        val type = (it as? ArgumentCommandNode<S, *>)?.type?.let(::commandArgument)
         type is IntegerArgumentType || type is LongArgumentType || type is FloatArgumentType || type is DoubleArgumentType
     }) "Enter a number" else null
 }
