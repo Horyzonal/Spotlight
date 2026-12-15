@@ -9,11 +9,17 @@ object CommandSuggestionTextCheck {
         check(commandTokenStart("/give @s minecraft:stone[custom_name={text:'A B'}] ") == 51)
         check(commandTokenStart("/give @s ") == 9)
         check(commandTokenStart("/") == 1)
-        check(validatedSlash("/time query daytime   ") == "time query daytime")
-        check(validatedSlash("/say hi\u00a0 ") == "say hi\u00a0")
+        for (payload in listOf(
+            "time query daytime   ", "say A  B", "say  A   B  ", "say hi\u00a0 ",
+            "say don't  collapse  spaces  ", "say 'A  B'  C  ",
+            "tellraw @a {\"text\":\"A  B\",  \"extra\":[{\"text\":\"don't  trim\"}]}  "
+        )) {
+            check(validatedSlash("/$payload") == payload) { "Changed command payload: $payload" }
+        }
         check(validatedSlash("/" + "x".repeat(32767)).length == 32767)
-        for (text in listOf("/say hi\r ", "/say hi\n ", "/say hi\r\n", "/say hi\t ", "/say hi\u007f ",
-            "/" + "x".repeat(32768), "/" + " ".repeat(32768), "/ ", "//say hi")) {
+        for (text in listOf("", "/", "say hi", "/say hi\r ", "/say hi\n ", "/say hi\r\n", "/say hi\t ",
+            "/say\u0000hi", "/say hi\u007f ", "/say hi\u0085",
+            "/" + "x".repeat(32768), "/" + " ".repeat(32768), "/ ", "/   ", "//say hi", "///say hi")) {
             check(runCatching { validatedSlash(text) }.isFailure) { "Accepted invalid raw command" }
         }
         for ((alias, selector) in listOf("me" to "@s", "m" to "@s", "ME" to "@s", "M" to "@s",

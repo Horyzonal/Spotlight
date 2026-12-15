@@ -26,7 +26,7 @@ object CommandSuggestions {
     fun isValidIp(value: String): Boolean = validCommandIp(value)
 
 
-    fun executionText(text: String): String = collapseCommandSpaces(text).trimEnd(' ')
+    fun executionText(text: String): String = text
 
 
     fun expandAlias(text: String, cursor: Int): Pair<String, Int>? {
