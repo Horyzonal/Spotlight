@@ -406,6 +406,8 @@ tasks.register("releaseCheck") {
                 throw GradleException("Release metadata version, license or authors mismatch")
             }
             requireEntry("assets/spotlight/textures/gui/pfp.png")
+            check(metadata["icon"] == "assets/spotlight/textures/gui/Spotlight.png") { "Spotlight mod icon mismatch" }
+            requireEntry(metadata["icon"] as String)
             val contact = metadata["contact"] as? Map<*, *>
             if (contact?.get("homepage") != "https://codeberg.org/horyzon/Spotlight/" ||
                 contact["sources"] != "https://codeberg.org/horyzon/Spotlight/") {
