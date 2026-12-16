@@ -12,6 +12,9 @@ object MacroCompletionCheck {
             check(MacroCompletion.find(edit.text, edit.cursor) == null)
         }
         replace("{|", "{Player}", "{Player}")
+        replace("/tellraw @s {Clip|", "{Clipboard:raw}", "/tellraw @s {Clipboard:raw}")
+        replace("/tellraw @s {Argument=message:text:r|", "{Argument=message:text:raw}",
+            "/tellraw @s {Argument=message:text:raw}")
         replace("/say {Ar| suffix", "{Argument=text}", "/say {Argument=text} suffix")
         replace("/say {Pl|ayer} tail", "{Player}", "/say {Player} tail")
         replace("/say {Pl|} {Look}", "{Player}", "/say {Player} {Look}")

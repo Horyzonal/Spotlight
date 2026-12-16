@@ -152,7 +152,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         encryptButton.active = selected != null && unavailable == null
         encryptButton.setTooltip(Tooltip.create(catalogText(unavailable ?: when (mode) {
             ChatMode.CC -> "ClientCommands-compatible encryption. Interoperable with CC, but legacy RSA blocks are malleable by a malicious server. Click for Spotlight mode."
-            ChatMode.SPOTLIGHT -> "Spotlight encryption: RSA-OAEP + AES-GCM. Authenticated; tampering, reordering and truncation are rejected. Only Spotlight recipients can read. Click to turn off."
+            ChatMode.SPOTLIGHT -> "Spotlight: RSA-OAEP + AES-GCM. Receiving requires Mojang-certified signed chat matching the ciphertext; unsigned/replaced/replayed packets are rejected. Replay protection is bounded to this connection; no forward secrecy. Click to turn off."
             null -> if (selected?.let { it == minecraft!!.player?.uuid } == true)
                 "Self-chat can use a local encryption key. Click for ClientCommands-compatible mode." else "Recipient has a Minecraft chat public key. Click for ClientCommands-compatible mode."
         })))
