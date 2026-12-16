@@ -62,6 +62,47 @@ object CommandSuggestionTextCheck {
             "1.2.3.4:25565", "[::1]", "fe80::1%en0", "1::2::3", "2001:db8:1", "::gg", " ::1", "::1\n")) {
             check(!validCommandIp(ip)) { "Accepted $ip" }
         }
+        CommandSuggestionRankingCheck.checkRanking()
         println("Command suggestion text checks passed")
     }
+}
+
+
+private object CommandSuggestionRankingCheck {
+ fun checkRanking() {
+    val random = kotlin.random.Random(4827)
+    val rows = (0 until 1800).map { i ->
+        val value = if (i < 1400) "entry${i % 350}" else listOf("Alpha", "alpha", "minecraft:stone", "other")[i % 4]
+        CommandSuggestion(value, if (i % 7 == 0) "stone" else "Title ${i % 31}",
+            if (i % 13 == 0) "player · me" else "detail $i", i % 3 + 1, i % 3 + 2,
+            if (i % 13 == 0) SelectionKind.PLAYERS else null, "icon$i")
+    }
+    val knownRows = rows.associateBy { it.value }.toMap()
+    val snapshot = rows.toList()
+    val batches = listOf(CommandSuggestionBatch(rows.take(700), 4, 8),
+        CommandSuggestionBatch(rows.drop(700).take(600)), CommandSuggestionBatch(rows.drop(1300), 4, 8))
+    fun original(query: String, input: List<CommandSuggestionBatch>): List<CommandSuggestion> =
+        input.flatMap { batch -> batch.rows.map { row ->
+            if (batch.start == null) row else row.copy(start = batch.start, end = batch.end!!)
+        } }.mapNotNull { row ->
+            val score = minOf(commandMatch(query, row.value), commandMatch(query, row.title),
+                if (query.equals("me", true) && row.kind == SelectionKind.PLAYERS && " · me" in row.detail) 0 else Int.MAX_VALUE)
+            if (score == Int.MAX_VALUE) null else score to row
+        }.sortedWith(compareBy({ it.first }, { it.second.value })).map { it.second }
+            .distinctBy { Triple(it.start, it.end, it.value) }.take(128)
+    val queries = listOf("", "entry", "stone", "me", "ME", "alpha", "zzz", "etr1", "minecraft:s") +
+        List(80) { (0 until random.nextInt(0, 8)).map { "aentry019:"[random.nextInt(10)] }.joinToString("") }
+    for (query in queries) {
+        check(rankCommandSuggestions(query, batches) == original(query, batches)) { "Ranking differs for $query" }
+        val changed = listOf(CommandSuggestionBatch(rows.shuffled(random).take(1000), 9, 10))
+        check(rankCommandSuggestions(query, changed) == original(query, changed)) { "Changed ranking differs for $query" }
+    }
+    val duplicate = listOf(
+        CommandSuggestion("zz", "not a match", "first", 1, 2),
+        CommandSuggestion("zz", "stone", "better", 1, 2),
+        CommandSuggestion("zz", "stone", "later", 1, 2)
+    )
+    check(rankCommandSuggestions("stone", listOf(CommandSuggestionBatch(duplicate))).single().detail == "better")
+    check(rows == snapshot && rows.associateBy { it.value } == knownRows)
+ }
 }
