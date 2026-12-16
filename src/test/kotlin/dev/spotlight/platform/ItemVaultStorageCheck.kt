@@ -36,6 +36,14 @@ object ItemVaultStorageCheck {
             val edit: (CompoundTag) -> Unit = { it.putInt("Counter", 99) }
             val cap = usage(seeded) + 2L * nextBytes(seeded, edit) - Files.size(seeded.directory.resolve(history.first())) - 1
             val vault = ItemVault(seeded.directory, cap)
+            val beforeFailure = files(vault.directory)
+            val beforeState = vault.snapshot()
+            vault.beforeCurrentWrite = { throw java.io.IOException("Injected current write failure") }
+            val failure = runCatching { vault.mutate(edit) }.exceptionOrNull()
+            check(failure is java.io.IOException && failure.message == "Injected current write failure")
+            check(vault.history() == history && files(vault.directory) == beforeFailure) { "Failed write must preserve all history and current bytes" }
+            check(vault.snapshot() == beforeState && ItemVault(vault.directory).snapshot() == beforeState)
+            vault.beforeCurrentWrite = {}
             vault.mutate(edit)
             check(vault.history() == history.drop(2) + vault.history().last()) { "Eviction must remove oldest eligible revisions first" }
             check(history.last() in vault.history()) { "Newest existing recovery copy must survive" }
@@ -82,7 +90,7 @@ object ItemVaultStorageCheck {
             check(vault.history() == protectedHistory && vault.snapshot() == protectedState)
             check(Files.readAllBytes(target).contentEquals(original))
             check(Files.list(vault.directory).use { paths -> paths.noneMatch { it.fileName.toString().startsWith(".vault-") } })
-            println("ItemVaultStorageCheck passed: byte eviction, shrinking, cannot-fit, recovery, symlink/IO preflight")
+            println("ItemVaultStorageCheck passed: failed commit rollback, byte eviction, shrinking, cannot-fit, recovery, symlink/IO preflight")
         } finally {
             Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
         }
