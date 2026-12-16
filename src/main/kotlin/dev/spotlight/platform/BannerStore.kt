@@ -39,21 +39,25 @@ internal class BannerStore(private val path: Path) {
     }
 
     fun saveDraft(base: DyeColor, layers: List<BannerPatternLayers.Layer>) {
-        draft = BannerDraft(base, layers.toList())
-        persist()
+        validateLayers(layers)
+        val next = BannerDraft(base, layers.toList())
+        persist(draft = next)
+        draft = next
     }
 
     fun addHistory(base: DyeColor, layers: List<BannerPatternLayers.Layer>, shield: Boolean) {
-        history = (history + BannerHistoryEntry(UUID.randomUUID(), base, layers.toList(), shield, System.currentTimeMillis())).takeLast(MAX_HISTORY)
-        persist()
+        validateLayers(layers)
+        val next = (history + BannerHistoryEntry(UUID.randomUUID(), base, layers.toList(), shield, System.currentTimeMillis())).takeLast(MAX_HISTORY)
+        persist(history = next)
+        history = next
     }
 
     fun clearHistory() {
+        persist(history = emptyList())
         history = emptyList()
-        persist()
     }
 
-    private fun persist() {
+    private fun persist(draft: BannerDraft = this.draft, history: List<BannerHistoryEntry> = this.history) {
         CoreStorage.write(path, "spotlight.banners.1") { output ->
             writeDraft(output, draft)
             output.writeInt(history.size)
@@ -64,6 +68,10 @@ internal class BannerStore(private val path: Path) {
     companion object {
         const val MAX_HISTORY = 50
         const val MAX_LAYERS = CreativeBanner.MAX_LAYERS
+
+        fun validateLayers(layers: List<BannerPatternLayers.Layer>) {
+            require(layers.size <= MAX_LAYERS) { "Editor limit: $MAX_LAYERS layers; remove layers first" }
+        }
 
         private fun writeLayer(output: java.io.DataOutputStream, layer: BannerPatternLayers.Layer) {
             output.writeUTF(layer.pattern().unwrapKey().orElseThrow().location().toString())
