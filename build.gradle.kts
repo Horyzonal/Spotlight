@@ -378,6 +378,14 @@ tasks.register<JavaExec>("bannerPatternGridCheck") {
     enableAssertions = true
 }
 
+tasks.register<JavaExec>("plaintextReconnectGuardCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.spotlight.platform.PlaintextReconnectGuardCheckKt")
+    enableAssertions = true
+}
+
 tasks.register<JavaExec>("itemVaultStorageCheck") {
     group = "verification"
     dependsOn(tasks.testClasses)
@@ -560,4 +568,4 @@ tasks.withType<JavaExec>().configureEach {
     }
 }
 
-tasks.named("check") { dependsOn("releaseCheck", "coreCheck", "platformCheck", "paletteCheck", "requestedCoreCheck", "commandSuggestionCheck", "paletteShortcutCheck", "macroCheck", "macroRuntimeCheck", "themeCheck", "menuLayoutCheck", "macroCompletionCheck", "addLocationCheck", "nearestBlockSearchCheck", "blockHitActionsCheck", "paletteClickCheck", "extendedOptionsCheck", "runnerGamesCheck", "puzzleGamesCheck", "serverPluginsCheck", "styledTextCheck", "creativeBannerCheck", "textEditorCheck", "colorPickerCheck", "regionSelectionCheck", "ingredientAllocationCheck", "recipeIndexCheck", "soundControlsCheck", "musicTracksCheck", "nowPlayingWidgetCheck", "themeLibraryCheck", "bannerPatternGridCheck", "itemVaultStorageCheck", "verifiedSpotlightCheck", "bannerStoreCheck", "enchantsMenuLayoutCheck", "musicPreferencesCheck", "musicNavigationCheck", "nbtCompletionCheck", "clientItemStorageCheck", "encryptedChatCheck", "itemFactsCheck", "accessCheck", "customCommandsCheck", "headDatabaseCheck", "remoteHeadsCheck", "customEnchantmentsCheck", "enchantmentCompatibilityCheck") }
+tasks.named("check") { dependsOn("plaintextReconnectGuardCheck", "releaseCheck", "coreCheck", "platformCheck", "paletteCheck", "requestedCoreCheck", "commandSuggestionCheck", "paletteShortcutCheck", "macroCheck", "macroRuntimeCheck", "themeCheck", "menuLayoutCheck", "macroCompletionCheck", "addLocationCheck", "nearestBlockSearchCheck", "blockHitActionsCheck", "paletteClickCheck", "extendedOptionsCheck", "runnerGamesCheck", "puzzleGamesCheck", "serverPluginsCheck", "styledTextCheck", "creativeBannerCheck", "textEditorCheck", "colorPickerCheck", "regionSelectionCheck", "ingredientAllocationCheck", "recipeIndexCheck", "soundControlsCheck", "musicTracksCheck", "nowPlayingWidgetCheck", "themeLibraryCheck", "bannerPatternGridCheck", "itemVaultStorageCheck", "verifiedSpotlightCheck", "bannerStoreCheck", "enchantsMenuLayoutCheck", "musicPreferencesCheck", "musicNavigationCheck", "nbtCompletionCheck", "clientItemStorageCheck", "encryptedChatCheck", "itemFactsCheck", "accessCheck", "customCommandsCheck", "headDatabaseCheck", "remoteHeadsCheck", "customEnchantmentsCheck", "enchantmentCompatibilityCheck") }
