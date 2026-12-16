@@ -51,7 +51,18 @@ internal object ChatHistory {
         private set
 
     fun initialize() {
-        ClientReceiveMessageEvents.CHAT.register { message, _, profile, type, _ ->
+        ClientReceiveMessageEvents.CHAT.register { message, signedMessage, profile, type, _ ->
+            if (EncryptedChat.isSpotlightPacket(message.string) ||
+                signedMessage?.signedContent()?.let(EncryptedChat::isSpotlightPacket) == true) {
+                if (type.chatType().`is`(ChatType.MSG_COMMAND_OUTGOING)) return@register
+                val sender = profile
+                val decrypted = sender?.let { EncryptedChat.receiveVerifiedSpotlight(message.string, signedMessage, it.id()) }
+                if (sender != null && decrypted != null) {
+                    addDirect(sender.id(), sender.name(), ChatMessage(sender, Component.literal(sender.name()),
+                        Component.literal(decrypted), encrypted = true))
+                } else add(public, ChatMessage(null, null, Component.literal("Rejected unverified, invalid, or replayed Spotlight encrypted message")))
+                return@register
+            }
             val entry = ChatMessage(profile, type.name(), message)
             when {
                 type.chatType().`is`(ChatType.MSG_COMMAND_INCOMING) -> {
@@ -84,6 +95,10 @@ internal object ChatHistory {
             // System lines are relay-controlled: never DMs, never trusted 🔒 entries.
             // Name-match attribution below is a display-only heuristic for team-decorated player chat.
             val plain = stripChatFormatting(message.string)
+            if (EncryptedChat.isSpotlightPacket(plain)) {
+                add(public, ChatMessage(null, null, Component.literal("Rejected unsigned Spotlight encrypted message")))
+                return@register
+            }
             if (EncryptedChat.startsWithPacket(plain)) {
                 val decrypted = EncryptedChat.receive(plain, null)
                 add(public, if (decrypted != null) ChatMessage(null, null, Component.literal("[Unverified system relay] $decrypted"))
@@ -101,6 +116,7 @@ internal object ChatHistory {
             add(public, ChatMessage(null, null, message))
         }
         ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
+            EncryptedChat.clearSpotlightSession()
             public.clear()
             direct.clear()
             encryption.clear()
@@ -108,6 +124,7 @@ internal object ChatHistory {
             revision++
         }
         ClientLifecycleEvents.CLIENT_STOPPING.register {
+            EncryptedChat.clearSpotlightSession()
             public.clear()
             direct.clear()
             encryption.clear()
