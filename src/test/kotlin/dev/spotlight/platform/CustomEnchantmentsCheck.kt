@@ -48,7 +48,33 @@ object CustomEnchantmentsCheck {
         source.remove(DataComponents.MAX_STACK_SIZE)
         source.set(DataComponents.ENCHANTMENTS, ItemEnchantments.Mutable(ItemEnchantments.EMPTY).also { it.set(unbreaking, 3) }.toImmutable())
         val before = source.copy()
+        val selection = CustomEnchantments.HeldSelection(2, source)
+        check(selection.matches(2, source.copy())) // Value-identical replacement in same slot is valid.
+        selection.requireMatches(2, source.copy())
+        check(!selection.matches(3, source.copy())) // Identical contents cannot hide a slot change.
+        check(!selection.matches(2, ItemStack(Items.STONE)))
+        check(!selection.matches(2, ItemStack.EMPTY))
+        check(!CustomEnchantments.HeldSelection(-1, source).matches(-1, source))
+        check(!CustomEnchantments.HeldSelection(9, source).matches(9, source))
+        val renamed = source.copy().also { it.set(DataComponents.CUSTOM_NAME, Component.literal("Replacement")) }
+        check(!selection.matches(2, renamed))
+        check(!selection.matches(2, source.copy().also { it.count = 2 }))
+        check(!selection.matches(2, source.copy().also { it.damageValue++ }))
+        for ((slot, replacement) in listOf(3 to source.copy(), 2 to renamed)) {
+            var writes = 0
+            check(runCatching { selection.requireMatches(slot, replacement); writes++ }.isFailure)
+            check(writes == 0)
+            val refreshed = CustomEnchantments.HeldSelection(slot, replacement)
+            refreshed.requireMatches(slot, replacement)
+            writes++
+            check(writes == 1)
+        }
+        source.damageValue++
+        check(!selection.matches(2, source)) // Snapshot must not alias mutable held stack.
+        source.damageValue--
+        check(selection.matches(2, source))
         val changed = CustomEnchantments.build(source, mapOf(sharpness to 255, smite to 254))
+        check(!selection.matches(2, changed))
         check(CustomEnchantments.enchantments(changed).getLevel(unbreaking) == 3)
         check(CustomEnchantments.enchantments(changed).getLevel(sharpness) == 255)
         check(CustomEnchantments.enchantments(changed).getLevel(smite) == 254)

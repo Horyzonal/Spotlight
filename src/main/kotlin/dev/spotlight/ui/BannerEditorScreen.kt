@@ -90,9 +90,9 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             },
             catalogButton(if (historyOpen) "Hide history" else "History", 0, 0, 100) {
                 historyOpen = !historyOpen; importOpen = false; rebuildWidgets()
-            },
+            }.also { it.active = failure == null },
         )
-        if (historyOpen) {
+        if (historyOpen && failure == null) {
             val entries = store.history.reversed()
             if (entries.isEmpty()) {
                 rows += listOf(catalogDetails(0, 0, 100, 20, catalogText("No saved banners yet"), font))
@@ -217,9 +217,12 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
 
     private fun import(stack: ItemStack) {
         try {
-            base = CreativeBanner.baseColor(stack)
+            val importedBase = CreativeBanner.baseColor(stack)
+            val importedLayers = CreativeBanner.patterns(stack)
+            BannerStore.validateLayers(importedLayers)
+            base = importedBase
             layers.clear()
-            layers += CreativeBanner.patterns(stack)
+            layers += importedLayers
             editingLayer = -1
             notice = "Imported ${stack.hoverName.string}: ${layers.size} layers"
             saveDraft()
