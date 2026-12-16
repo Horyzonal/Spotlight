@@ -29,6 +29,7 @@ internal object EncryptedChatCheck {
         val tampered = spotlight.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
         check(runCatching { EncryptedChat.decryptSpotlight(tampered, keys.private, sender, recipient) }.isFailure)
         val reordered = spotlight.copyOf().also {
+            it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte()
             val last = it[it.size - 1]; it[it.size - 1] = it[it.size - 2]; it[it.size - 2] = last
         }
         check(runCatching { EncryptedChat.decryptSpotlight(reordered, keys.private, sender, recipient) }.isFailure)
