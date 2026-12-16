@@ -3,6 +3,7 @@
   "id": "spotlight",
   "version": "${version}",
   "name": "Spotlight",
+  "icon": "assets/spotlight/textures/gui/Spotlight.png",
   "description": "Keyboard-first Minecraft command palette with fuzzy search, macros, item and recipe tools, locations, region selection, text and banner editors, music controls, themes and mini-games.",
   "authors": ["Horyzon"],
   "contact": {
