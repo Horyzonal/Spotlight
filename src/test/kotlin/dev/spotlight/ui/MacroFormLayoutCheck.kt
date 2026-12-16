@@ -1,6 +1,9 @@
 package dev.spotlight.ui
 
 internal fun checkMacroFormLayout() {
+    check(!macroRunsAutomatically(0, false))
+    check(macroRunsAutomatically(0, true))
+    check(!macroRunsAutomatically(1, true))
     check(macroFormScroll(0, 0, 114, 100) == 0)
     check(macroFormScroll(2, 0, 114, 100) == 0)
     check(macroFormScroll(3, 0, 114, 100) == 38)
