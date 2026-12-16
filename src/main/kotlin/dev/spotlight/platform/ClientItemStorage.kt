@@ -51,7 +51,10 @@ object ClientItemStorage {
     fun page(number: Int): CompoundTag { ItemVault.page(number); return section("Pages")[number.toString()] ?: CompoundTag().apply { putString("Name", "Page $number"); put("Items", ListTag()) } }
     fun items(container: CompoundTag): Map<Int, CompoundTag> {
         val result = linkedMapOf<Int, CompoundTag>()
-        for (entry in container.getListOrEmpty("Items")) {
+        // Unset local inventory has no Items; a present malformed tag must never become empty.
+        val entries = container.get("Items") ?: return emptyMap()
+        require(entries is ListTag) { "Items must be a list" }
+        for (entry in entries) {
             require(entry is CompoundTag) { "Items must contain compounds" }
             val slot = entry.getByte("Slot").orElseThrow { IllegalArgumentException("Missing byte Slot") }.toInt() and 255
             require(slot in 0..53 && slot !in result) { "Duplicate or invalid Slot" }
@@ -297,21 +300,40 @@ object ClientItemStorage {
         store().mutate { it.getCompoundOrEmpty("Pages").put(number.toString(), container(imported.getStringOr("Name", "Imported page $number"), stacks)) }
     }
     fun history() = store().history()
-    fun restoreRevision(name: String) {
-        store().restoreRevision(name) { restored ->
-            fun validateStack(raw: CompoundTag) {
-                decode(raw).also { ItemStack.validateStrict(it).getOrThrow { e -> IllegalArgumentException(e) } }
-            }
-            restored.getCompound("Pages").orElse(null)?.let { pages ->
-                pages.keySet().forEach { key -> items(pages.getCompoundOrEmpty(key)).values.forEach(::validateStack) }
-            }
-            restored.getCompound("Kits").orElse(null)?.let { kits ->
-                kits.keySet().forEach { key -> items(kits.getCompoundOrEmpty(key)).values.forEach(::validateStack) }
-            }
-            restored.getCompound("Archive").orElse(null)?.let { archive ->
-                archive.keySet().forEach { key -> validateStack(archive.getCompoundOrEmpty(key)) }
+    internal fun validateRevision(restored: CompoundTag, readStack: (CompoundTag) -> ItemStack = ::decode) {
+        fun validateStack(raw: CompoundTag) {
+            val stack = readStack(raw)
+            require(!stack.isEmpty && stack.count in 1..stack.maxStackSize) { "Invalid restored stack count" }
+            ItemStack.validateStrict(stack).getOrThrow { IllegalArgumentException(it) }
+        }
+        for (section in listOf("Pages", "Kits", "Archive")) {
+            val entries = restored.get(section)
+            require(entries is CompoundTag) { "Invalid revision $section" }
+            for (key in entries.keySet()) {
+                if (section == "Pages") {
+                    val number = key.toIntOrNull()
+                    require(number != null && number > 0 && key == number.toString()) { "Invalid page key: $key" }
+                }
+                val entry = entries.get(key)
+                require(entry is CompoundTag) { "Invalid $section entry" }
+                if (section == "Archive") validateStack(entry) else {
+                    require(entry.get("Items") is ListTag) { "$section Items must be a list" }
+                    items(entry).values.forEach(::validateStack)
+                }
             }
         }
+        restored.get("Cursor")?.let {
+            require(it is CompoundTag) { "Invalid cursor" }
+            validateStack(it)
+        }
+        restored.get("CursorSource")?.let {
+            require(it is CompoundTag && restored.get("Cursor") is CompoundTag) { "Invalid cursor source" }
+            require(it.get("Page") is IntTag && it.get("Slot") is IntTag) { "Invalid cursor source fields" }
+            require(it.getIntOr("Page", 0) > 0 && it.getIntOr("Slot", -1) in 0..53) { "Invalid cursor source" }
+        }
+    }
+    fun restoreRevision(name: String) {
+        store().restoreRevision(name) { validateRevision(it) }
         previousObserved = emptyList()
     }
     fun tick() {
