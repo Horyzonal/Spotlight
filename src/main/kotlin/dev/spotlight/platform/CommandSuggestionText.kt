@@ -19,7 +19,7 @@ data class CommandSuggestion(
 
 internal fun validatedSlash(text: String): String {
     require(validCommandText(text)) { "Command must start with /, contain no control characters, and fit 32767 characters after /" }
-    return collapseCommandSpaces(text.substring(1)).trimEnd(' ').also {
+    return text.substring(1).also {
         require(it.isNotBlank() && !it.startsWith('/')) { "Enter one slash command" }
     }
 }
