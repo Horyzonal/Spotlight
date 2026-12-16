@@ -1,5 +1,7 @@
 package dev.spotlight.core
 
+import com.google.gson.JsonParser
+import com.mojang.brigadier.StringReader
 import java.io.DataOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -9,6 +11,7 @@ object MacroCheck {
     @JvmStatic
     fun main(args: Array<String>) {
         templates()
+        literalSubstitutions()
         val directory = Files.createTempDirectory("spotlight-macro-check-")
         try {
             persistence(directory)
@@ -28,6 +31,10 @@ object MacroCheck {
         check(MacroTemplates.preview(teleport, emptyMap()) == teleport)
         check(MacroTemplates.preview(teleport, mapOf("location" to "12 6")) == "/teleport @e[type=dog] 12 6")
         check(MacroTemplates.preview(teleport, mapOf("location" to "")) == teleport)
+        val draft = "/give {Argument=target:player} stone {Argument=count:number}"
+        check(MacroTemplates.preview(draft, mapOf("target" to "", "count" to "-")) ==
+            "/give {Argument=target:player} stone -")
+        rejects { MacroTemplates.expand(draft, mapOf("target" to "Alex", "count" to "-"), emptyMap()) }
         check(MacroTemplates.preview("/say {Argument=x} {Argument=x} {Player}", mapOf("x" to "hi"), mapOf("Player" to "Alex")) == "/say hi hi Alex")
         check(MacroTemplates.preview("/say {Clipboard}", emptyMap(), mapOf("Clipboard" to "{Player}")) == "/say {Player}")
         check(MacroTemplates.preview("/give @s stone[custom_data={foo:1}]", emptyMap()) == "/give @s stone[custom_data={foo:1}]")
@@ -90,6 +97,61 @@ object MacroCheck {
         rejects { MacroTemplates.expand("/say {Clipboard}", emptyMap(), emptyMap()) }
         check(MacroTemplates.expand("/say {Argument=x}", mapOf("x" to "x".repeat(32763)), emptyMap()).length == 32768)
         rejects { MacroTemplates.expand("/say {Argument=x}", mapOf("x" to "x".repeat(32764)), emptyMap()) }
+    }
+
+    private fun literalSubstitutions() {
+        val payload = "\"},\"clickEvent\":{\"action\":\"run_command\",\"command\":\"/kill @s\"},\"text\":\"it's \\ fine"
+        for (prefix in listOf("/say ", "/me ", "")) {
+            val value = "a\"b\\c"
+            for (placeholder in listOf("{Argument=x}", "{Clipboard}")) {
+                val template = "$prefix\"$placeholder\""
+                val expected = "$prefix\"$value\""
+                check(MacroTemplates.expand(template, mapOf("x" to value), mapOf("Clipboard" to value)) == expected)
+                check(MacroTemplates.preview(template, mapOf("x" to value), mapOf("Clipboard" to value)) == expected)
+            }
+        }
+        for (placeholder in listOf("{Clipboard}", "{Argument=message:text}")) {
+            val arguments = mapOf("message" to payload)
+            val variables = mapOf("Clipboard" to payload)
+            val template = "/tellraw @s {\"text\":\"$placeholder\"}"
+            val expanded = MacroTemplates.expand(template, arguments, variables)
+            val json = JsonParser.parseString(expanded.removePrefix("/tellraw @s ")).asJsonObject
+            check(json.size() == 1 && json["text"].asString == payload)
+            check(MacroTemplates.preview(template, arguments, variables) == expanded)
+            val draft = "$template {Argument=count:number} {Argument=target:player}"
+            check(MacroTemplates.preview(draft, arguments + mapOf("count" to "-", "target" to ""), variables) ==
+                "$expanded - {Argument=target:player}")
+            for (quote in listOf('"', '\'')) {
+                val quoted = MacroTemplates.expand("/team modify test prefix $quote$placeholder$quote", arguments, variables)
+                    .removePrefix("/team modify test prefix ")
+                check(StringReader(quoted).readString() == payload)
+                val snbt = MacroTemplates.expand("/data merge entity @s {name:$quote$placeholder$quote}", arguments, variables)
+                    .removePrefix("/data merge entity @s {name:").dropLast(1)
+                check(StringReader(snbt).readString() == payload)
+            }
+            for (unsupported in listOf(
+                "/tellraw @s $placeholder",
+                "/tellraw @s {\"text\":$placeholder}",
+                "/data merge entity @s {name:$placeholder}",
+                "/data merge entity @s {name:'{\"text\":\"$placeholder\"}'}",
+                "/test \"escaped\\\" $placeholder\"",
+                "/test \"$placeholder\"suffix",
+                "/test \"$placeholder",
+            )) {
+                rejects { MacroTemplates.expand(unsupported, arguments, variables) }
+                rejects { MacroTemplates.preview(unsupported, arguments, variables) }
+                rejects { MacroTemplates.preview("$unsupported {Argument=count:number}", arguments + ("count" to "-"), variables) }
+            }
+        }
+        check(MacroTemplates.expand("/say don't {Clipboard}", emptyMap(), mapOf("Clipboard" to payload)) == "/say don't $payload")
+        val fragment = "{\"text\":\"trusted\"}"
+        check(MacroTemplates.expand("/tellraw @s {Clipboard:raw}", emptyMap(), mapOf("Clipboard" to fragment)) == "/tellraw @s $fragment")
+        check(MacroTemplates.expand("/tellraw @s {Argument=message:text:raw}", mapOf("message" to fragment), emptyMap()) == "/tellraw @s $fragment")
+        check(MacroTemplates.expand("/tp {Argument=location} {Look} {Position}", mapOf("location" to "~ ~1 ~"),
+            mapOf("Look" to "1 2 3", "Position" to "4.5 6 7")) == "/tp ~ ~1 ~ 1 2 3 4.5 6 7")
+        rejects { MacroTemplates.expand("/test \"{Clipboard}\"", emptyMap(), mapOf("Clipboard" to "\\".repeat(16384))) }
+        rejects { MacroTemplates.expand("/say {Clipboard:raw}", emptyMap(), mapOf("Clipboard" to "x\n/kill @s")) }
+        check(MacroTemplates.expand("/say {Clipboard}", emptyMap(), mapOf("Clipboard" to "{Clipboard:raw}")) == "/say {Clipboard:raw}")
     }
 
     private fun persistence(directory: Path) {

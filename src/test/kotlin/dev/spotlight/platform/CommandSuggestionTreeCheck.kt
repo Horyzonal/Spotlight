@@ -79,8 +79,9 @@ object CommandSuggestionTreeCheck {
         check(expand("/target me  tail", 11) == "/target @s  tail" to 11)
         check(expand("/target  me ")?.first == "/target  @s ")
         check(expand("/profile me ")?.let { expand(it.first, it.second) } == null)
-        check(CommandSuggestions.executionText("/give 2   ") == "/give 2")
-        check(CommandSuggestions.executionText("/say hi\r\n ") == "/say hi\r\n")
+        check(CommandSuggestions.executionText("/give 2   ") == "/give 2   ")
+        check(CommandSuggestions.executionText("/say hi\r\n ") == "/say hi\r\n ")
+                check(CommandSuggestions.executionText("/say don't change  spaces ") == "/say don't change  spaces ")
         for (text in listOf("/target me", "/target @s ", "/target \"me\" ", "/target @e[name=me ",
             "/target {name:me ", "/say me ", "/say hello me ", "/unknown me ", "/locked me ",
             "/target nope me ", "/target me\n ")) {
