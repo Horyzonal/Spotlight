@@ -11,6 +11,17 @@ object ClientItemStorageCheck {
         net.minecraft.server.Bootstrap.bootStrap()
         val registries = net.minecraft.data.registries.VanillaRegistries.createLookup()
         dev.spotlight.ui.StorageUICheck.main(emptyArray())
+        check(ClientItemStorage.items(CompoundTag()).isEmpty())
+        check(ClientItemStorage.items(CompoundTag().apply { put("Items", ListTag()) }).isEmpty())
+        for (malformed in listOf(IntTag.valueOf(1), StringTag.valueOf("bad"), CompoundTag())) {
+            val container = CompoundTag().apply { put("Items", malformed) }
+            val before = container.copy()
+            check(runCatching { ClientItemStorage.items(container) }.isFailure)
+            check(container == before)
+        }
+        check(runCatching {
+            ClientItemStorage.items(CompoundTag().apply { put("Items", ListTag().apply { add(StringTag.valueOf("bad")) }) })
+        }.isFailure)
 
         val stack = net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD)
         stack.damageValue = 7
@@ -120,6 +131,125 @@ object ClientItemStorageCheck {
             vault.restoreRevision(restorePoint)
             check(vault.revision() == 107L)
             check(!vault.snapshot().getCompound("Pages").contains("1"))
+            // Revision restore must move saved items back, not duplicate them in the newer local inventory.
+            val revisionChecks = directory.resolve("restore-checks")
+            val restoring = ItemVault(revisionChecks)
+            val emptyInventory = kit(emptyMap(), fullSnapshot = false)
+            val savedPage = kit(mapOf(0 to encoded), fullSnapshot = false)
+            restoring.mutate {
+                it.getCompound("Pages").put("1", savedPage.copy())
+                it.put("LocalInventory", emptyInventory.copy())
+            }
+            val pageRevision = restoring.history().single()
+            restoring.mutate {
+                it.getCompound("Pages").put("1", emptyInventory.copy())
+                it.put("LocalInventory", kit(mapOf(35 to encoded), fullSnapshot = false))
+            }
+            val inventoryRevision = restoring.history().last()
+            val validateRevision: (CompoundTag) -> Unit = { ClientItemStorage.validateRevision(it, readStack) }
+            restoring.restoreRevision(pageRevision, validateRevision)
+            check(restoring.snapshot().getCompound("Pages").getCompound("1") == savedPage)
+            check(ClientItemStorage.items(restoring.snapshot().getCompound("LocalInventory")).isEmpty())
+            restoring.restoreRevision(inventoryRevision, validateRevision)
+            check(ClientItemStorage.items(restoring.snapshot().getCompound("LocalInventory")).getValue(35) == encoded)
+            check(ClientItemStorage.items(restoring.snapshot().getCompound("Pages").getCompound("1")).isEmpty())
+            check(ItemVault(revisionChecks).snapshot() == restoring.snapshot())
+            check(restoring.snapshot().getCompound("Kits").isEmpty)
+
+            fun rejectedRevision(edit: CompoundTag.() -> Unit) {
+                val name = "revision-999-${java.util.UUID.randomUUID()}.nbt"
+                val candidate = restoring.snapshot().apply {
+                    getCompound("Pages").put("1", savedPage.copy())
+                    edit()
+                }
+                Files.newOutputStream(revisionChecks.resolve(name)).use { NbtIo.writeCompressed(candidate, it) }
+                val beforeRestore = restoring.snapshot()
+                fun disk() = Files.list(revisionChecks).use { paths ->
+                    paths.toList().associate { it.fileName.toString() to Files.readAllBytes(it).toList() }
+                }
+                val beforeDisk = disk()
+                val beforeHistory = restoring.history()
+                check(runCatching { restoring.restoreRevision(name, validateRevision) }.isFailure) { "Accepted malformed revision: $candidate" }
+                check(restoring.snapshot() == beforeRestore)
+                check(restoring.revision() == beforeRestore.getLong("Revision"))
+                check(ItemVault(revisionChecks).snapshot() == beforeRestore)
+                check(disk() == beforeDisk)
+                check(restoring.history() == beforeHistory)
+            }
+            fun rejectedInventory(tag: Tag) = rejectedRevision { put("LocalInventory", tag) }
+            for (key in listOf("bad", "0", "-1", "2147483648", "999999999999999999999999", "01", "+1", " 1")) {
+                rejectedRevision { getCompound("Pages").put(key, savedPage.copy()) }
+            }
+            for (section in listOf("Pages", "Kits")) {
+                for (entry in listOf(
+                    StringTag.valueOf("bad"),
+                    CompoundTag(),
+                    CompoundTag().apply { putString("Items", "bad") },
+                    CompoundTag().apply { put("Items", CompoundTag()) },
+                    CompoundTag().apply { put("Items", ListTag().apply { add(StringTag.valueOf("bad")) }) }
+                )) {
+                    rejectedRevision { getCompound(section).put("1", entry.copy()) }
+                }
+            }
+            for (cursor in listOf(
+                StringTag.valueOf("bad"),
+                CompoundTag(),
+                encoded.copy().apply { putByte("Count", 0) },
+                encoded.copy().apply { putByte("Count", -1) },
+                encoded.copy().apply { putString("tag", "bad") },
+                encoded.copy().apply { putString("id", "missing_mod:item") },
+                rawStack(net.minecraft.world.item.Items.ENDER_PEARL).apply { putByte("Count", 17) },
+                encoded.copy().apply { put("tag", CompoundTag().apply { putInt("Damage", -1) }) }
+            )) {
+                rejectedRevision { put("Cursor", cursor.copy()) }
+            }
+            fun source(page: Int = 1, slot: Int = 0) = CompoundTag().apply { putInt("Page", page); putInt("Slot", slot) }
+            rejectedRevision { put("CursorSource", source()) }
+            for (source in listOf(
+                StringTag.valueOf("bad"), CompoundTag(), source(0), source(-1), source(slot = -1), source(slot = 54),
+                source().apply { putString("Page", "1") }, source().apply { putByte("Page", 1) },
+                source().apply { putString("Slot", "0") }, source().apply { remove("Slot") }
+            )) {
+                rejectedRevision { put("Cursor", encoded.copy()); put("CursorSource", source.copy()) }
+            }
+            rejectedInventory(StringTag.valueOf("bad"))
+            rejectedInventory(CompoundTag())
+            rejectedInventory(CompoundTag().apply { putString("Items", "bad") })
+            rejectedInventory(CompoundTag().apply { put("Items", ListTag().apply { add(StringTag.valueOf("bad")) }) })
+            rejectedInventory(kit(mapOf(36 to encoded), fullSnapshot = false))
+            rejectedInventory(kit(mapOf(0 to encoded), fullSnapshot = false).apply {
+                getList("Items", 10).add(getList("Items", 10)[0].copy())
+            })
+            rejectedInventory(kit(mapOf(0 to encoded), fullSnapshot = false).apply {
+                (getList("Items", 10)[0] as CompoundTag).putInt("Slot", 0)
+            })
+            rejectedInventory(kit(mapOf(35 to encoded.copy().apply { putByte("Count", 0) }), fullSnapshot = false))
+            rejectedInventory(kit(mapOf(35 to encoded.copy().apply { putString("tag", "bad") }), fullSnapshot = false))
+            rejectedInventory(kit(mapOf(35 to encoded.copy().apply { putString("id", "missing_mod:item") }), fullSnapshot = false))
+            rejectedInventory(kit(mapOf(35 to rawStack(net.minecraft.world.item.Items.ENDER_PEARL).apply { putByte("Count", 17) }), fullSnapshot = false))
+
+            val legacyRevision = "revision-1000-legacy.nbt"
+            NbtIo.writeCompressed(restoring.snapshot().apply {
+                remove("LocalInventory")
+                getCompound("Pages").put("1", savedPage.copy())
+            }, revisionChecks.resolve(legacyRevision).toFile())
+            restoring.restoreRevision(legacyRevision, validateRevision)
+            check(!restoring.snapshot().contains("LocalInventory"))
+            check(restoring.snapshot().getCompound("Pages").getCompound("1") == savedPage)
+            check(ItemVault(revisionChecks).snapshot() == restoring.snapshot())
+            val cursorRevision = "revision-1001-cursor.nbt"
+            val cursorCandidate = restoring.snapshot().apply {
+                getCompound("Pages").put(Int.MAX_VALUE.toString(), emptyInventory.copy())
+                put("Cursor", encoded.copy())
+                put("CursorSource", source(Int.MAX_VALUE, 53))
+            }
+            validateRevision(cursorCandidate.copy().apply { remove("CursorSource") })
+            Files.newOutputStream(revisionChecks.resolve(cursorRevision)).use { NbtIo.writeCompressed(cursorCandidate, it) }
+            restoring.restoreRevision(cursorRevision, validateRevision)
+            check(restoring.snapshot().get("Cursor") == encoded)
+            check(restoring.snapshot().get("CursorSource") == source(Int.MAX_VALUE, 53))
+            check(ItemVault(revisionChecks).snapshot() == restoring.snapshot())
+
             val unknown = CompoundTag().apply { putByte("Slot", 53); putString("id", "missing_mod:item"); putByte("Count", 3); put("tag", CompoundTag().apply { putString("missing_mod:component", "opaque") }) }
             val container = CompoundTag().apply { put("Items", ListTag().apply { add(unknown) }) }
             val raw = ClientItemStorage.items(container).getValue(53)

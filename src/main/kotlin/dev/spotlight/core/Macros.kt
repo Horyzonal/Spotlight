@@ -12,32 +12,29 @@ object MacroTemplates {
     private val identifier = Regex("[\\p{L}_][\\p{L}\\p{N}_-]{0,63}")
     private val number = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
     private val builtins = setOf("Clipboard", "Look", "LookEntity", "Position", "Player", "Dimension")
-    private data class Placeholder(val start: Int, val end: Int, val argument: MacroArgument?, val variable: String?)
+    private data class Placeholder(
+        val start: Int, val end: Int, val argument: MacroArgument?, val variable: String?,
+        val raw: Boolean, val quote: Char?, val quoteStart: Int, val structured: Boolean,
+    ) {
+        val literal get() = !raw && (variable == "Clipboard" || argument?.type == MacroArgumentType.TEXT)
+    }
 
     fun placeholderOptions(): List<String> = MacroArgumentType.entries.flatMap {
         val type = it.name.lowercase()
         val name = when (it) { MacroArgumentType.TEXT -> "message"; MacroArgumentType.PLAYER -> "target"; else -> type }
         listOf("{Argument=$type}", "{Argument=$name:$type}")
-    } + builtins.map { "{$it}" }
+    } + builtins.map { "{$it}" } + listOf("{Clipboard:raw}", "{Argument=message:text:raw}")
 
     fun arguments(template: String): List<MacroArgument> = parse(template).mapNotNull { it.argument }.distinct()
 
 
-    fun preview(template: String, arguments: Map<String, String>, variables: Map<String, String> = emptyMap()): String {
-        val placeholders = parse(template)
-        return buildString {
-            var offset = 0
-            for (placeholder in placeholders) {
-                append(template, offset, placeholder.start)
-                val value = placeholder.argument?.let { arguments[it.name] } ?: if (placeholder.argument == null) variables[placeholder.variable] else null
-                append(value?.takeIf { it.isNotEmpty() } ?: template.substring(placeholder.start, placeholder.end))
-                offset = placeholder.end
-            }
-            append(template, offset, template.length)
-        }
-    }
+    fun preview(template: String, arguments: Map<String, String>, variables: Map<String, String> = emptyMap()): String =
+        render(template, arguments, variables, preview = true)
 
-    fun expand(template: String, arguments: Map<String, String>, variables: Map<String, String>): String {
+    fun expand(template: String, arguments: Map<String, String>, variables: Map<String, String>): String =
+        render(template, arguments, variables, preview = false)
+
+    private fun render(template: String, arguments: Map<String, String>, variables: Map<String, String>, preview: Boolean): String {
         val placeholders = parse(template)
         val result = StringBuilder()
         var offset = 0
@@ -45,13 +42,18 @@ object MacroTemplates {
             result.append(template, offset, placeholder.start)
             val argument = placeholder.argument
             val name = argument?.name ?: placeholder.variable!!
-            val value = (if (argument != null) arguments[name] else variables[name])
-                ?: throw IllegalArgumentException("Missing macro value: $name")
+            val value = if (argument != null) arguments[name] else variables[name]
+            if (preview && (value == null || value.isEmpty())) {
+                result.append(template, placeholder.start, placeholder.end)
+                offset = placeholder.end
+                continue
+            }
+            requireNotNull(value) { "Missing macro value: $name" }
             CoreStorage.text(value, "Macro value $name", MAX_LENGTH)
-            if (argument?.type == MacroArgumentType.NUMBER) {
+            if (!preview && argument?.type == MacroArgumentType.NUMBER) {
                 require(finiteNumber(value)) { "Argument $name must be a finite number" }
             }
-            if (argument?.type == MacroArgumentType.LOCATION) {
+            if (!preview && argument?.type == MacroArgumentType.LOCATION) {
                 val coordinates = value.trim().split(Regex(" +"))
                 require(coordinates.size == 3 && coordinates.all { coordinate ->
                     val suffix = coordinate.drop(1)
@@ -62,12 +64,27 @@ object MacroTemplates {
                     "Argument $name must contain three finite coordinates; local coordinates cannot be mixed"
                 }
             }
-            require(result.length + value.length <= MAX_LENGTH) { "Expanded command exceeds $MAX_LENGTH characters" }
-            result.append(value)
+            val replacement = if (placeholder.literal) literalValue(template, placeholder, value) else value
+            require(result.length + replacement.length <= MAX_LENGTH) { "Expanded command exceeds $MAX_LENGTH characters" }
+            result.append(replacement)
             offset = placeholder.end
         }
         result.append(template, offset, template.length)
         return result.toString().also { validateCommand(it) }
+    }
+
+    private fun literalValue(template: String, placeholder: Placeholder, value: String): String {
+        // Greedy message arguments and plain chat do not decode quote escapes.
+        val greedy = !template.startsWith('/') || template.startsWith("/say ") || template.startsWith("/me ")
+        if (greedy) return value
+        val quote = placeholder.quote
+        if (quote != null) return buildString {
+            for (char in value) {
+                if (char == '\\' || char == quote) append('\\')
+                append(char)
+            }
+        }
+        throw IllegalArgumentException("Literal macro value requires an unambiguous quoted string; use :raw only for trusted fragments")
     }
 
     private fun finiteNumber(value: String): Boolean =
@@ -87,24 +104,38 @@ object MacroTemplates {
         val types = linkedMapOf<String, MacroArgumentType>()
         var index = 0
         var quote: Char? = null
+        var quoteStart = -1
+        var depth = 0
         var escaped = false
         while (index < template.length) {
             val char = template[index]
             if (escaped) { escaped = false; index++; continue }
             if (quote != null && char == '\\') { escaped = true; index++; continue }
             if (char == quote) { quote = null; index++; continue }
-            if (quote == null && (char == '"' || char == '\'')) { quote = char; index++; continue }
-            if (char != '{') { index++; continue }
+            if (quote == null && (char == '"' || char == '\'') &&
+                (index == 0 || template[index - 1].isWhitespace() || template[index - 1] in "[{:,=")) {
+                quote = char; quoteStart = index; index++; continue
+            }
+            if (char != '{') {
+                if (quote == null) {
+                    if (char == '[') depth++
+                    if (char == ']' || char == '}') depth--
+                }
+                index++; continue
+            }
             var end = index + 1
             while (end < template.length && template[end] != '{' && template[end] != '}') end++
             val token = template.substring(index + 1, end)
             if (end == template.length || template[end] != '}') {
                 require(!token.startsWith("Argument=")) { "Unclosed argument placeholder" }
+                if (quote == null) depth++
                 index++
                 continue
             }
-            val argument = if (token.startsWith("Argument=")) {
-                val parts = token.removePrefix("Argument=").split(':')
+            val raw = token.endsWith(":raw")
+            val body = if (raw) token.removeSuffix(":raw") else token
+            val argument = if (body.startsWith("Argument=")) {
+                val parts = body.removePrefix("Argument=").split(':')
                 require(parts.size in 1..2 && identifier.matches(parts[0])) { "Invalid argument placeholder: {$token}" }
                 val type = if (parts.size == 2) {
                     MacroArgumentType.entries.firstOrNull { it.name.equals(parts[1], ignoreCase = true) }
@@ -118,15 +149,32 @@ object MacroTemplates {
                 }
                 MacroArgument(parts[0], type)
             } else null
-            val variable = token.takeIf { it in builtins }
+            val variable = body.takeIf { it in builtins }
             if (argument != null || variable != null) {
-                result += Placeholder(index, end + 1, argument, variable)
+                result += Placeholder(index, end + 1, argument, variable, raw, quote, quoteStart, depth != 0)
                 index = end + 1
             } else {
 
                 require(quote != null || (!identifier.matches(token) &&
                     !identifier.matches(token.substringBefore('=')))) { "Unknown macro placeholder: {$token}" }
+                if (quote == null) depth++
                 index++
+            }
+        }
+        val greedy = !template.startsWith('/') || template.startsWith("/say ") || template.startsWith("/me ")
+        for (placeholder in result.filter { !greedy && it.literal && it.quote != null }) {
+            val end = template.indexOf(placeholder.quote!!, placeholder.quoteStart + 1)
+            val authored = buildString {
+                var offset = placeholder.quoteStart + 1
+                for (part in result.filter { it.start > placeholder.quoteStart && it.start < end }) {
+                    append(template, offset, part.start)
+                    offset = part.end
+                }
+                if (end >= offset) append(template, offset, end)
+            }
+            require(end >= placeholder.end && authored.none { it in "\\{}[]" } &&
+                (end + 1 == template.length || template[end + 1].isWhitespace() || template[end + 1] in ",:}]=\"")) {
+                "Unsupported nested or ambiguous macro quoting"
             }
         }
         return result

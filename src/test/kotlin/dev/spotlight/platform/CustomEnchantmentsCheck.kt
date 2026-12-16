@@ -34,6 +34,16 @@ object CustomEnchantmentsCheck {
         }
         check(sharpness.value().maxLevel == 5)
         check(runCatching { CustomEnchantments.build(ItemStack.EMPTY, emptyMap()) }.isFailure)
+        val held = ItemStack(Items.DIAMOND_SWORD)
+        val selection = CustomEnchantments.HeldSelection(2, held)
+        selection.requireMatches(2, held.copy())
+        check(!selection.matches(3, held.copy()))
+        check(!selection.matches(2, ItemStack(Items.STONE)))
+        check(!CustomEnchantments.HeldSelection(-1, held).matches(-1, held))
+        check(!CustomEnchantments.HeldSelection(9, held).matches(9, held))
+        check(runCatching { selection.requireMatches(3, held); error("write reached") }.exceptionOrNull() is IllegalStateException)
+        held.damageValue++
+        check(!selection.matches(2, held))
         val sword = CustomEnchantments.build(ItemStack(Items.DIAMOND_SWORD), mapOf(sharpness to 255, smite to 254))
         val removed = CustomEnchantments.buildWithout(sword, sharpness)
         check((CustomEnchantments.enchantments(removed)[sharpness.value()] ?: 0) == 0)
