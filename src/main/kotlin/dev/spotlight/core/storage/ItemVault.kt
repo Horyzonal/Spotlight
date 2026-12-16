@@ -5,7 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.file.*
 import java.util.UUID
 
-class ItemVault(val directory: Path) {
+class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
     companion object {
         const val MAX_BYTES = 16 * 1024 * 1024
         const val DISK_CAP = 256L * 1024 * 1024
@@ -40,15 +40,33 @@ class ItemVault(val directory: Path) {
         require(next.sizeInBytes() <= 64 * 1024 * 1024) { "Vault capacity exceeded; edit not saved" }
         val bytes = ByteArrayOutputStream().also { NbtIo.writeCompressed(next, it) }.toByteArray()
         require(bytes.size <= MAX_BYTES) { "Vault capacity exceeded; edit not saved" }
-        val used = diskUsage()
-        check(used + bytes.size * 2L <= DISK_CAP) { "Vault disk cap 256 MiB reached; edit not saved" }
+        require(!Files.isSymbolicLink(directory) && Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) { "Vault directory must remain local" }
+        require(!Files.exists(current, LinkOption.NOFOLLOW_LINKS) || Files.isRegularFile(current, LinkOption.NOFOLLOW_LINKS)) { "Vault must remain a regular local file" }
+        val revisions = history().map { directory.resolve(it) }.filter {
+            val number = it.fileName.toString().substringAfter("revision-").substringBefore('-').toLongOrNull()
+            number != null && number <= revision() && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS)
+        }
+        // Reserve revision publication and current's temporary replacement; never evict newest recovery copy.
+        var projected = diskUsage() + bytes.size * 2L
+        val evict = mutableListOf<Path>()
+        for (path in revisions.dropLast(1)) {
+            if (projected <= diskCap) break
+            projected -= Files.size(path)
+            evict.add(path)
+        }
+        check(projected <= diskCap) { "Vault disk cap $diskCap bytes reached; edit not saved" }
+        evict.forEach { Files.delete(it) }
         val revision = directory.resolve("revision-${next.getLongOr("Revision", 0)}-${UUID.randomUUID()}.nbt")
         atomicWrite(revision, bytes, false)
-        atomicWrite(current, bytes, true)
+        try {
+            atomicWrite(current, bytes, true)
+        } catch (failure: Exception) {
+            try { Files.deleteIfExists(revision) } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
         state = next
         runCatching {
-            val revisions = Files.list(directory).use { paths -> paths.filter { it.fileName.toString().startsWith("revision-") && it.fileName.toString().endsWith(".nbt") }.sorted(compareByDescending<Path> { it.fileName.toString().substringAfter("revision-").substringBefore('-').toLongOrNull() ?: -1 }).toList() }
-            revisions.drop(100).forEach { Files.delete(it) }
+            history().dropLast(100).forEach { Files.delete(directory.resolve(it)) }
         }
     }
     fun mutatePage(number: Int, edit: (CompoundTag, CompoundTag) -> Unit) {
@@ -68,10 +86,32 @@ class ItemVault(val directory: Path) {
         require(name in history()) { "Unknown revision" }
         val restored = read(directory.resolve(name))
         require(restored.getIntOr("Version", 0) == 1) { "Unsupported revision" }
-        validate(restored)
+        val inventory = restored.get("LocalInventory")
+        if (inventory != null) {
+            require(inventory is CompoundTag) { "Invalid local inventory" }
+            val entries = inventory.get("Items")
+            require(entries is ListTag) { "Local inventory Items must be a list" }
+            val slots = mutableSetOf<Int>()
+            for (entry in entries) {
+                require(entry is CompoundTag) { "Local inventory Items must contain compounds" }
+                require(entry.get("Slot") is ByteTag) { "Missing byte Slot" }
+                val slot = entry.getByte("Slot").orElseThrow { IllegalArgumentException("Missing byte Slot") }.toInt() and 255
+                require(slot in 0..35 && slots.add(slot)) { "Duplicate or invalid local inventory Slot" }
+                require(entry.getString("id").isPresent && entry.getInt("count").orElse(0) > 0) { "Invalid local inventory stack" }
+                require(!entry.contains("components") || entry.get("components") is CompoundTag) { "Invalid components" }
+            }
+        }
+        // Include local stacks in the existing caller's registry-aware kit validation, without changing restored data.
+        val validation = restored.copy()
+        if (inventory != null) {
+            val kits = requireNotNull(validation.getCompound("Kits").orElse(null))
+            kits.put("local-inventory-${UUID.randomUUID()}", inventory.copy())
+        }
+        validate(validation)
         mutate { target ->
             listOf("Pages", "Kits", "Archive").forEach { key -> target.put(key, requireNotNull(restored.getCompound(key).orElse(null)).copy()) }
-            listOf("Cursor", "CursorSource", "ArchiveOrder", "ArchiveSequence").forEach { key ->
+            // Old revisions have no local inventory: clear it rather than retain newer copies of restored items.
+            listOf("LocalInventory", "Cursor", "CursorSource", "ArchiveOrder", "ArchiveSequence").forEach { key ->
                 val value = restored.get(key)
                 if (value == null) target.remove(key) else target.put(key, value.copy())
             }
@@ -87,7 +127,7 @@ class ItemVault(val directory: Path) {
     fun export(name: String, tag: CompoundTag) {
         val bytes = ByteArrayOutputStream().also { NbtIo.writeCompressed(tag, it) }.toByteArray()
         require(bytes.size <= MAX_BYTES) { "Export exceeds 16 MiB" }
-        check(diskUsage() + bytes.size <= DISK_CAP) { "Vault disk cap 256 MiB reached" }
+        check(diskUsage() + bytes.size <= diskCap) { "Vault disk cap $diskCap bytes reached" }
         atomicWrite(localFile(name), bytes, false)
     }
     private fun diskUsage(): Long = Files.walk(directory).use { paths -> paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.mapToLong { Files.size(it) }.sum() }
@@ -101,10 +141,14 @@ class ItemVault(val directory: Path) {
                 while (buffer.hasRemaining()) channel.write(buffer)
                 channel.force(true)
             }
+            require(!Files.isSymbolicLink(path.parent) && !Files.isSymbolicLink(path)) { "Refusing symlink" }
             if (replace) Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             else {
                 Files.createLink(path, temp)
             }
-        } finally { Files.deleteIfExists(temp) }
+        } finally {
+            // Cleanup must not turn a committed atomic move into a reported failure with stale in-memory state.
+            runCatching { Files.deleteIfExists(temp) }
+        }
     }
 }
