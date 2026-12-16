@@ -97,9 +97,9 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         level.setResponder { levelText = it; refresh() }
         maxLevel = addRenderableWidget(catalogButton("Max", 0, 0, 70) { levelText = "255"; level.value = "255"; refresh() })
         add = addRenderableWidget(catalogButton("Add", 0, 0, 110) { applyAndReturn() })
-        remove = addRenderableWidget(catalogButton("Remove", 0, 0, 110) { if (removeFromHeldItem()) { catalogOpen = false; selected = null; refresh(); setFocused(list) } })
+        remove = addRenderableWidget(catalogButton("Remove", 0, 0, 110) { if (removeFromHeldItem()) returnToItemList() })
         duplicate = addRenderableWidget(catalogButton("Duplicate to book", 0, 0, 160) { duplicateToBook() })
-        backToSlots = addRenderableWidget(catalogButton("Back to item", 0, 0, 110) { catalogOpen = false; selected = null; refresh() })
+        backToSlots = addRenderableWidget(catalogButton("Back to item", 0, 0, 110) { returnToItemList() })
         close = addRenderableWidget(catalogButton("Close", 0, 0, 80) { onClose() })
         repositionElements()
         refresh()
@@ -163,8 +163,16 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         level.moveCursorToEnd(true)
     }
 
+    private fun returnToItemList() {
+        catalogOpen = false
+        selected = null
+        refresh()
+        list.setFocused(null)
+        setFocused(list)
+    }
+
     private fun applyAndReturn() {
-        if (addToHeldItem()) { catalogOpen = false; selected = null; refresh(); setFocused(list) }
+        if (addToHeldItem()) returnToItemList()
     }
 
     private fun removeFromHeldItem(): Boolean {
@@ -209,6 +217,8 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         val held = minecraft.player?.mainHandItem ?: ItemStack.EMPTY
         val holders = minecraft.connection?.let { CustomEnchantments.registered(it.registryAccess()) }.orEmpty()
         val enchantments = CustomEnchantments.enchantments(held)
+        val focusedRow = rows.indexOf(list.focused)
+        list.setFocused(null)
         rows.clear()
         if (!catalogOpen) {
             enchantments.keySet().sortedBy { it.value().description().string.lowercase() }.forEach { holder ->
@@ -243,6 +253,7 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
             }
         }
         list.setScrollAmount(enchantmentScrollAmount(list.scrollAmount(), rows.size, list.height, resetScroll))
+        if (focusedRow >= 0 && rows.isNotEmpty()) list.setFocused(rows[focusedRow.coerceAtMost(rows.lastIndex)])
         val catalogVisible = catalogOpen
         search.isVisible = catalogVisible
         level.isVisible = catalogVisible
@@ -269,11 +280,11 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
 
     override fun keyPressed(event: KeyEvent): Boolean {
         if (event.isEscape) {
-            if (catalogOpen) { catalogOpen = false; selected = null; refresh() } else onClose()
+            if (catalogOpen) returnToItemList() else onClose()
             return true
         }
         if (catalogOpen && event.isConfirmation && level.isFocused) { applyAndReturn(); return true }
-        if (!event.hasAltDown() && (event.isDown || event.isUp) && (list.isFocused || rows.any { it.isFocused })) {
+        if (!event.hasAltDown() && (event.isDown || event.isUp) && (focused === list || rows.any { it.isFocused })) {
             if (rows.isNotEmpty()) {
                 val current = rows.indexOfFirst { it.isFocused }
                 val target = (if (current < 0) 0 else current + if (event.isDown) 1 else -1).coerceIn(0, rows.lastIndex)
