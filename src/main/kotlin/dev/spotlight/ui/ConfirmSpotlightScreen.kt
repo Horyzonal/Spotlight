@@ -10,6 +10,7 @@ internal class ConfirmSpotlightScreen(
     private val parent: Screen,
     question: String,
     private val explanation: String,
+    private val confirmLabel: String = "Delete",
     private val confirm: () -> Unit,
 ) : Screen(Component.literal(question)) {
     private var left = 0
@@ -26,14 +27,14 @@ internal class ConfirmSpotlightScreen(
         panelWidth = minOf(SpotlightTheme.metric("layout.confirmWidth", 420, 160), (width - 16).coerceAtLeast(1))
         val textWidth = (panelWidth - 20).coerceAtLeast(1)
         lines = font.split(Component.literal("${title.string}\n\n$explanation"), textWidth)
-        hints = font.split(Component.literal("Tab Focus · Enter Press focused button · ${primaryModifierLabel}+Enter Delete · Esc Cancel"), textWidth)
+        hints = font.split(Component.literal("Tab Focus · Enter Press focused button · ${primaryModifierLabel}+Enter $confirmLabel · Esc Cancel"), textWidth)
         panelHeight = minOf(height, 60 + (lines.size + hints.size) * font.lineHeight)
         left = (width - panelWidth) / 2
         top = (height - panelHeight) / 2
         val buttonWidth = ((panelWidth - 24) / 2).coerceAtLeast(1)
         val buttonY = top + panelHeight - 30 - hints.size * font.lineHeight
         val cancel = addRenderableWidget(spotlightButton("Cancel", left + 10, buttonY, buttonWidth) { onClose() })
-        addRenderableWidget(spotlightButton("Delete", left + 14 + buttonWidth, buttonY, buttonWidth) { finish(true) })
+        addRenderableWidget(spotlightButton(confirmLabel, left + 14 + buttonWidth, buttonY, buttonWidth) { finish(true) })
         setInitialFocus(cancel)
     }
 
@@ -56,7 +57,7 @@ internal class ConfirmSpotlightScreen(
         return super.keyPressed(event)
     }
 
-    override fun getNarrationMessage(): Component = Component.literal("${title.string}. $explanation. Cancel selected by default. ${primaryModifierLabel}+Enter confirms deletion. Escape cancels.")
+    override fun getNarrationMessage(): Component = Component.literal("${title.string}. $explanation. Cancel selected by default. ${primaryModifierLabel}+Enter confirms $confirmLabel. Escape cancels.")
 
     override fun extractBackground(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0x99060A12))

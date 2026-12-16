@@ -40,11 +40,11 @@ object SoundControls {
     }
 
     private fun snapshot(): List<SoundInstance> {
-        
+
         val entries = channels().entries.map { it.key to it.value }
         val active = identities.sync(entries.filterNot { it.second.isStopped }.map { it.first }
             .sortedWith(compareBy({ it.identifier.toString() }, { it.sound?.location.toString() })))
-        
+
         entries.filter { identities.isPaused(it.first) }.forEach { (_, handle) ->
             handle.execute { it.pause() }
         }
@@ -56,7 +56,8 @@ object SoundControls {
     internal fun currentSong(): CurrentSong? {
         val active = snapshot()
         val instance = musicInstance?.takeIf { owned -> active.any { it === owned } }
-            ?: identities.latest(active.filter { it.source == SoundSource.MUSIC })
+            ?: identities.latest(active.filter { it.source == SoundSource.MUSIC ||
+                            (it.source == SoundSource.RECORDS && isMusicSound(it.identifier.toString())) })
             ?: return null
         val recording = instance.sound?.location?.toString() ?: return null
         return currentSongMetadata(identities.id(instance), recording, instance.identifier.toString(),
@@ -81,23 +82,23 @@ object SoundControls {
         return true
     }
 
-    
+
     fun stopAll() {
         client().soundManager.stop()
         identities.sync(emptyList())
         musicInstance = null
     }
 
-    
+
     fun catalog(): List<String> = client().soundManager.availableSounds.map { it.toString() }.sorted()
 
     fun play(id: String, volume: Float = 1f, pitch: Float = 1f): String? =
         start(id, volume, pitch, SoundSource.MASTER, false)
 
-    
+
     fun music(): List<String> = catalog().filter(::isMusicSound)
 
-    
+
     fun tracks(): List<MusicTrack> {
         val minecraft = client()
         return loadedMusicTracks(minecraft.resourceManager, minecraft.soundManager)
@@ -107,12 +108,12 @@ object SoundControls {
         val minecraft = client()
         val file = Identifier.tryParse(track.id) ?: return null
         if (!minecraft.resourceManager.getResource(file.withPath("sounds/${file.path}.ogg")).isPresent) return null
-        
+
         if (tracks().none { it.id == track.id }) return null
         return startInstance(TrackSoundInstance(file))
     }
 
-    
+
     fun playMusic(id: String): String? = start(id, 1f, 1f, SoundSource.MUSIC, true)
 
     fun stopMusic(): Boolean {
@@ -169,6 +170,7 @@ internal fun validSoundParameters(volume: Float, pitch: Float): Boolean =
 internal fun isMusicSound(id: String): Boolean {
     val path = id.substringAfter(':')
     return path == "music" || path.startsWith("music.") || path.startsWith("music/") ||
+        path.startsWith("music_disc.") || path.startsWith("records/") ||
         path.contains(".music.") || path.endsWith(".music") || path.contains("/music/")
 }
 
