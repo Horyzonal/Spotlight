@@ -16,6 +16,10 @@ class SpotlightSettings(private val path: Path) {
         private set
     var gridMode: Boolean = false
         private set
+    var autoRunArgumentFreeMacros: Boolean = false
+        private set
+    var retainChatHistory: Boolean = false
+        private set
 
     init {
         if (Files.exists(path)) {
@@ -23,6 +27,12 @@ class SpotlightSettings(private val path: Path) {
             Files.newInputStream(path).use { values.load(it) }
             replaceCommandKey = values.getProperty("replaceCommandKey")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "replaceCommandKey must be true or false" }
+            } ?: false
+            retainChatHistory = values.getProperty("retainChatHistory")?.let {
+                requireNotNull(it.toBooleanStrictOrNull()) { "retainChatHistory must be true or false" }
+            } ?: false
+            autoRunArgumentFreeMacros = values.getProperty("autoRunArgumentFreeMacros")?.let {
+                requireNotNull(it.toBooleanStrictOrNull()) { "autoRunArgumentFreeMacros must be true or false" }
             } ?: false
             gridMode = values.getProperty("gridMode")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "gridMode must be true or false" }
@@ -39,6 +49,16 @@ class SpotlightSettings(private val path: Path) {
     fun setReplaceCommandKey(enabled: Boolean) {
         persist("replaceCommandKey", enabled)
         replaceCommandKey = enabled
+    }
+
+    fun setRetainChatHistory(enabled: Boolean) {
+        persist("retainChatHistory", enabled)
+        retainChatHistory = enabled
+    }
+
+    fun setAutoRunArgumentFreeMacros(enabled: Boolean) {
+        persist("autoRunArgumentFreeMacros", enabled)
+        autoRunArgumentFreeMacros = enabled
     }
 
     fun setGridMode(enabled: Boolean) {

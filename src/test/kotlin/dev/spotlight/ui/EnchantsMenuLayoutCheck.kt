@@ -34,6 +34,42 @@ object EnchantsMenuLayoutCheck {
         check(!shouldFocusEnchantmentLevel(pending = true, catalogOpen = false, validSelection = true))
         check(!shouldFocusEnchantmentLevel(pending = true, catalogOpen = true, validSelection = false))
         check(!shouldFocusEnchantmentLevel(pending = false, catalogOpen = true, validSelection = true))
-        println("Enchants menu: geometry, scroll clamps and queued focus/Escape guards passed")
+        net.minecraft.SharedConstants.tryDetectVersion()
+        net.minecraft.server.Bootstrap.bootStrap()
+        HeadlessInputClient().use {
+            val client = net.minecraft.client.Minecraft.getInstance()
+            val narrator = net.minecraft.client.GameNarrator(client)
+            net.minecraft.client.GameNarrator::class.java.getDeclaredField("narrator").apply { isAccessible = true }
+                .set(narrator, com.mojang.text2speech.Narrator.EMPTY)
+            net.minecraft.client.Minecraft::class.java.getDeclaredField("narrator").apply { isAccessible = true }.set(client, narrator)
+            val glyph = object : com.mojang.blaze3d.font.GlyphInfo {
+                override fun getAdvance() = 6f
+                override fun bake(factory: java.util.function.Function<com.mojang.blaze3d.font.SheetGlyphInfo, net.minecraft.client.gui.font.glyphs.BakedGlyph>): net.minecraft.client.gui.font.glyphs.BakedGlyph = error("Unexpected rendering")
+            }
+            val source = object : net.minecraft.client.gui.font.FontSet(null, net.minecraft.resources.ResourceLocation.withDefaultNamespace("test")) {
+                override fun getGlyphInfo(codepoint: Int, filterFishyGlyphs: Boolean) = glyph
+            }
+            val font = net.minecraft.client.gui.Font({ source }, false)
+            net.minecraft.client.Minecraft::class.java.getDeclaredField("font").apply { isAccessible = true }.set(client, font)
+            val parent = object : net.minecraft.client.gui.screens.Screen(net.minecraft.network.chat.Component.literal("parent")) {}
+            val screen = EnchantsMenuScreen(parent)
+            screen.init(client, 400, 300)
+            val rowsField = EnchantsMenuScreen::class.java.getDeclaredField("rows").apply { isAccessible = true }
+            val listField = EnchantsMenuScreen::class.java.getDeclaredField("list").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            fun rows() = rowsField.get(screen) as List<net.minecraft.client.gui.components.Button>
+            val list = listField.get(screen) as net.minecraft.client.gui.components.events.ContainerEventHandler
+            fun key(code: Int) = screen.keyPressed(code, code, 0)
+            screen.setFocused(list)
+            check(key(com.mojang.blaze3d.platform.InputConstants.KEY_DOWN))
+            val oldRow = list.focused
+            check(oldRow in rows())
+            (oldRow as net.minecraft.client.gui.components.Button).onPress()
+            check(key(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE))
+            check(screen.focused === list && list.focused == null && oldRow !in rows())
+            check(key(com.mojang.blaze3d.platform.InputConstants.KEY_DOWN))
+            check(list.focused in rows())
+        }
+        println("Enchants menu: geometry, scrolling, queued focus and keyboard return passed")
     }
 }
