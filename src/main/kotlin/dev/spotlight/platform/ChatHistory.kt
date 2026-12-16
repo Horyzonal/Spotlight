@@ -52,9 +52,21 @@ internal object ChatHistory {
 
     fun initialize() {
         NeoForge.EVENT_BUS.addListener<ClientChatReceivedEvent.Player> { event ->
+            val signedMessage = event.playerChatMessage
             val message = event.message
             val profile = Minecraft.getInstance().connection?.getPlayerInfo(event.sender)?.profile
             val type = requireNotNull(event.boundChatType)
+            if (EncryptedChat.isSpotlightPacket(message.string) ||
+                signedMessage?.signedContent()?.let(EncryptedChat::isSpotlightPacket) == true) {
+                if (type.chatType().`is`(ChatType.MSG_COMMAND_OUTGOING)) return@addListener
+                val sender = profile
+                val decrypted = sender?.let { EncryptedChat.receiveVerifiedSpotlight(message.string, signedMessage, it.id) }
+                if (sender != null && decrypted != null) {
+                    addDirect(sender.id, sender.name, ChatMessage(sender, Component.literal(sender.name),
+                        Component.literal(decrypted), encrypted = true))
+                } else add(public, ChatMessage(null, null, Component.literal("Rejected unverified, invalid, or replayed Spotlight encrypted message")))
+                return@addListener
+            }
             val entry = ChatMessage(profile, type.name(), message)
             when {
                 type.chatType().`is`(ChatType.MSG_COMMAND_INCOMING) -> {
@@ -87,6 +99,10 @@ internal object ChatHistory {
             // System lines are relay-controlled: never DMs, never trusted 🔒 entries.
             // Name-match attribution below is a display-only heuristic for team-decorated player chat.
             val plain = stripChatFormatting(event.message.string)
+            if (EncryptedChat.isSpotlightPacket(plain)) {
+                add(public, ChatMessage(null, null, Component.literal("Rejected unsigned Spotlight encrypted message")))
+                return@addListener
+            }
             if (EncryptedChat.startsWithPacket(plain)) {
                 val decrypted = EncryptedChat.receive(plain, null)
                 add(public, if (decrypted != null) ChatMessage(null, null, Component.literal("[Unverified system relay] $decrypted"))
@@ -104,6 +120,7 @@ internal object ChatHistory {
             add(public, ChatMessage(null, null, event.message))
         }
         NeoForge.EVENT_BUS.addListener<ClientPlayerNetworkEvent.LoggingOut> {
+            EncryptedChat.clearSpotlightSession()
             public.clear()
             direct.clear()
             encryption.clear()

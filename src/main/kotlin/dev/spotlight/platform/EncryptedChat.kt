@@ -5,6 +5,11 @@ package dev.spotlight.platform
 
 import dev.spotlight.core.requirePlayerName
 import net.minecraft.SharedConstants
+import net.minecraft.network.chat.PlayerChatMessage
+import net.minecraft.util.SignatureValidator
+import net.minecraft.world.entity.player.ProfilePublicKey
+import java.security.MessageDigest
+import java.time.Instant
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.AccountProfileKeyPairManager
 import java.io.ByteArrayInputStream
@@ -28,6 +33,32 @@ import javax.crypto.spec.SecretKeySpec
 
 enum class ChatMode { CC, SPOTLIGHT }
 
+internal class VerifiedSpotlightMessages(private val capacity: Int = 2048) {
+    private val accepted = linkedSetOf<String>()
+
+    fun clear() = accepted.clear()
+
+    fun receive(
+        displayed: String, signed: PlayerChatMessage?, sender: UUID, session: UUID,
+        validator: SignatureValidator, decrypt: (String) -> String?, now: Instant = Instant.now(),
+    ): String? {
+        val message = signed ?: return null
+        if (!EncryptedChat.isSpotlightPacket(displayed) || message.signedContent() != displayed ||
+            !message.hasSignatureFrom(sender) || message.link().sessionId() != session ||
+            message.hasExpiredClient(now) || message.timeStamp().isAfter(now.plusSeconds(30)) || !message.verify(validator)) return null
+        val signature = java.util.Base64.getEncoder().encodeToString(message.signature()!!.bytes())
+        val digest = java.util.Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(displayed.toByteArray(Charsets.UTF_8)))
+        val identity = "signature:$sender:$session:$signature"
+        val packet = "packet:$sender:$digest"
+        if (identity in accepted || packet in accepted) return null
+        val plaintext = decrypt(message.signedContent()) ?: return null
+        accepted += identity
+        accepted += packet
+        while (accepted.size > capacity * 2) accepted.remove(accepted.first())
+        return plaintext
+    }
+}
+
 internal object EncryptedChat {
     private const val PACKET_HEADER = "CCΕNC:"
     private const val SPOTLIGHT_HEADER = "SPTENC:"
@@ -36,6 +67,27 @@ internal object EncryptedChat {
     private val selfKeys by lazy { KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair() }
     private val devEnvironment get() = runCatching { !net.neoforged.fml.loading.FMLEnvironment.production }.getOrDefault(false)
     private val testingAllowed get() = devEnvironment && System.getProperty("spotlight.visualPing") != null
+
+    fun isSpotlightPacket(text: String): Boolean = text.startsWith(SPOTLIGHT_HEADER)
+
+    private val spotlightMessages = VerifiedSpotlightMessages()
+
+    fun clearSpotlightSession() = spotlightMessages.clear()
+
+    fun receiveVerifiedSpotlight(text: String, signed: PlayerChatMessage?, sender: UUID): String? = runCatching {
+        val client = Minecraft.getInstance()
+        val session = client.connection?.getPlayerInfo(sender)?.chatSession ?: return null
+        val certificate = session.profilePublicKey().data()
+        require(!certificate.hasExpired())
+        val certified = ProfilePublicKey.createValidated(requireNotNull(client.profileKeySignatureValidator), sender, certificate)
+        spotlightMessages.receive(text, signed, sender, session.sessionId(), certified.createSignatureValidator(), decrypt = { packet ->
+            val recipient = client.player?.uuid ?: return@receive null
+            val privateKey = ownKeys()?.privateKey() ?: selfKeys.private
+            runCatching {
+                unpackMessage(decryptSpotlight(decodeSpotlightBytes(packet.removePrefix(SPOTLIGHT_HEADER)), privateKey, sender, recipient))
+            }.getOrNull()
+        })
+    }.getOrNull()
 
     fun startsWithPacket(text: String): Boolean = text.startsWith(PACKET_HEADER) || text.startsWith(SPOTLIGHT_HEADER)
 
@@ -87,14 +139,7 @@ internal object EncryptedChat {
                 require(bytes.size <= 32767)
                 String(bytes, Charsets.UTF_8)
             }.getOrNull()
-        if (text.startsWith(SPOTLIGHT_HEADER)) {
-            val recipient = Minecraft.getInstance()?.player?.uuid ?: return null
-            val from = sender ?: return null
-            val privateKey = ownKeys()?.privateKey() ?: selfKeys.private
-            return runCatching {
-                unpackMessage(decryptSpotlight(decodeSpotlightBytes(text.removePrefix(SPOTLIGHT_HEADER)), privateKey, from, recipient))
-            }.getOrNull()
-        }
+        if (isSpotlightPacket(text)) return null // Spotlight requires the signed-message path.
         if (!text.startsWith(PACKET_HEADER)) return null
         val packet = text.removePrefix(PACKET_HEADER)
         val privateKey = ownKeys()?.privateKey() ?: selfKeys.private
