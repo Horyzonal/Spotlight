@@ -73,7 +73,7 @@ object CommandSuggestions {
         val query = text.substring(start)
         val children = commandSuggestionChildren(dispatcher, source, text, start)
         val literals = children.filterIsInstance<LiteralCommandNode<SuggestionContext>>().map { it.literal }
-        val local = mutableListOf<CommandSuggestion>()
+        val local = mutableListOf<CommandSuggestionBatch>()
         val knownRows = mutableMapOf<String, CommandSuggestion>()
         var inferredKind: SelectionKind? = null
         for (node in children) {
@@ -87,7 +87,7 @@ object CommandSuggestions {
                 val row = rule?.copy(value = node.literal, start = start, end = text.length)
                     ?: CommandSuggestion(node.literal, node.literal, start = start, end = text.length,
                         kind = literalKind(literals))
-                local += row
+                local += CommandSuggestionBatch(listOf(row))
                 knownRows[row.value] = row
                 continue
             }
@@ -125,20 +125,16 @@ object CommandSuggestions {
 
             if (!query.startsWith('@') && !query.startsWith('"') && !query.startsWith('\'') &&
                 '[' !in query && '{' !in query) {
-                local += candidates.map { it.copy(start = start, end = text.length) }
+                local += CommandSuggestionBatch(candidates, start, text.length)
             }
             if (kind == SelectionKind.IP && validCommandIp(query)) {
-                local += CommandSuggestion(query, query, "Manual numeric IP; server decides acceptance; client cannot discover player IPs", start, text.length, kind)
+                local += CommandSuggestionBatch(listOf(CommandSuggestion(query, query, "Manual numeric IP; server decides acceptance; client cannot discover player IPs", start, text.length, kind)))
             }
         }
         if (inferredKind == SelectionKind.ENTITIES || inferredKind == SelectionKind.PLAYERS) {
             catalog(SelectionKind.PLAYERS).forEach { knownRows[it.value] = it }
         }
-        val ranked = local.mapNotNull { suggestion ->
-            val score = minOf(commandMatch(query, suggestion.value), commandMatch(query, suggestion.title),
-                if (query.equals("me", true) && suggestion.kind == SelectionKind.PLAYERS && " · me" in suggestion.detail) 0 else Int.MAX_VALUE)
-            if (score == Int.MAX_VALUE) null else score to suggestion
-        }.sortedWith(compareBy({ it.first }, { it.second.value })).map { it.second }.distinctBy { Triple(it.start, it.end, it.value) }.take(LIMIT)
+        val ranked = rankCommandSuggestions(query, local)
         return LocalSuggestions(ranked, knownRows, inferredKind)
     }
 
