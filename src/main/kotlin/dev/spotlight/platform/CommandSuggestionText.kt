@@ -15,7 +15,10 @@ data class CommandSuggestion(
     val end: Int,
     val kind: SelectionKind? = null,
     val iconId: String? = null
-)
+) {
+    internal val normalizedValue: String by lazy { value.lowercase() }
+    internal val normalizedTitle: String by lazy { title.lowercase() }
+}
 
 internal fun validatedSlash(text: String): String {
     require(validCommandText(text)) { "Command must start with /, contain no control characters, and fit 32767 characters after /" }
@@ -92,15 +95,10 @@ internal fun commandTokenStart(text: String): Int {
     return start
 }
 
-private val commandMatchLowerCache = java.util.concurrent.ConcurrentHashMap<String, String>()
-private fun commandMatchLower(text: String): String {
-    if (commandMatchLowerCache.size > 8192) commandMatchLowerCache.clear()
-    return commandMatchLowerCache.getOrPut(text) { text.lowercase() }
-}
+internal fun commandMatch(query: String, value: String): Int =
+    commandMatchNormalized(query.lowercase(), value.lowercase())
 
-internal fun commandMatch(query: String, value: String): Int {
-    val q = commandMatchLower(query)
-    val v = commandMatchLower(value)
+private fun commandMatchNormalized(q: String, v: String): Int {
     if (q.isEmpty() || v == q) return 0
     if (v.startsWith(q) || v.substringAfter(':').startsWith(q)) return 1
     if (q in v) return 2
@@ -135,5 +133,55 @@ internal fun validCommandIp(value: String): Boolean {
     return parts.size == 4 && parts.all { part ->
         part.length in 1..3 && (part.length == 1 || part.first() != '0') &&
             part.all { it in '0'..'9' } && (part.toIntOrNull() ?: 256) <= 255
+    }
+}
+
+
+/** A null span uses each row's own replacement span. */
+internal data class CommandSuggestionBatch(
+    val rows: Iterable<CommandSuggestion>,
+    val start: Int? = null,
+    val end: Int? = null
+) {
+    init { require((start == null) == (end == null)) }
+}
+
+private data class RankedCommandSuggestion(
+    val row: CommandSuggestion, val start: Int, val end: Int, val score: Int, val order: Long
+)
+
+internal fun rankCommandSuggestions(query: String, batches: Iterable<CommandSuggestionBatch>): List<CommandSuggestion> {
+    val q = query.lowercase()
+    val best = HashMap<Triple<Int, Int, String>, RankedCommandSuggestion>()
+    val comparator = compareBy<RankedCommandSuggestion>({ it.score }, { it.row.value }, { it.order })
+    var order = 0L
+    for (batch in batches) for (row in batch.rows) {
+        val currentOrder = order++
+        val value = row.normalizedValue
+        var score = commandMatchNormalized(q, value)
+        if (score != 0) {
+            if (row.normalizedTitle != value) score = minOf(score, commandMatchNormalized(q, row.normalizedTitle))
+            if (query.equals("me", true) && row.kind == SelectionKind.PLAYERS && " · me" in row.detail) score = 0
+        }
+        if (score == Int.MAX_VALUE) continue
+        val start = batch.start ?: row.start
+        val end = batch.end ?: row.end
+        val key = Triple(start, end, row.value)
+        val previous = best[key]
+        if (previous == null || score < previous.score) {
+            best[key] = RankedCommandSuggestion(row, start, end, score, currentOrder)
+        }
+    }
+    val top = java.util.PriorityQueue<RankedCommandSuggestion>(128, comparator.reversed())
+    for (candidate in best.values) {
+        if (top.size < 128) top.add(candidate)
+        else if (comparator.compare(candidate, top.peek()) < 0) {
+            top.poll()
+            top.add(candidate)
+        }
+    }
+    return top.sortedWith(comparator).map {
+        if (it.start == it.row.start && it.end == it.row.end) it.row
+        else it.row.copy(start = it.start, end = it.end)
     }
 }
