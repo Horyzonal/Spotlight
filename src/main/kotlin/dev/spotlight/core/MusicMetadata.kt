@@ -11,7 +11,7 @@ data class MusicTrack(
 }
 
 object MusicMetadata {
-    
+
     private val known = buildMap<String, Pair<String, String>> {
         fun tracks(artist: String, folder: String, names: String) {
             names.split('|').forEach { entry ->
@@ -32,10 +32,26 @@ object MusicMetadata {
         tracks("Lena Raine", "game/swamp", "aerie|firebugs|labyrinthine")
         tracks("Kumi Tanioka", "game", "an_ordinary_day|comforting_memories|floating_dream")
         tracks("Aaron Cherof", "game", "a_familiar_room|bromeliad|crescent_dunes|echo_in_the_wind")
+        tracks("Aaron Cherof", "game", "featherfall")
+        tracks("fingerspit", "game", "ebb")
+        "13|cat|blocks|chirp|far|mall|mellohi|stal|strad|ward|11|wait".split('|').forEach { put("minecraft:records/$it", it to "C418") }
+        put("minecraft:records/bounce", "Bounce" to "fingerspit")
     }
 
     fun track(id: String, eventIds: Set<String>): MusicTrack {
-        val metadata = known[id]
+        val path = id.removePrefix("minecraft:")
+        val translationKey = if (!id.startsWith("minecraft:")) null else when {
+            path.startsWith("music/") -> path.replace('/', '.')
+            path.startsWith("records/") -> "jukebox_song.minecraft.${path.removePrefix("records/")}"
+            else -> null
+        }
+        val translated = translationKey?.let { key ->
+            val language = net.minecraft.locale.Language.getInstance()
+            if (language.has(key)) language.getOrDefault(key).split(" - ", limit = 2)
+                .takeIf { it.size == 2 && it.all(String::isNotBlank) }
+                ?.let { it[1] to it[0] } else null
+        }
+        val metadata = translated ?: known[id]
         return MusicTrack(id, metadata?.first ?: humanize(id.substringAfterLast('/').substringAfter(':')),
             metadata?.second, eventIds.toSet())
     }

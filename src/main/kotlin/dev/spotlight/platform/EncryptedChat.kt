@@ -129,7 +129,7 @@ internal object EncryptedChat {
             "Encrypted message is too long for Minecraft chat (${command.length}/${SharedConstants.MAX_CHAT_LENGTH - 1} characters)"
         }
         connection.sendCommand(command)
-        ChatHistory.addOutgoing(recipient.profile.id, text, encrypted = true)
+        ChatHistory.addOutgoing(recipient.profile.id, if (testing) "[TEST / plaintext] $text" else text, encrypted = !testing)
     }
 
     fun receive(text: String, sender: UUID? = null): String? {
