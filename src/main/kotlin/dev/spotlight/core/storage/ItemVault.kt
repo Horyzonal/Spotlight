@@ -17,6 +17,7 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
             return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input -> java.util.zip.GZIPInputStream(input).use { gzip -> NbtIo.read(java.io.DataInputStream(gzip), NbtAccounter(64L * 1024 * 1024)) } }
         }
     }
+    internal var beforeCurrentWrite: () -> Unit = {}
     private val current = directory.resolve("vault.nbt")
     private var state: CompoundTag
     init {
@@ -55,19 +56,25 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
             evict.add(path)
         }
         check(projected <= diskCap) { "Vault disk cap $diskCap bytes reached; edit not saved" }
-        evict.forEach { Files.delete(it) }
+        // Keep recovery files until commit; publication can temporarily exceed the logical cap.
         val revision = directory.resolve("revision-${next.getLong("Revision")}-${UUID.randomUUID()}.nbt")
         atomicWrite(revision, bytes, false)
         try {
+            beforeCurrentWrite()
             atomicWrite(current, bytes, true)
         } catch (failure: Exception) {
             try { Files.deleteIfExists(revision) } catch (cleanup: Exception) { failure.addSuppressed(cleanup) }
             throw failure
         }
         state = next
+        evict.forEach { path ->
+            try { Files.deleteIfExists(path) } catch (failure: Exception) {
+                System.err.println("Vault committed, but could not delete $path: $failure")
+            }
+        }
         runCatching {
             history().dropLast(100).forEach { Files.delete(directory.resolve(it)) }
-        }
+        }.onFailure { System.err.println("Vault committed, but history cleanup failed: $it") }
     }
     fun mutatePage(number: Int, edit: (CompoundTag, CompoundTag) -> Unit) {
         page(number)

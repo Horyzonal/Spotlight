@@ -31,6 +31,7 @@ internal class ChatLog {
     }
     fun messages(): List<ChatMessage> = entries.toList()
     fun clear() = entries.clear()
+    fun replace(messages: List<ChatMessage>) { entries.clear(); entries.addAll(messages.takeLast(200)) }
 }
 
 internal data class DirectChat(
@@ -46,6 +47,26 @@ internal object ChatHistory {
     private val public = ChatLog()
     private val direct = linkedMapOf<UUID, DirectChat>()
     private val encryption = mutableMapOf<UUID, ChatMode>()
+    private val plaintextReconnectGuard = PlaintextReconnectGuard()
+    private data class SavedChat(val publicMessages: List<ChatMessage>, val conversations: List<Triple<UUID, String, List<ChatMessage>>>)
+    private val retained = linkedMapOf<String, SavedChat>()
+    private var scope: String? = null
+
+    private fun serverScope(): String? {
+        val client = Minecraft.getInstance()
+        val account = client.user.profileId
+        val server = client.currentServer?.ip?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
+        return "$account@$server"
+    }
+
+    fun clearRetained() { retained.clear() }
+
+    private fun saveRetained() {
+        val key = scope ?: return
+        retained.remove(key)
+        retained[key] = SavedChat(public.messages(), direct.values.toList().takeLast(200).map { Triple(it.id, it.name, it.log.messages()) })
+        while (retained.size > 10) retained.remove(retained.keys.first())
+    }
     private var lastOpen: UUID? = null
     var revision = 0
         private set
@@ -71,7 +92,7 @@ internal object ChatHistory {
                         val decrypted = EncryptedChat.receive(message.string, sender.id)
                         addDirect(sender.id, sender.name, if (decrypted == null) ChatMessage(null, null,
                             Component.literal("Unable to decrypt or unsupported C2C packet"))
-                        else ChatMessage(sender, type.name(), Component.literal(decrypted), encrypted = true))
+                        else ChatMessage(sender, type.name(), Component.literal(if (message.string.startsWith(EncryptedChat.TEST_PACKET_HEADER)) "[TEST / plaintext] $decrypted" else decrypted), encrypted = !message.string.startsWith(EncryptedChat.TEST_PACKET_HEADER)))
                     } else addDirect(sender.id, sender.name, entry)
                 }
                 type.chatType() == ChatType.MSG_COMMAND_OUTGOING -> {
@@ -85,7 +106,7 @@ internal object ChatHistory {
                     val decrypted = EncryptedChat.receive(message.string, profile.id)
                     addDirect(profile.id, profile.name, if (decrypted == null) ChatMessage(null, null,
                         Component.literal("Unable to decrypt or unsupported C2C packet"))
-                    else ChatMessage(profile, type.name(), Component.literal(decrypted), encrypted = true))
+                    else ChatMessage(profile, type.name(), Component.literal(if (message.string.startsWith(EncryptedChat.TEST_PACKET_HEADER)) "[TEST / plaintext] $decrypted" else decrypted), encrypted = !message.string.startsWith(EncryptedChat.TEST_PACKET_HEADER)))
                 }
                 else -> add(public, entry)
             }
@@ -115,7 +136,22 @@ internal object ChatHistory {
             }
             add(public, ChatMessage(null, null, message))
         }
+        ClientPlayConnectionEvents.JOIN.register { _, _, _ ->
+            scope = serverScope()
+            if (Spotlight.spotlightSettings?.retainChatHistory == true) {
+                retained[scope]?.let { saved ->
+                    public.replace(saved.publicMessages)
+                    saved.conversations.forEach { (id, name, messages) ->
+                        direct[id] = DirectChat(id, name).also { it.log.replace(messages) }
+                    }
+                    revision++
+                }
+            } else clearRetained()
+        }
         ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
+            if (Spotlight.spotlightSettings?.retainChatHistory == true) saveRetained() else clearRetained()
+            scope = null
+            plaintextReconnectGuard.disconnect()
             EncryptedChat.clearSpotlightSession()
             public.clear()
             direct.clear()
@@ -124,6 +160,8 @@ internal object ChatHistory {
             revision++
         }
         ClientLifecycleEvents.CLIENT_STOPPING.register {
+            clearRetained()
+            scope = null
             EncryptedChat.clearSpotlightSession()
             public.clear()
             direct.clear()
@@ -194,6 +232,9 @@ internal object ChatHistory {
     fun conversations(): List<DirectChat> = direct.values.toList()
     fun messages(player: UUID?): List<ChatMessage> =
         if (player == null) public.messages() else direct[player]?.log?.messages().orEmpty()
+
+    fun requiresPlaintextConfirmation(player: UUID): Boolean = plaintextReconnectGuard.requiresConfirmation(player)
+    fun confirmPlaintext(player: UUID) = plaintextReconnectGuard.confirm(player)
 
     fun isEncrypted(player: UUID): Boolean = player in encryption
     fun encryptionMode(player: UUID): ChatMode? = encryption[player]
