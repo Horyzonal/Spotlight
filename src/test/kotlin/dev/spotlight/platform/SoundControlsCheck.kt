@@ -15,6 +15,8 @@ object SoundControlsCheck {
         }
         val loaded = listOf("minecraft:music.menu", "mod:music/track", "mod:ambient.music.night", "mod:music", "mod:block.music", "mod:entity.cat.ambient", "musicmod:block.break", "mod:musical.bell")
         check(loaded.filter(::isMusicSound) == loaded.take(5))
+        check(isMusicSound("minecraft:music_disc.cat") && isMusicSound("minecraft:records/cat"))
+        check(!isMusicSound("minecraft:music_discontinued") && !isMusicSound("minecraft:recording/cat"))
         data class EqualSound(val name: String)
         val first = EqualSound("same")
         val second = EqualSound("same")
@@ -37,7 +39,7 @@ object SoundControlsCheck {
         tokens.setPaused(first, true)
         check(tokens.isPaused(first))
         check(tokens.sync(listOf(first)).single() === first && tokens.isPaused(first))
-        check(tokens.id(first) == liveId) 
+        check(tokens.id(first) == liveId)
         tokens.setPaused(first, true)
         check(tokens.isPaused(first))
         tokens.setPaused(first, false)
