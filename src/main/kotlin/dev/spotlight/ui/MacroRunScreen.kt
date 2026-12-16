@@ -307,7 +307,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
             command = expanded
             val connection = requireNotNull(minecraft!!.connection) { "Join a world first" }
             when {
-                expanded.startsWith("//") -> connection.sendCommand(dev.spotlight.platform.collapseCommandSpaces(expanded.substring(1)).trimEnd(' '))
+                expanded.startsWith("//") -> connection.sendCommand(expanded.substring(1))
                 expanded.startsWith('/') -> Spotlight.executeSlash(expanded)
                 else -> connection.sendChat(expanded)
             }

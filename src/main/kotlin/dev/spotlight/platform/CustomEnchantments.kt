@@ -17,6 +17,17 @@ import net.minecraft.world.level.GameType
 
 object CustomEnchantments {
 
+    class HeldSelection(val slot: Int, stack: ItemStack) {
+        private val original = stack.copy()
+
+        fun matches(slot: Int, stack: ItemStack): Boolean =
+            this.slot in 0..8 && this.slot == slot && ItemStack.matches(original, stack)
+
+        fun requireMatches(slot: Int, stack: ItemStack) {
+            check(matches(slot, stack)) { "Held item changed; review refreshed editor and confirm again" }
+        }
+    }
+
     fun parseLevel(text: String): Int? = text.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }
         ?.toIntOrNull()?.takeIf { it in 1..255 }
 
@@ -61,20 +72,20 @@ object CustomEnchantments {
             }
         }
 
-    fun apply(holder: Holder<Enchantment>, enchantmentLevel: Int): String {
-        val c = ctx()
+    fun apply(holder: Holder<Enchantment>, enchantmentLevel: Int, selection: HeldSelection): String {
+        val c = ctx(selection)
         require(holder in registered(c.connection.registryAccess())) { "Enchantment registry changed; reopen editor" }
         return deliverHeld(c, build(c.original, mapOf(holder to enchantmentLevel)))
     }
 
-    fun remove(holder: Holder<Enchantment>): String {
-        val c = ctx()
+    fun remove(holder: Holder<Enchantment>, selection: HeldSelection): String {
+        val c = ctx(selection)
         check((enchantments(c.original)[holder.value()] ?: 0) > 0) { "Enchantment not on held item" }
         return deliverHeld(c, buildWithout(c.original, holder))
     }
 
-    fun duplicateToBook(): String {
-        val c = ctx()
+    fun duplicateToBook(selection: HeldSelection): String {
+        val c = ctx(selection)
         val book = duplicatedBook(c.original)
         ClientItemStorage.validateStack(book)
         book.save(net.minecraft.nbt.CompoundTag())
@@ -105,7 +116,7 @@ object CustomEnchantments {
         }
     }
 
-    private fun ctx(): Ctx {
+    private fun ctx(selection: HeldSelection): Ctx {
         val client = Minecraft.getInstance()
         val player = requireNotNull(client.player) { "Join a world first" }
         val level = requireNotNull(client.level) { "Join a world first" }
@@ -115,6 +126,7 @@ object CustomEnchantments {
         val slot = inventory.selected
         check(client.isSameThread) { "Enchantment editing requires the client thread" }
         val original = player.mainHandItem.copy()
+        selection.requireMatches(slot, original)
         require(!original.isEmpty) { "Hold an item" }
         val c = Ctx(client, player, level, connection, gameMode, inventory, slot, original)
         check(c.unavailableReason() == null) { c.unavailableReason().orEmpty() }

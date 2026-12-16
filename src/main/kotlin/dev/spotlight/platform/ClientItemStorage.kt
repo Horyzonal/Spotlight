@@ -32,7 +32,11 @@ object ClientItemStorage {
         require(!stack.isEmpty) { "Empty stack" }
         return stack.save(CompoundTag())
     }
-    fun decode(raw: CompoundTag): ItemStack = ItemStack.of(raw).also {
+    private fun validateRawDamage(raw: CompoundTag) {
+        val tag = raw.get("tag") as? CompoundTag ?: return
+        require(!tag.contains("Damage", 99) || tag.getInt("Damage") >= 0) { "Invalid stack damage; raw NBT preserved" }
+    }
+    fun decode(raw: CompoundTag): ItemStack = ItemStack.of(raw.also(::validateRawDamage)).also {
         require(!it.isEmpty && it.count in 1..it.maxStackSize) { "Invalid stack; raw NBT preserved" }
     }
     internal fun validateStack(stack: ItemStack) {
@@ -54,9 +58,10 @@ object ClientItemStorage {
     fun page(number: Int): CompoundTag { ItemVault.page(number); return section("Pages")[number.toString()] ?: CompoundTag().apply { putString("Name", "Page $number"); put("Items", ListTag()) } }
     fun items(container: CompoundTag): Map<Int, CompoundTag> {
         val result = linkedMapOf<Int, CompoundTag>()
-        val entries = container.get("Items")
-        require(entries == null || entries is ListTag && (entries.isEmpty() || entries.elementType.toInt() == 10)) { "Items must contain compounds" }
-        for (entry in container.getList("Items", 10)) {
+        // Unset local inventory has no Items; a present malformed tag must never become empty.
+        val entries = container.get("Items") ?: return emptyMap()
+        require(entries is ListTag) { "Items must be a list" }
+        for (entry in entries) {
             require(entry is CompoundTag) { "Items must contain compounds" }
             require(entry.contains("Slot", 1)) { "Missing byte Slot" }
             val slot = entry.getByte("Slot").toInt() and 255
@@ -302,15 +307,42 @@ object ClientItemStorage {
         store().mutate { it.getCompound("Pages").put(number.toString(), container(imported.getString("Name"), stacks)) }
     }
     fun history() = store().history()
-    fun restoreRevision(name: String) {
-        store().restoreRevision(name) { restored ->
-            fun validateStack(raw: CompoundTag) {
-                decode(raw).also { validateStack(it) }
-            }
-            restored.getCompound("Pages").allKeys.forEach { key -> items(restored.getCompound("Pages").getCompound(key)).values.forEach(::validateStack) }
-            restored.getCompound("Kits").allKeys.forEach { key -> items(restored.getCompound("Kits").getCompound(key)).values.forEach(::validateStack) }
-            restored.getCompound("Archive").allKeys.forEach { key -> validateStack(restored.getCompound("Archive").getCompound(key)) }
+    internal fun validateRevision(restored: CompoundTag, readStack: (CompoundTag) -> ItemStack = ::decode) {
+        fun validateStack(raw: CompoundTag) {
+            require(raw.get("id") is StringTag && raw.get("Count") is ByteTag && raw.getByte("Count") > 0 && (!raw.contains("tag") || raw.get("tag") is CompoundTag)) { "Invalid restored stack" }
+            validateRawDamage(raw)
+            val stack = readStack(raw)
+            require(!stack.isEmpty && stack.count in 1..stack.maxStackSize) { "Invalid restored stack count" }
+            ClientItemStorage.validateStack(stack)
         }
+        for (section in listOf("Pages", "Kits", "Archive")) {
+            val entries = restored.get(section)
+            require(entries is CompoundTag) { "Invalid revision $section" }
+            for (key in entries.allKeys) {
+                if (section == "Pages") {
+                    val number = key.toIntOrNull()
+                    require(number != null && number > 0 && key == number.toString()) { "Invalid page key: $key" }
+                }
+                val entry = entries.get(key)
+                require(entry is CompoundTag) { "Invalid $section entry" }
+                if (section == "Archive") validateStack(entry) else {
+                    require(entry.get("Items") is ListTag) { "$section Items must be a list" }
+                    items(entry).values.forEach(::validateStack)
+                }
+            }
+        }
+        restored.get("Cursor")?.let {
+            require(it is CompoundTag) { "Invalid cursor" }
+            validateStack(it)
+        }
+        restored.get("CursorSource")?.let {
+            require(it is CompoundTag && restored.get("Cursor") is CompoundTag) { "Invalid cursor source" }
+            require(it.get("Page") is IntTag && it.get("Slot") is IntTag) { "Invalid cursor source fields" }
+            require(it.getInt("Page") > 0 && it.getInt("Slot") in 0..53) { "Invalid cursor source" }
+        }
+    }
+    fun restoreRevision(name: String) {
+        store().restoreRevision(name) { validateRevision(it) }
         previousObserved = emptyList()
     }
     fun tick() {
