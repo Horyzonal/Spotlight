@@ -78,10 +78,23 @@ class SelectorScreen(
         val flags = SuggestionsBuilder("", 0)
         EntitySelectorOptions.suggestNames(EntitySelectorParser(StringReader("@e"), true), flags)
         val names = flags.build().list.map { it.text.removeSuffix("=") }.distinct()
-        flagButton = addRenderableWidget(catalogButton("Flag: $flag", left, top + 48, panelWidth / 2 - 2) {
+        val flagInput = addRenderableWidget(SpotlightEditBox(font, left, top + 48, panelWidth / 4 - 2, 20, catalogText("Flag name")))
+        flagInput.setMaxLength(256)
+        flagInput.setHint(catalogText("Flag name"))
+        flagInput.value = flag
+        flagInput.setResponder {
+            flag = it
+            flagButton.message = catalogText("Next flag: $flag")
+            if (::value.isInitialized) {
+                value.value = Regex("\\b${Regex.escape(flag)}=([^\\],]*)").find(draft)?.groupValues?.get(1) ?: ""
+                page = 0
+                rebuildChoices()
+            }
+        }
+        flagButton = addRenderableWidget(catalogButton("Next flag: $flag", left + panelWidth / 4 + 2, top + 48, panelWidth / 4 - 4) {
             flag = names.getOrElse((names.indexOf(flag) + 1) % names.size.coerceAtLeast(1)) { "type" }
-            flagButton.message = catalogText("Flag: $flag")
-            value.value = Regex("\\b$flag=([^\\],]*)").find(draft)?.groupValues?.get(1) ?: ""
+            flagInput.value = flag
+            value.value = Regex("\\b${Regex.escape(flag)}=([^\\],]*)").find(draft)?.groupValues?.get(1) ?: ""
             page = 0
             rebuildChoices()
             focusValuePending = true

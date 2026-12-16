@@ -22,6 +22,26 @@ import net.minecraft.util.FormattedCharSequence
 import java.util.UUID
 import kotlin.math.sign
 
+internal class ChatDrafts(initial: UUID?) {
+    var selected: UUID? = initial
+        private set
+    private val drafts = mutableMapOf<UUID?, String>()
+    private var connection: Any? = null
+    private var connectionSet = false
+
+    val value: String get() = drafts[selected].orEmpty()
+    fun edit(value: String) { drafts[selected] = value }
+    fun select(id: UUID?) { selected = id }
+    fun updateConnection(current: Any?): Boolean {
+        if (connectionSet && connection === current) return false
+        val changed = connectionSet
+        connectionSet = true
+        connection = current
+        if (changed) drafts.clear()
+        return changed
+    }
+}
+
 class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     private data class Row(
         val message: ChatMessage,
@@ -30,8 +50,9 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         val timestamp: String? = null,
     )
 
-    private var selected: UUID? = ChatHistory.lastChat()
-    private var draft = ""
+    private val drafts = ChatDrafts(ChatHistory.lastChat())
+    private val selected get() = drafts.selected
+    private var updatingInput = false
     private var status = ""
     private var left = 0
     private var top = 0
@@ -69,7 +90,9 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     override fun onClose() { minecraft!!.setScreen(parent) }
 
     override fun init() {
-        selected?.let { id -> ChatHistory.conversation(id)?.let { selected = ChatHistory.open(it.name) } }
+        emojiOpen = false
+        drafts.updateConnection(minecraft!!.connection)
+        selected?.let { id -> ChatHistory.conversation(id)?.let { drafts.select(ChatHistory.open(it.name)) } }
         panelWidth = minOf(640, (width - 16).coerceAtLeast(1))
         panelHeight = minOf(400, (height - 16).coerceAtLeast(1))
         left = (width - panelWidth) / 2
@@ -92,8 +115,14 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         input = addRenderableWidget(SpotlightEditBox(font, contentLeft + 12, top + panelHeight - 34,
             contentWidth - 74, 22, catalogText("Message")))
         input.setMaxLength(256)
-        input.value = draft
-        input.setResponder { draft = it }
+        input.value = drafts.value
+        val currentInput = input
+        input.setResponder { text ->
+            if (currentInput === input && !updatingInput) {
+                if (syncConnection()) return@setResponder
+                drafts.edit(text)
+            }
+        }
         addRenderableWidget(catalogButton("☺", left + panelWidth - 98, top + panelHeight - 34, 32, 22) {
             openEmojiPopup()
         }).setTooltip(Tooltip.create(catalogText("Search and insert emoji")))
@@ -104,8 +133,21 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         setInitialFocus(input)
     }
 
+    private fun syncConnection(): Boolean {
+        if (!drafts.updateConnection(minecraft!!.connection)) return false
+        if (::input.isInitialized) restoreInput()
+        return true
+    }
+
+    private fun restoreInput() {
+        updatingInput = true
+        try { input.value = drafts.value } finally { updatingInput = false }
+    }
+
     private fun select(player: UUID?) {
-        selected = player
+        syncConnection()
+        drafts.select(player)
+        restoreInput()
         ChatHistory.rememberChat(player)
         status = ""
         followLatest = true
@@ -127,7 +169,13 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         tabButtons.forEach(::removeWidget)
         tabButtons.clear()
         val conversations = ChatHistory.conversations()
-        if (selected != null && conversations.none { it.id == selected }) selected = null
+        if (selected != null && conversations.none { it.id == selected }) {
+            drafts.select(null)
+            restoreInput()
+            ChatHistory.rememberChat(null)
+            updateInputHint()
+            updateEncryptionButton()
+        }
         val visible = ((top + panelHeight - 12 - (top + 88)) / 32).coerceAtLeast(0)
         tabOffset = tabOffset.coerceIn(0, (conversations.size - visible).coerceAtLeast(0))
         conversations.drop(tabOffset).take(visible).forEachIndexed { index, chat ->
@@ -164,7 +212,8 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     }
 
     private fun send() {
-        val text = draft.trim()
+        if (syncConnection()) return
+        val text = drafts.value.trim()
         if (text.isEmpty()) return
         try {
             require(text.length <= 256 && text.none { it < ' ' }) { "Message must be 1..256 characters without control characters" }
@@ -172,6 +221,20 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
             val player = selected?.let { ChatHistory.conversation(it) }
             if (player != null) requirePlayerName(player.name)
             val mode = player?.let { ChatHistory.encryptionMode(it.id) }
+            if (player != null && mode == null && ChatHistory.requiresPlaintextConfirmation(player.id)) {
+                val recipient = player.id
+                minecraft!!.setScreen(ConfirmSpotlightScreen(this, "Send an unencrypted message?",
+                    "Encryption mode reset after disconnect. This message will be plaintext and visible to the server.", "Send plaintext") {
+                    if (minecraft!!.connection !== connection || selected != recipient || drafts.value.trim() != text ||
+                        ChatHistory.encryptionMode(recipient) != null || ChatHistory.conversation(recipient)?.name != player.name) {
+                        status = "Conversation changed; review before sending"
+                    } else {
+                        ChatHistory.confirmPlaintext(recipient)
+                        send()
+                    }
+                })
+                return
+            }
             when {
                 selected == null -> connection.sendChat(text)
                 player == null -> error("Chat unavailable")
@@ -259,8 +322,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
 
     private fun insertEmoji(id: String?) {
         val emoji = emojiEntries().find { it.id == id }?.detail ?: return
-        draft += emoji
-        input.value = draft
+        input.value = drafts.value + emoji
         setFocused(input)
         input.isFocused = true
         input.setCursorPosition(input.value.length)
@@ -269,6 +331,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
 
     override fun tick() {
         super.tick()
+        syncConnection()
         if (revision != ChatHistory.revision) {
             revision = ChatHistory.revision
             rebuildTabs()

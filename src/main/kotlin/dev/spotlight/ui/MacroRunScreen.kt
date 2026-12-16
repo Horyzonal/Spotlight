@@ -25,6 +25,8 @@ internal fun macroButton(label: String, x: Int, y: Int, width: Int, onPress: () 
 internal fun macroSubmissionAction(argumentIndex: Int, argumentCount: Int): String =
     if (argumentIndex + 1 < argumentCount) "Next" else "Run"
 
+internal fun macroRunsAutomatically(argumentCount: Int, enabled: Boolean) = argumentCount == 0 && enabled
+
 internal class MacroExecutionState {
     private var attempted = false
     var executing = false
@@ -105,11 +107,10 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
         try { arguments = MacroTemplates.arguments(macro.template) }
         catch (failure: Exception) { error = failure.message ?: failure.javaClass.simpleName }
         if (arguments.isEmpty()) {
-            run(automatic = true)
+            if (macroRunsAutomatically(arguments.size, Spotlight.spotlightSettings?.autoRunArgumentFreeMacros == true)) run(automatic = true)
             if (execution.completed) return
-            command?.let {
-                addRenderableWidget(catalogDetails(left, 48, panelWidth, (height - 156).coerceAtLeast(24), catalogText(it), font))
-            }
+            updateLivePreview()
+            addRenderableWidget(catalogDetails(left, 48, panelWidth, (height - 156).coerceAtLeast(24), catalogText(command ?: liveText), font))
         } else {
             val previewHeight = (height - 260).coerceIn(12, 72)
             livePreview = addRenderableWidget(catalogDetails(left, 42, panelWidth, previewHeight, Component.empty(), font))
@@ -141,8 +142,9 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
             form!!.setFocused(fields[index])
             setInitialFocus(form!!)
         }
-        controls(if (arguments.isEmpty()) "Retry Run" else "Run", ::submit)
+        controls("Run", ::submit)
     }
+
 
     private fun activate(target: Int) {
         index = target
@@ -354,7 +356,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(graphics)
         val heading = arguments.getOrNull(index)?.let { "${macro.name} · ${index + 1}/${arguments.size} · ${it.name}: ${it.type.name.lowercase()}" }
-            ?: "${macro.name} · Could not run"
+            ?: "${macro.name} · Preview"
         graphics.themeText(font, catalogClip(font, heading, panelWidth), left, 20, SpotlightTheme.color(0xFFF2F5FC))
         (error ?: variableError)?.let { font.split(catalogText(it), panelWidth).take(2).forEachIndexed { line, text ->
             graphics.themeText(font, text, left, height - 64 + line * font.lineHeight, SpotlightTheme.color(0xFFFFB4A9))
