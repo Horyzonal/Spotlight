@@ -87,8 +87,9 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
                 importOpen = !importOpen; historyOpen = false; rebuildWidgets()
             },
             catalogButton("Reset", 0, 0, 100) {
-                base = DyeColor.WHITE; dye = DyeColor.WHITE; layers.clear(); editingLayer = -1
-                notice = "Draft reset"; saveDraft(); refresh()
+                if (layers.isNotEmpty()) {
+                    minecraft.setScreen(ConfirmSpotlightScreen(this, "Reset banner draft?", "Removes all draft layers and resets colors. This cannot be undone.", "Reset") { resetDraft() })
+                } else resetDraft()
             },
             catalogButton(if (historyOpen) "Hide history" else "History", 0, 0, 100) {
                 historyOpen = !historyOpen; importOpen = false; rebuildWidgets()
@@ -163,7 +164,6 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
         status = catalogDetails(0, 0, 100, 28, catalogText(notice), font)
         giveBanner = catalogButton("Give banner", 0, 0, 100) { give(false) }
         giveShield = catalogButton("Give shield", 0, 0, 100) { give(true) }
-        try { store.saveDraft(base, layers.toList()) } catch (error: Exception) { failure = error.message ?: error.javaClass.simpleName }
         rows += listOf(status, giveBanner, giveShield)
         rows += listOf(catalogButton("Close", 0, 0, 100) { onClose() })
         form = addRenderableWidget(Form())
@@ -197,6 +197,17 @@ class BannerEditorScreen(private val parent: Screen?) : Screen(catalogText("Bann
             dev.spotlight.platform.notifySpotlight(notice)
         } catch (error: Exception) {
             notice = "Give failed: ${error.message ?: error.javaClass.simpleName}"
+        }
+        refresh()
+    }
+
+    private fun resetDraft() {
+        try {
+            store.saveDraft(DyeColor.WHITE, emptyList())
+            base = DyeColor.WHITE; dye = DyeColor.WHITE; layers.clear(); editingLayer = -1
+            notice = "Draft reset"
+        } catch (error: Exception) {
+            notice = "Cannot save banner draft: ${error.message ?: error.javaClass.simpleName}"
         }
         refresh()
     }

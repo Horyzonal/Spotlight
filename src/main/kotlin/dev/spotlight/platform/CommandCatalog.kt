@@ -46,13 +46,18 @@ internal object CommandCatalog {
         it.key().identifier().toString() == if (':' in id) id else "minecraft:$id"
     }
 
-    private data class EntriesKey(val registry: Registry<*>, val size: Int, val kind: SelectionKind, val language: String?)
-    private val entriesCache = HashMap<EntriesKey, List<CommandSuggestion>>()
+    private data class EntriesKey(val registry: Registry<*>, val kind: SelectionKind)
+    private data class CachedEntries(val language: net.minecraft.locale.Language, val values: Map<*, *>, val rows: List<CommandSuggestion>)
+    private val entriesCache = HashMap<EntriesKey, CachedEntries>()
 
     fun entries(registry: Registry<*>, kind: SelectionKind, tags: Boolean = false): List<CommandSuggestion> {
         if (tags) return buildEntries(registry, kind, true)
-        val key = EntriesKey(registry, registry.entrySet().size, kind, Minecraft.getInstance()?.options?.languageCode)
-        return entriesCache.getOrPut(key) { buildEntries(registry, kind, false) }
+        val key = EntriesKey(registry, kind)
+        val language = net.minecraft.locale.Language.getInstance()
+        val values = registry.entrySet().associate { it.key to it.value }
+        val cached = entriesCache[key]
+        if (cached != null && cached.language === language && cached.values == values) return cached.rows
+        return buildEntries(registry, kind, false).also { entriesCache[key] = CachedEntries(language, values, it) }
     }
 
     private fun buildEntries(registry: Registry<*>, kind: SelectionKind, tags: Boolean): List<CommandSuggestion> {

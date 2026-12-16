@@ -12,7 +12,7 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
     override fun init() {
         val w = minOf(360, (width - 20).coerceAtLeast(1))
         val x = (width - w) / 2
-        val y = maxOf(36, (height - 160) / 2)
+        val y = maxOf(24, (height - 212) / 2)
         val settings = Spotlight.spotlightSettings
         val toggle = addRenderableWidget(catalogButton(label(), x, y, w) {
             try {
@@ -64,7 +64,32 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
         })
         gridToggle.active = settings != null
         gridToggle.setTooltip(Tooltip.create(catalogText("Replace the result list with three columns of rectangular cards. Arrow keys navigate the grid.")))
-        addRenderableWidget(catalogButton("Back", x, y + 104, w) { onClose() })
+        val macroToggle = addRenderableWidget(catalogButton("Run argument-free macros immediately: ${if (settings?.autoRunArgumentFreeMacros == true) "ON" else "OFF"}", x, y + 104, w) {
+            try {
+                requireNotNull(settings) { "Spotlight settings unavailable" }.setAutoRunArgumentFreeMacros(!settings.autoRunArgumentFreeMacros)
+                error = null
+            } catch (failure: Exception) {
+                error = "Cannot save Spotlight settings: ${failure.message}"
+                notifySpotlight(error!!)
+            }
+            rebuildWidgets()
+        })
+        macroToggle.active = settings != null
+        macroToggle.setTooltip(Tooltip.create(catalogText("ON runs macros without arguments immediately. OFF previews them and requires Run.")))
+        val retainToggle = addRenderableWidget(catalogButton("Retain chat history per server: ${if (settings?.retainChatHistory == true) "ON" else "OFF"}", x, y + 130, w) {
+            try {
+                requireNotNull(settings) { "Spotlight settings unavailable" }.setRetainChatHistory(!settings.retainChatHistory)
+                if (!settings.retainChatHistory) dev.spotlight.platform.ChatHistory.clearRetained()
+                error = null
+            } catch (failure: Exception) {
+                error = "Cannot save Spotlight settings: ${failure.message}"
+                notifySpotlight(error!!)
+            }
+            rebuildWidgets()
+        })
+        retainToggle.active = settings != null
+        retainToggle.setTooltip(Tooltip.create(catalogText("Keeps decrypted chat in memory per server until Minecraft closes. OFF clears it on disconnect.")))
+        addRenderableWidget(catalogButton("Back", x, y + 156, w) { onClose() })
         setInitialFocus(toggle)
     }
 
@@ -76,9 +101,9 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xEE101722))
         menuBegin(graphics)
-        val y = maxOf(36, (height - 160) / 2)
+        val y = maxOf(24, (height - 212) / 2)
         graphics.themeText(font, catalogText(title), maxOf(10, (width - font.width(title)) / 2), y - 24, SpotlightTheme.color(0xFFF2F5FC))
-        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 130, SpotlightTheme.color(0xFFFFB4A9)) }
+        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 182, SpotlightTheme.color(0xFFFFB4A9)) }
         super.extractRenderState(graphics, mouseX, mouseY, delta)
         menuEnd(graphics)
     }
