@@ -125,6 +125,7 @@ val checks = mapOf(
     "themeLibraryCheck" to "dev.spotlight.core.ThemeLibraryCheck",
     "bannerPatternGridCheck" to "dev.spotlight.ui.BannerPatternGridCheck",
     "itemVaultStorageCheck" to "dev.spotlight.platform.ItemVaultStorageCheck",
+    "plaintextReconnectGuardCheck" to "dev.spotlight.platform.PlaintextReconnectGuardCheckKt",
     "verifiedSpotlightCheck" to "dev.spotlight.platform.VerifiedSpotlightCheck",
     "bannerStoreCheck" to "dev.spotlight.platform.BannerStoreCheck",
     "enchantsMenuLayoutCheck" to "dev.spotlight.ui.EnchantsMenuLayoutCheck",
