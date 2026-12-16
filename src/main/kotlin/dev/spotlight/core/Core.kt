@@ -7,11 +7,21 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Locale
 import java.util.Properties
 
-data class Entry(val id: String, val title: String, val detail: String = "", val itemId: String? = null)
+data class Entry(val id: String, val title: String, val detail: String = "", val itemId: String? = null) {
+    internal val searchFields by lazy {
+        listOf(title, id, itemId.orEmpty(), detail).filter { it.isNotBlank() }
+            .map { SearchField(it.lowercase(Locale.ROOT).trim()) }
+    }
+}
+
+internal class SearchField(val text: String) {
+    companion object { private val WORD_BREAK = Regex("[^\\p{L}\\p{N}]+") }
+    val words by lazy { text.split(WORD_BREAK).filter { it.isNotEmpty() } }
+}
 
 object Fuzzy {
     private val WHITESPACE = Regex("\\s+")
-    private val WORD_BREAK = Regex("[^\\p{L}\\p{N}]+")
+
 
     private class DistanceRows {
         var rows = Array(3) { IntArray(0) }
@@ -34,9 +44,7 @@ object Fuzzy {
         val history = recent.withIndex().reversed().associate { it.value to it.index }
         return entries.withIndex().mapNotNull { indexed ->
             val entry = indexed.value
-            val fields = listOf(entry.title, entry.id, entry.itemId.orEmpty(), entry.detail)
-                .filter { it.isNotBlank() }.map(::normalize)
-            val scores = words.map { word -> fields.mapNotNull { score(word, it, rows) }.minOrNull() }
+            val scores = words.map { word -> entry.searchFields.mapNotNull { score(word, it, rows) }.minOrNull() }
             if (scores.any { it == null }) null
             else Ranked(indexed.index, entry, scores.sumOf { it!! })
         }.sortedWith(compareBy<Ranked> { it.score }
@@ -49,10 +57,11 @@ object Fuzzy {
     private data class Ranked(val index: Int, val entry: Entry, val score: Int)
     private fun normalize(text: String) = text.lowercase(Locale.ROOT).trim()
 
-    private fun score(query: String, text: String, rows: DistanceRows): Int? {
+    private fun score(query: String, field: SearchField, rows: DistanceRows): Int? {
+        val text = field.text
         if (query == text) return 0
         if (text.startsWith(query)) return 10
-        val words = text.split(WORD_BREAK).filter { it.isNotEmpty() }
+        val words = field.words
         if (query in words) return 15
         if (words.any { it.startsWith(query) }) return 20
         if (query in text) return 30

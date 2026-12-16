@@ -464,6 +464,7 @@ mapOf(
     "itemVaultStorageCheck" to "dev.spotlight.platform.ItemVaultStorageCheck",
     "encryptedChatCheck" to "dev.spotlight.platform.EncryptedChatCheck",
     "verifiedSpotlightCheck" to "dev.spotlight.platform.VerifiedSpotlightCheck",
+    "plaintextReconnectGuardCheck" to "dev.spotlight.platform.PlaintextReconnectGuardCheckKt",
     "bannerStoreCheck" to "dev.spotlight.platform.BannerStoreCheck",
     "enchantsMenuLayoutCheck" to "dev.spotlight.ui.EnchantsMenuLayoutCheck",
     "itemFactsCheck" to "dev.spotlight.platform.ItemFactsCheck",
