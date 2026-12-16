@@ -19,9 +19,43 @@ import net.minecraft.network.chat.Component
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.enchantment.Enchantment
 
+internal data class EnchantmentActionRect(val x: Int, val y: Int, val width: Int)
+
+internal class EnchantsMenuLayout(width: Int, height: Int) {
+    val panelWidth = minOf(760, (width - 24).coerceAtLeast(1))
+    val left = (width - panelWidth) / 2
+    val actions: List<EnchantmentActionRect>
+    val listHeight: Int
+
+    init {
+        var x = 0
+        var row = 0
+        val positions = listOf(70, 70, 110, 110, 160).map { preferredWidth ->
+            val actionWidth = minOf(preferredWidth, panelWidth)
+            if (x > 0 && x + actionWidth > panelWidth) { x = 0; row++ }
+            EnchantmentActionRect(left + x, row * 24, actionWidth).also { x += actionWidth + 4 }
+        }
+        val actionTop = height - 58 - row * 24
+        actions = positions.map { it.copy(y = it.y + actionTop) }
+        listHeight = (actionTop - 6 - 112).coerceAtLeast(1)
+    }
+}
+
+internal fun enchantmentScrollAmount(amount: Double, rowCount: Int, viewportHeight: Int, reset: Boolean = false): Double =
+    if (reset) 0.0 else amount.coerceIn(0.0, (rowCount * 22 - viewportHeight).coerceAtLeast(0).toDouble())
+
+internal fun shouldFocusEnchantmentLevel(pending: Boolean, catalogOpen: Boolean, validSelection: Boolean) =
+    pending && catalogOpen && validSelection
+
 class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Enchantments")) {
     private var catalogOpen = false
+        set(value) {
+            field = value
+            if (!value) focusLevelPending = false
+        }
+    private var heldSelection: CustomEnchantments.HeldSelection? = null
     private var query = ""
+    private val searchResponder = java.util.function.Consumer<String> { val changed = query != it; query = it; refresh(resetScroll = changed) }
     private var levelText = "1"
     private var selected: Holder.Reference<Enchantment>? = null
     private var focusLevelPending = false
@@ -52,7 +86,7 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         search.setMaxLength(256)
         search.value = query
         search.setHint(catalogText("Search enchantments"))
-        search.setResponder { query = it; refresh() }
+        search.setResponder(searchResponder)
         selectionInfo = addRenderableWidget(catalogDetails(0, 0, 100, 18, catalogText(""), font))
         list = addRenderableWidget(SlotList(0, 0, 100, 100))
         level = addRenderableWidget(SpotlightEditBox(font, 0, 0, 70, 20, catalogText("Level 1..255")))
@@ -85,11 +119,29 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         0 -> ThemeColor.FAVORITE; 1 -> ThemeColor.ACCENT; 2 -> ThemeColor.ERROR; else -> ThemeColor.TEXT_MUTED
     }
 
+    private fun captureHeldSelection() {
+        val player = minecraft.player
+        heldSelection = player?.let { CustomEnchantments.HeldSelection(it.inventory.selectedSlot, it.mainHandItem) }
+    }
+
+    private fun confirmedHeldSelection(): CustomEnchantments.HeldSelection? {
+        val player = minecraft.player
+        val selection = heldSelection
+        if (player != null && selection != null && selection.matches(player.inventory.selectedSlot, player.mainHandItem)) return selection
+        captureHeldSelection()
+        focusLevelPending = false
+        refresh()
+        if (catalogOpen && selected != null && selected in catalog) focusLevel()
+        notifySpotlight("Held item changed; review refreshed editor and confirm again")
+        return null
+    }
+
     private fun addToHeldItem(): Boolean {
         val holder = selected ?: return false
         val value = CustomEnchantments.parseLevel(levelText) ?: return false
+        val selection = confirmedHeldSelection() ?: return false
         val ok = try {
-            val item = CustomEnchantments.apply(holder, value)
+            val item = CustomEnchantments.apply(holder, value, selection)
             notifySpotlight("Added ${holder.value().description().string} $value to $item (requested; server may reject)")
             true
         } catch (error: Exception) {
@@ -115,8 +167,9 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
 
     private fun removeFromHeldItem(): Boolean {
         val holder = selected ?: return false
+        val selection = confirmedHeldSelection() ?: return false
         val ok = try {
-            val item = CustomEnchantments.remove(holder)
+            val item = CustomEnchantments.remove(holder, selection)
             notifySpotlight("Removed ${holder.value().description().string} from $item")
             true
         } catch (error: Exception) {
@@ -127,8 +180,9 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
     }
 
     private fun duplicateToBook() {
+        val selection = confirmedHeldSelection() ?: return
         try {
-            val book = CustomEnchantments.duplicateToBook()
+            val book = CustomEnchantments.duplicateToBook(selection)
             notifySpotlight("Duplicated enchantments to $book")
         } catch (error: Exception) {
             notifySpotlight(error.message ?: error.javaClass.simpleName)
@@ -148,7 +202,7 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         return button
     }
 
-    private fun refresh() {
+    private fun refresh(resetScroll: Boolean = false) {
         if (!::list.isInitialized) return
         val held = minecraft.player?.mainHandItem ?: ItemStack.EMPTY
         val holders = minecraft.connection?.let { CustomEnchantments.registered(it.registryAccess()) }.orEmpty()
@@ -160,9 +214,19 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
                 val ordinal = supportOrdinal(reference, held)
                 val current = enchantments.getLevel(holder)
                 rows += row("${reference.value().description().string}  (Lv $current)", ordinal,
-                    "Select to edit / add / remove / duplicate") { selected = reference; catalogOpen = true; refresh(); focusLevelPending = true }
+                    "Select to edit / add / remove / duplicate") {
+                    search.setResponder { }
+                    query = ""
+                    search.value = query
+                    search.setResponder(searchResponder)
+                    selected = reference
+                    captureHeldSelection()
+                    catalogOpen = true
+                    refresh(resetScroll = true)
+                    focusLevelPending = true
+                }
             }
-            rows += row("+ Add enchantment", null, "Open the enchantment list") { catalogOpen = true; selected = null; refresh() }
+            rows += row("+ Add enchantment", null, "Open the enchantment list") { captureHeldSelection(); catalogOpen = true; selected = null; refresh() }
         } else {
             val q = query.trim().lowercase()
             catalog = holders.filter { q.isEmpty() || it.value().description().string.lowercase().contains(q) || it.key().identifier().toString().contains(q) }
@@ -260,7 +324,10 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
                 button.setRectangle((width - 12).coerceAtLeast(1), 20, x, y + index * 22 - scrollAmount().toInt())
             }
         }
-        override fun setScrollAmount(amount: Double) { super.setScrollAmount(amount); layout() }
+        override fun setScrollAmount(amount: Double) {
+            super.setScrollAmount(enchantmentScrollAmount(amount, rows.size, height))
+            layout()
+        }
         override fun setFocused(listener: GuiEventListener?) {
             super.setFocused(listener)
             val index = rows.indexOf(listener)
