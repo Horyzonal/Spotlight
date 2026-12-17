@@ -1,5 +1,7 @@
 package dev.spotlight.platform
 
+import dev.spotlight.commands.registerSession
+import dev.spotlight.commands.registerNotifications
 import dev.spotlight.commands.registerLook
 import dev.spotlight.commands.registerTasks
 import dev.spotlight.commands.registerAbout
@@ -65,6 +67,8 @@ import dev.spotlight.commands.registerCurrentSong
 import dev.spotlight.commands.registerThemes
 
 internal fun registerBuiltIns() {
+    registerSession()
+    registerNotifications()
     registerAbout()
     registerTasks()
     registerLook()
