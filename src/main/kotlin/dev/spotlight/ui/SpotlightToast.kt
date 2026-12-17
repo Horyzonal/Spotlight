@@ -5,6 +5,11 @@ import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.network.chat.Component
 
+internal fun notificationAge(createdMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    val seconds = ((nowMs - createdMs).coerceAtLeast(0) / 1000)
+    return "[$seconds ${if (seconds == 1L) "second" else "seconds"} ago]"
+}
+
 internal data class SpotlightToast(
     val title: String,
     val message: String,
@@ -22,6 +27,9 @@ internal data class SpotlightToast(
 
 internal object ToastManager {
     private val toasts = mutableListOf<SpotlightToast>()
+    private val history = ArrayDeque<SpotlightToast>()
+    private const val MAX_HISTORY = 200
+    fun history(): List<SpotlightToast> = history.reversed().toList()
     private const val MAX_VISIBLE = 4
     private const val WIDTH = 200
     private const val HEIGHT = 36
@@ -32,7 +40,10 @@ internal object ToastManager {
     fun show(title: String, message: String) {
         shown++
         toasts.removeAll { it.expired }
-        toasts.add(SpotlightToast(title, message))
+        val toast = SpotlightToast(title, message)
+        toasts.add(toast)
+        history.addLast(toast)
+        if (history.size > MAX_HISTORY) history.removeFirst()
         while (toasts.size > MAX_VISIBLE) toasts.removeAt(0)
     }
 
@@ -60,7 +71,10 @@ internal object ToastManager {
             val progress = toast.remaining
             g.fill(x + dx + 2, top + height - 2, x + dx + 2 + ((WIDTH - 4) * progress).toInt(), top + height, accent)
             g.enableScissor(x + dx + 6, top, x + dx + WIDTH - 4, top + height)
-            g.themeText(font, Component.literal(toast.title), x + dx + 6, top + 4, titleColor)
+            val age = notificationAge(toast.createdMs)
+            val ageWidth = font.width(age)
+            g.themeText(font, Component.literal(age), x + dx + WIDTH - 5 - ageWidth, top + 4, msgColor)
+            g.themeText(font, catalogClip(font, toast.title, (WIDTH - ageWidth - 16).coerceAtLeast(0)), x + dx + 6, top + 4, titleColor)
             lines.forEachIndexed { i, line -> g.themeText(font, line, x + dx + 6, top + 18 + i * font.lineHeight, msgColor) }
             g.disableScissor()
         }

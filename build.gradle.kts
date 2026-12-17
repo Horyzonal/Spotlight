@@ -441,6 +441,8 @@ tasks.check {
 }
 
 mapOf(
+    "chatFontsCheck" to "dev.spotlight.ui.ChatFontsCheckKt",
+    "notificationHistoryCheck" to "dev.spotlight.ui.NotificationHistoryCheck",
     "musicPreferencesCheck" to "dev.spotlight.core.MusicPreferencesCheck",
     "musicNavigationCheck" to "dev.spotlight.ui.MusicNavigationCheck",
     "nbtCompletionCheck" to "dev.spotlight.core.NbtCompletionCheck",

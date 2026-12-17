@@ -89,6 +89,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
 
     private lateinit var input: EditBox
     private lateinit var encryptButton: Button
+    private var chatFont = ChatFont.BOLD
 
     override fun isPauseScreen() = false
     override fun onClose() { minecraft.gui.setScreen(parent) }
@@ -117,7 +118,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         })
         updateEncryptionButton()
         input = addRenderableWidget(SpotlightEditBox(font, contentLeft + 12, top + panelHeight - 34,
-            (contentWidth - 106).coerceAtLeast(40), 22, catalogText("Message")))
+            (contentWidth - 180).coerceAtLeast(1), 22, catalogText("Message")))
         input.setMaxLength(256)
         input.value = drafts.value
         val currentInput = input
@@ -127,6 +128,24 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
                 drafts.edit(text)
             }
         }
+        lateinit var fontButton: Button
+        fontButton = addRenderableWidget(catalogButton("Font: ${chatFont.label}", left + panelWidth - 172,
+            top + panelHeight - 34, 70, 22) {
+            chatFont = ChatFont.entries[(chatFont.ordinal + 1) % ChatFont.entries.size]
+            fontButton.message = catalogText("Font: ${chatFont.label}")
+        })
+        fontButton.setTooltip(Tooltip.create(catalogText("Click to select Unicode font; use Apply to convert the entire draft")))
+        addRenderableWidget(catalogButton("Apply", left + panelWidth - 98, top + panelHeight - 60, 44, 22) {
+            val converted = chatFont.convert(drafts.value)
+            if (converted.length > 256) {
+                status = "Converted message exceeds 256 characters"
+            } else {
+                input.value = converted
+                status = ""
+            }
+            setFocused(input)
+            input.isFocused = true
+        }).setTooltip(Tooltip.create(catalogText("Convert the entire draft using the selected Unicode font")))
         addRenderableWidget(catalogButton("☺", left + panelWidth - 98, top + panelHeight - 34, 32, 22) {
             openEmojiPopup()
         }).setTooltip(Tooltip.create(catalogText("Search and insert emoji")))
