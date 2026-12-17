@@ -14,6 +14,8 @@ class SpotlightSettings(private val path: Path) {
         private set
     var closeOnOpenKey: Boolean = true
         private set
+    var recommendations: Boolean = true
+        private set
     var gridMode: Boolean = false
         private set
     var autoRunArgumentFreeMacros: Boolean = false
@@ -34,6 +36,9 @@ class SpotlightSettings(private val path: Path) {
             autoRunArgumentFreeMacros = values.getProperty("autoRunArgumentFreeMacros")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "autoRunArgumentFreeMacros must be true or false" }
             } ?: false
+            recommendations = values.getProperty("recommendations")?.let {
+                requireNotNull(it.toBooleanStrictOrNull()) { "recommendations must be true or false" }
+            } ?: true
             gridMode = values.getProperty("gridMode")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "gridMode must be true or false" }
             } ?: false
@@ -59,6 +64,11 @@ class SpotlightSettings(private val path: Path) {
     fun setAutoRunArgumentFreeMacros(enabled: Boolean) {
         persist("autoRunArgumentFreeMacros", enabled)
         autoRunArgumentFreeMacros = enabled
+    }
+
+    fun setRecommendations(enabled: Boolean) {
+        persist("recommendations", enabled)
+        recommendations = enabled
     }
 
     fun setGridMode(enabled: Boolean) {
