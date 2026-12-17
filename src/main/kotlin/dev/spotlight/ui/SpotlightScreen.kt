@@ -21,6 +21,7 @@ import dev.spotlight.platform.CommandContext
 import dev.spotlight.platform.CommandInput
 import dev.spotlight.platform.Spotlight
 import dev.spotlight.platform.SpotlightCommand
+import dev.spotlight.platform.promoteBlock
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
@@ -32,6 +33,11 @@ import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.item.Items
+import net.minecraft.world.item.BannerItem
+import net.minecraft.world.phys.HitResult
+import dev.spotlight.platform.BackgroundTasks
+import net.minecraft.core.component.DataComponents
 import com.mojang.blaze3d.platform.InputConstants
 import kotlin.math.sin
 
@@ -45,6 +51,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
     private var commands = emptyList<SpotlightCommand>()
     private var items = emptyList<Entry>()
     private var results = emptyList<Entry>()
+    private var recommended = emptySet<String>()
     private val rows = mutableListOf<Button>()
     private val stacks = mutableMapOf<String, ItemStack>()
     private var selectedDetail: String? = null
@@ -288,9 +295,18 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
                 state.query, entries, preferences?.favorites.orEmpty(), preferences?.recent.orEmpty(), entries.size,
             )
             }
+            val recommendedBlock = if (state.stage == PaletteStage.BLOCK && state.query.isBlank() &&
+                Spotlight.spotlightSettings?.recommendations != false) Spotlight.targetedBlockId() else null
+            if (recommendedBlock != null) results = promoteBlock(results, state.query, recommendedBlock)
+            val held = minecraft.player?.mainHandItem
+            val equipment = held != null && !held.isEmpty && (held.maxDamage > 0 || held.has(DataComponents.EQUIPPABLE) || held.has(DataComponents.ENCHANTABLE))
+            recommended = if (Spotlight.spotlightSettings?.recommendations != false) recommendations(state.stage, state.query, held != null && !held.isEmpty, equipment,
+                held != null && !held.isEmpty && (held.item is BannerItem || held.`is`(Items.SHIELD)),
+                minecraft.hitResult?.type == HitResult.Type.BLOCK, minecraft.hitResult?.type == HitResult.Type.ENTITY,
+                BackgroundTasks.snapshot().isNotEmpty()) else emptySet()
+            if (recommendedBlock != null) recommended = recommended + "block:$recommendedBlock"
             if (state.stage == PaletteStage.ROOT && state.query.isBlank()) {
-                val (blocked, allowed) = results.partition { entryReason(it) != null }
-                results = allowed + blocked
+                results = rankRecommendations(results, { it.id.removePrefix("spotlight:") in recommended }, { entryReason(it) != null })
             }
             selected = selected.coerceIn(0, (results.size - 1).coerceAtLeast(0))
             offset = offset.coerceIn(0, maxOffset)
@@ -434,6 +450,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
             val absolute = offset + index
             val reason = entryReason(entry)
             val caption = if (flow.state.stage == PaletteStage.QUANTITY) "Run ${entry.title}" else entry.title
+            val isRecommended = entry.id.removePrefix("spotlight:") in recommended
             val detailText = detail(entry)
             val suggestion = suggestions[entry.id]
             val itemId = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
@@ -454,7 +471,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
             val gridTitles = if (columns == 3) font.split(Component.literal(caption), gridTextWidth).take(2) else emptyList()
             val gridDetailCount = ((rowHeight - 12) / font.lineHeight - gridTitles.size).coerceAtLeast(0)
             val gridDetails = if (columns == 3) font.split(Component.literal(detailText), gridTextWidth).take(gridDetailCount) else emptyList()
-            val narration = Component.literal("$caption. $detailText" + if (entry.id in preferences?.favorites.orEmpty()) ". Favorite" else "")
+            val narration = Component.literal("$caption. $detailText" + (if (isRecommended) ". Recommendation" else "") + if (entry.id in preferences?.favorites.orEmpty()) ". Favorite" else "")
             val button = object : Button(left + 10 + index % columns * (cardWidth + 6), listTop + index / columns * rowHeight, cardWidth, rowHeight - 2,
                 narration, OnPress { activateRow(entry.id) }, CreateNarration { supplier -> supplier.get() }) {
                 override fun extractContents(graphics: GuiGraphicsExtractor) {
@@ -508,6 +525,19 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
                     if (columns == 1 && height >= 22) {
                         val detailColor = if (reason == null) SpotlightTheme.color(0xFF9DADC3) else SpotlightTheme.color(0xFFE0AA85)
                         graphics.themeText(font, if (wide) detailWide else detailNarrow, textX, y + rowDy + 15, Anim.lerpColor(detailColor and 0x00FFFFFF, detailColor, rowA))
+                    }
+                    if (isRecommended) {
+                        val label = "Recommendation"
+                        val color = SpotlightTheme.color(0xFF81B8FF)
+                        graphics.fill(x + 3, y + rowDy + 2, x + 6, bottom + rowDy - 2, Anim.lerpColor(color and 0x00FFFFFF, color, rowA))
+                        val labelX = right - font.width(label) - if (entry.id in preferences?.favorites.orEmpty()) 22 else 8
+                        if (columns == 1 && labelX > textX + 40) {
+                            graphics.fill(labelX - 3, y + rowDy + 3, right - 5, y + rowDy + 14, Anim.lerpColor(bg and 0x00FFFFFF, bg, rowA))
+                            graphics.themeText(font, label, labelX, y + rowDy + 4, Anim.lerpColor(color and 0x00FFFFFF, color, rowA))
+                        } else if (columns == 3 && height >= 22) {
+                            graphics.fill(textX, bottom + rowDy - font.lineHeight - 2, right - 4, bottom + rowDy - 1, Anim.lerpColor(bg and 0x00FFFFFF, bg, rowA))
+                            graphics.themeText(font, clipped(label, (right - textX - 4).coerceAtLeast(0)), textX, bottom + rowDy - font.lineHeight - 2, Anim.lerpColor(color and 0x00FFFFFF, color, rowA))
+                        }
                     }
                     if (entry.id in preferences?.favorites.orEmpty()) graphics.themeText(font, "★", right - 14, y + rowDy + 5, Anim.lerpColor(0x00FFD27D, SpotlightTheme.color(0xFFFFD27D), rowA))
                     graphics.disableScissor()

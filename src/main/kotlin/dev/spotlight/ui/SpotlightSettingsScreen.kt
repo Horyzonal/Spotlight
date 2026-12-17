@@ -12,7 +12,7 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
     override fun init() {
         val w = minOf(360, (width - 20).coerceAtLeast(1))
         val x = (width - w) / 2
-        val y = maxOf(24, (height - 212) / 2)
+        val y = maxOf(24, (height - 238) / 2)
         val settings = Spotlight.spotlightSettings
         val toggle = addRenderableWidget(catalogButton(label(), x, y, w) {
             try {
@@ -89,7 +89,19 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
         })
         retainToggle.active = settings != null
         retainToggle.setTooltip(Tooltip.create(catalogText("Keeps decrypted chat in memory per server until Minecraft closes. OFF clears it on disconnect.")))
-        addRenderableWidget(catalogButton("Back", x, y + 156, w) { onClose() })
+        val recommendationsToggle = addRenderableWidget(catalogButton("Context recommendations: ${if (settings?.recommendations != false) "ON" else "OFF"}", x, y + 156, w) {
+            try {
+                requireNotNull(settings) { "Spotlight settings unavailable" }.setRecommendations(!settings.recommendations)
+                error = null
+            } catch (failure: Exception) {
+                error = "Cannot save Spotlight settings: ${failure.message}"
+                notifySpotlight(error!!)
+            }
+            rebuildWidgets()
+        })
+        recommendationsToggle.active = settings != null
+        recommendationsToggle.setTooltip(Tooltip.create(catalogText("Recommend commands based on your current context when the search is empty.")))
+        addRenderableWidget(catalogButton("Back", x, y + 182, w) { onClose() })
         setInitialFocus(toggle)
     }
 
@@ -101,9 +113,9 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
     override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xEE101722))
         menuBegin(graphics)
-        val y = maxOf(24, (height - 212) / 2)
+        val y = maxOf(24, (height - 238) / 2)
         graphics.themeText(font, catalogText(title), maxOf(10, (width - font.width(title)) / 2), y - 24, SpotlightTheme.color(0xFFF2F5FC))
-        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 182, SpotlightTheme.color(0xFFFFB4A9)) }
+        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 208, SpotlightTheme.color(0xFFFFB4A9)) }
         super.extractRenderState(graphics)
         menuEnd(graphics)
     }

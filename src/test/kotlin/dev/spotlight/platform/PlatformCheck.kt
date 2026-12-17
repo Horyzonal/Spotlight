@@ -91,6 +91,13 @@ internal object PlatformCheck {
             check(runCatching { validatedSlash(text) }.isFailure) { "Accepted invalid slash text" }
         }
         check(Spotlight.blocks().any { it.detail == "minecraft:stone" })
+        val blocks = listOf(Entry("block:minecraft:dirt", "Dirt"), Entry("block:minecraft:stone", "Stone"), Entry("block:minecraft:grass_block", "Grass"))
+        check(promoteBlock(blocks, "", "minecraft:stone") == listOf(blocks[1], blocks[0], blocks[2]))
+        check(promoteBlock(blocks, " ", "minecraft:stone").first() == blocks[1])
+        check(promoteBlock(blocks, "stone", "minecraft:stone") == blocks)
+        check(promoteBlock(blocks, "", null) == blocks)
+        check(promoteBlock(blocks, "", "minecraft:missing") == blocks)
+        check(promoteBlock(blocks, "", "minecraft:dirt") == blocks)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:air").isEmpty)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:water").isEmpty)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:stone").item == Items.STONE)
