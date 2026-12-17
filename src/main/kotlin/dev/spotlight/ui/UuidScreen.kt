@@ -108,7 +108,7 @@ class UuidScreen(private val parent: Screen?) : Screen(catalogText("uuid")) {
             triggerImmediateNarration(true)
             return
         }
-        minecraft.keyboardHandler.clipboard = id
+        dev.spotlight.platform.SpotlightClipboard.copy(id)
         notifySpotlight("Copied UUID to clipboard")
         onClose()
     }

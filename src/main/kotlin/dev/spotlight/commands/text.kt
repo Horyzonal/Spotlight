@@ -12,7 +12,7 @@ internal fun registerText() {
     }
     registerCommand("copy_item_data", "Copy held item JSON", "Copy main-hand item components and count") {
         val client = Minecraft.getInstance()
-        client.keyboardHandler.clipboard = CreativeText.copyItemData()
+        dev.spotlight.platform.SpotlightClipboard.copy(CreativeText.copyItemData())
         client.gui.hud.chat.addClientSystemMessage(Component.literal("Held item JSON copied"))
     }
     registerCommand("clear_item_name", "Clear held item name", "Requires Creative; preserve other item data") {
