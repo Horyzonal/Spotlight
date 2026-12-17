@@ -2,6 +2,9 @@ package dev.spotlight.ui
 
 fun main() {
     SelectorModelCheck.main(emptyArray())
+    check(searchableSettings.map { it.id }.toSet().size == searchableSettings.size)
+    check(dev.spotlight.core.Fuzzy.search("reduce animation", searchableSettings).first().id == "setting:animations")
+    check(dev.spotlight.core.Fuzzy.search("hotkey", searchableSettings).first().id == "setting:hotkey")
     check(recommendations(PaletteStage.ROOT, "", false, false, false).isEmpty())
     check(recommendations(PaletteStage.ROOT, "", true, true, true) == setOf("enchants", "unbreakable", "banner_editor"))
     check(recommendations(PaletteStage.ROOT, " ", true, false, true) == setOf("banner_editor"))

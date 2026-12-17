@@ -22,6 +22,8 @@ class SpotlightSettings(private val path: Path) {
         private set
     var retainChatHistory: Boolean = false
         private set
+    var retainClipboardHistory: Boolean = false
+        private set
 
     init {
         if (Files.exists(path)) {
@@ -32,6 +34,9 @@ class SpotlightSettings(private val path: Path) {
             } ?: false
             retainChatHistory = values.getProperty("retainChatHistory")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "retainChatHistory must be true or false" }
+            } ?: false
+            retainClipboardHistory = values.getProperty("retainClipboardHistory")?.let {
+                requireNotNull(it.toBooleanStrictOrNull()) { "retainClipboardHistory must be true or false" }
             } ?: false
             autoRunArgumentFreeMacros = values.getProperty("autoRunArgumentFreeMacros")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "autoRunArgumentFreeMacros must be true or false" }
@@ -59,6 +64,11 @@ class SpotlightSettings(private val path: Path) {
     fun setRetainChatHistory(enabled: Boolean) {
         persist("retainChatHistory", enabled)
         retainChatHistory = enabled
+    }
+
+    fun setRetainClipboardHistory(enabled: Boolean) {
+        persist("retainClipboardHistory", enabled)
+        retainClipboardHistory = enabled
     }
 
     fun setAutoRunArgumentFreeMacros(enabled: Boolean) {

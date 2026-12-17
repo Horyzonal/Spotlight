@@ -102,7 +102,7 @@ class PingScreen(private val parent: Screen?) : Screen(catalogText("Ping")) {
             notifySpotlight("Player no longer online")
             return
         }
-        minecraft.keyboardHandler.clipboard = "${entry.title}: ${entry.detail}".take(512)
+        dev.spotlight.platform.SpotlightClipboard.copy("${entry.title}: ${entry.detail}".take(512))
         notifySpotlight("Copied player ping to clipboard")
     }
 

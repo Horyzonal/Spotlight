@@ -1,5 +1,17 @@
 package dev.spotlight.ui
 
+internal val searchableSettings = listOf(
+    dev.spotlight.core.Entry("setting:replace_key", "Replace command key", "Spotlight settings · slash command"),
+    dev.spotlight.core.Entry("setting:animations", "Animations", "Spotlight settings · reduce animation motion"),
+    dev.spotlight.core.Entry("setting:close_key", "Press open key again to close", "Spotlight settings · keyboard"),
+    dev.spotlight.core.Entry("setting:grid", "Three-column grid", "Spotlight settings · layout"),
+    dev.spotlight.core.Entry("setting:macros", "Run argument-free macros immediately", "Spotlight settings"),
+    dev.spotlight.core.Entry("setting:chat_history", "Retain chat history per server", "Spotlight settings"),
+    dev.spotlight.core.Entry("setting:clipboard_history", "Retain Spotlight clipboard history", "Spotlight settings · local only"),
+    dev.spotlight.core.Entry("setting:recommendations", "Context recommendations", "Spotlight settings"),
+    dev.spotlight.core.Entry("setting:hotkey", "Spotlight hotkey", "Open keybind keyboard shortcut controls"),
+)
+
 internal enum class PaletteStage { ROOT, ITEMS, ACTIONS, QUANTITY, NUMBER, ENTITY, BLOCK, LOCATION, LOCATIONS }
 
 internal fun recommendations(stage: PaletteStage, query: String, held: Boolean, equipment: Boolean, banner: Boolean,
