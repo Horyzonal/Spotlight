@@ -2,6 +2,7 @@ package dev.spotlight.commands
 
 import dev.spotlight.platform.worldUnavailable
 import dev.spotlight.platform.notifySpotlight
+import dev.spotlight.platform.SpotlightClipboard
 import net.minecraft.client.Minecraft
 
 internal fun registerSeed() {
@@ -9,7 +10,7 @@ internal fun registerSeed() {
         seedUnavailable()?.let { error(it) }
         val client = Minecraft.getInstance()
         val server = requireNotNull(client.singleplayerServer) { "Integrated server unavailable" }
-        client.keyboardHandler.clipboard = server.overworld().seed.toString()
+        SpotlightClipboard.copy(server.overworld().seed.toString())
         notifySpotlight("Copied seed to clipboard")
     }
 }
