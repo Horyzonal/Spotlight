@@ -2,11 +2,12 @@ package dev.spotlight.commands
 
 import net.minecraft.client.Minecraft
 import dev.spotlight.platform.worldUnavailable
+import dev.spotlight.platform.SpotlightClipboard
 import java.util.Locale
 
 internal fun registerCoordinates() {
     registerCommand("copy_coordinates", "Copy coordinates", unavailable = ::worldUnavailable) {
-        Minecraft.getInstance().keyboardHandler.clipboard = coordinates()
+        SpotlightClipboard.copy(coordinates())
     }
 }
 

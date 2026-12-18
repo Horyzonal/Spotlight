@@ -66,6 +66,22 @@ loom {
     }
 }
 
+tasks.register<JavaExec>("furnaceCalculatorCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.spotlight.core.FurnaceCalculatorCheckKt")
+    enableAssertions = true
+}
+
+tasks.register<JavaExec>("fuelDiscoveryCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.spotlight.core.FuelDiscoveryCheckKt")
+    enableAssertions = true
+}
+
 tasks.register<JavaExec>("coreCheck") {
     group = "verification"
     description = "Run Kotlin core assertions without a test framework."
@@ -171,6 +187,15 @@ tasks.register<JavaExec>("addLocationCheck") {
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("dev.spotlight.ui.AddLocationCheck")
+    enableAssertions = true
+}
+
+tasks.register<JavaExec>("furnaceCalculatorLayoutCheck") {
+    group = "verification"
+    description = "Check furnace calculator layout reflow and dimensions."
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.spotlight.ui.FurnaceCalculatorLayoutCheckKt")
     enableAssertions = true
 }
 
@@ -455,6 +480,10 @@ tasks.check {
 }
 
 mapOf(
+    "worldFactsCheck" to "dev.spotlight.platform.WorldFactsCheckKt",
+    "chatFontsCheck" to "dev.spotlight.ui.ChatFontsCheckKt",
+    "clipboardHistoryCheck" to "dev.spotlight.platform.ClipboardHistoryCheck",
+    "notificationHistoryCheck" to "dev.spotlight.ui.NotificationHistoryCheck",
     "musicPreferencesCheck" to "dev.spotlight.core.MusicPreferencesCheck",
     "musicNavigationCheck" to "dev.spotlight.ui.MusicNavigationCheck",
     "nbtCompletionCheck" to "dev.spotlight.core.NbtCompletionCheck",
@@ -491,6 +520,7 @@ tasks.test {
 tasks.check {
     dependsOn(
         "coreCheck", "platformCheck", "paletteCheck", "requestedCoreCheck", "commandSuggestionCheck",
+        "furnaceCalculatorCheck", "fuelDiscoveryCheck", "furnaceCalculatorLayoutCheck", "worldFactsCheck",
         "paletteShortcutCheck", "macroCheck", "macroRuntimeCheck", "themeCheck", "menuLayoutCheck",
         "macroCompletionCheck", "addLocationCheck", "nearestBlockSearchCheck", "blockHitActionsCheck",
         "paletteClickCheck", "extendedOptionsCheck", "runnerGamesCheck", "puzzleGamesCheck",
