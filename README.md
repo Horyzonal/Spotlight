@@ -32,23 +32,6 @@ Q: What's the purpose of this, I can just use other mods and the chat for comman
 
 A: idk
 
-
-## Build and install
-
-Requires Minecraft Java **26.3**, **Java 25**, Fabric Loader, Fabric API and Fabric Language Kotlin. Exact dependency versions are pinned in `gradle.properties`.
-
-```sh
-scripts/dev build
-```
-
-Production artifact: `build/libs/spotlight-1.0.7.jar`.
-
-
-```sh
-scripts/dev build check --offline
-scripts/dev remoteHeadsCheck --offline -PliveHeads
-```
-
 ## Attributions
 
 [![Minecraft Heads](docs/images/minecraft-heads.webp)](https://minecraft-heads.com/)
