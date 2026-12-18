@@ -23,6 +23,13 @@ import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import java.util.Collections
 
+internal fun promoteBlock(results: List<Entry>, query: String, blockId: String?): List<Entry> {
+    if (query.isNotBlank() || blockId == null) return results
+    val index = results.indexOfFirst { it.id == "block:$blockId" }
+    if (index <= 0) return results
+    return listOf(results[index]) + results.take(index) + results.drop(index + 1)
+}
+
 enum class CommandInput { NONE, ITEM, ITEM_QUANTITY, NUMBER, ENTITY, BLOCK, LOCATION }
 
 data class CommandAccess(
@@ -122,6 +129,16 @@ object Spotlight {
         blockCache = key to entries
         return entries
     }
+    internal fun targetedBlockId(): String? {
+        val client = Minecraft.getInstance()
+        val hit = client.hitResult as? net.minecraft.world.phys.BlockHitResult ?: return null
+        if (hit.type != net.minecraft.world.phys.HitResult.Type.BLOCK) return null
+        val level = client.level ?: return null
+        val pos = hit.blockPos
+        val chunk = level.chunkSource.getChunk(pos.x shr 4, pos.z shr 4, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) ?: return null
+        return BuiltInRegistries.BLOCK.getKey(chunk.getBlockState(pos).block).toString()
+    }
+
     fun locationEntries(): List<Entry> = if (worldUnavailable() != null) emptyList() else locations().list(scope()).map {
         Entry("location:${it.id}", it.name, "${it.dimension} · ${it.x}, ${it.y}, ${it.z}", it.id)
     }

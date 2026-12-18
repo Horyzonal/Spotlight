@@ -2,6 +2,18 @@ package dev.spotlight.ui
 
 fun main() {
     SelectorModelCheck.main(emptyArray())
+    check(searchableSettings.map { it.id }.toSet().size == searchableSettings.size)
+    check(dev.spotlight.core.Fuzzy.search("reduce animation", searchableSettings).first().id == "setting:animations")
+    check(dev.spotlight.core.Fuzzy.search("hotkey", searchableSettings).first().id == "setting:hotkey")
+    check(recommendations(PaletteStage.ROOT, "", false, false, false).isEmpty())
+    check(recommendations(PaletteStage.ROOT, "", true, true, true) == setOf("enchants", "unbreakable", "banner_editor"))
+    check(recommendations(PaletteStage.ROOT, " ", true, false, true) == setOf("banner_editor"))
+    check(recommendations(PaletteStage.ROOT, "", true, false, false, targetedBlock = true, targetedEntity = true).isEmpty())
+    check(recommendations(PaletteStage.ROOT, "sword", true, true, true).isEmpty())
+    check(recommendations(PaletteStage.ITEMS, "", true, true, true).isEmpty())
+    val ranked = rankRecommendations(listOf("blocked", "normal", "blocked-rec", "rec", "normal2"),
+        { it.endsWith("rec") }, { it.startsWith("blocked") })
+    check(ranked == listOf("rec", "normal", "normal2", "blocked-rec", "blocked"))
     val itemFirst = PaletteFlow()
     itemFirst.state.query = "stone"
     itemFirst.chooseItem("minecraft:stone", false)
