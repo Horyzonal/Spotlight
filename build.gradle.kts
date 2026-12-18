@@ -104,6 +104,37 @@ tasks.register("buildClasspath") {
     }
 }
 
+tasks.register<JavaExec>("furnaceCalculatorCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.spotlight.core.FurnaceCalculatorCheckKt")
+    enableAssertions = true
+}
+
+tasks.register<JavaExec>("fuelDiscoveryCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.spotlight.core.FuelDiscoveryCheckKt")
+    enableAssertions = true
+}
+
+listOf(
+    "clipboardHistoryCheck" to "dev.spotlight.platform.ClipboardHistoryCheck",
+    "notificationHistoryCheck" to "dev.spotlight.ui.NotificationHistoryCheck",
+    "worldFactsCheck" to "dev.spotlight.platform.WorldFactsCheckKt",
+    "chatFontsCheck" to "dev.spotlight.ui.ChatFontsCheckKt",
+).forEach { (task, checkClass) ->
+    tasks.register<JavaExec>(task) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(checkClass)
+        enableAssertions = true
+    }
+}
+
 tasks.register<JavaExec>("coreCheck") {
     group = "verification"
     description = "Run Kotlin core assertions without a test framework."
@@ -209,6 +240,15 @@ tasks.register<JavaExec>("addLocationCheck") {
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("dev.spotlight.ui.AddLocationCheck")
+    enableAssertions = true
+}
+
+tasks.register<JavaExec>("furnaceCalculatorLayoutCheck") {
+    group = "verification"
+    description = "Check furnace calculator layout reflow and dimensions."
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.spotlight.ui.FurnaceCalculatorLayoutCheckKt")
     enableAssertions = true
 }
 

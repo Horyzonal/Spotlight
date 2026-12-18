@@ -1,5 +1,8 @@
 package dev.spotlight.platform
 
+import dev.spotlight.commands.registerClipboardHistory
+import dev.spotlight.commands.registerSession
+import dev.spotlight.commands.registerNotifications
 import dev.spotlight.commands.registerHeads
 import dev.spotlight.commands.registerCustomEnchantments
 import dev.spotlight.commands.registerKits
@@ -35,6 +38,10 @@ import dev.spotlight.commands.registerSettings
 import dev.spotlight.commands.registerCatalog
 import dev.spotlight.commands.registerLight
 import dev.spotlight.commands.registerBiome
+import dev.spotlight.commands.registerMoonPhase
+
+import dev.spotlight.commands.registerSmeltTime
+import dev.spotlight.commands.registerLocalDifficulty
 import dev.spotlight.commands.registerChunk
 import dev.spotlight.commands.registerDimension
 import dev.spotlight.commands.registerWorldTime
@@ -64,6 +71,10 @@ import dev.spotlight.commands.registerCurrentSong
 import dev.spotlight.commands.registerThemes
 
 internal fun registerBuiltIns() {
+    registerSession()
+    registerClipboardHistory()
+    registerNotifications()
+    registerAbout()
     registerTasks()
     registerLook()
     registerFov()
@@ -82,10 +93,13 @@ internal fun registerBuiltIns() {
     registerPing()
     registerGamemode()
     registerSettings()
-    registerAbout()
     registerCatalog()
     registerLight()
     registerBiome()
+    registerMoonPhase()
+    registerLocalDifficulty()
+
+    registerSmeltTime()
     registerChunk()
     registerDimension()
     registerWorldTime()
