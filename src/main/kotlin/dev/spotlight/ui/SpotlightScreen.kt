@@ -20,6 +20,7 @@ import dev.spotlight.platform.CommandContext
 import dev.spotlight.platform.CommandInput
 import dev.spotlight.platform.Spotlight
 import dev.spotlight.platform.SpotlightCommand
+import dev.spotlight.platform.promoteBlock
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
@@ -28,10 +29,44 @@ import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.item.Items
+import net.minecraft.world.item.BannerItem
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.world.phys.HitResult
+import dev.spotlight.platform.BackgroundTasks
+import net.minecraft.core.component.DataComponents
 import com.mojang.blaze3d.platform.InputConstants
 import kotlin.math.sin
 
-class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false) : Screen(Component.literal("Spotlight")) {
+internal fun blockToolFor(requiresCorrectTool: Boolean, pickaxe: Boolean, axe: Boolean, shovel: Boolean, hoe: Boolean): String? {
+    if (!requiresCorrectTool && !(pickaxe || axe || shovel || hoe)) return null
+    val tool = when {
+        pickaxe -> Items.IRON_PICKAXE
+        axe -> Items.IRON_AXE
+        shovel -> Items.IRON_SHOVEL
+        hoe -> Items.IRON_HOE
+        requiresCorrectTool -> Items.IRON_PICKAXE
+        else -> return null
+    }
+    return BuiltInRegistries.ITEM.getKey(tool).toString()
+}
+
+internal fun requiredBlockToolId(blockId: String?): String? = try {
+    val id = ResourceLocation.tryParse(blockId ?: return null) ?: return null
+    val state = BuiltInRegistries.BLOCK.getOptional(id).orElse(null)?.defaultBlockState() ?: return null
+    blockToolFor(state.requiresCorrectToolForDrops() || state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE) ||
+        state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_AXE) || state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_SHOVEL) ||
+        state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_HOE), state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE),
+        state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_AXE), state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_SHOVEL),
+        state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_HOE))
+} catch (_: Exception) { null }
+
+class SpotlightScreen(
+    private val parent: Screen?,
+    openedByKey: Boolean = false,
+    private val itemPicker: ((String) -> Unit)? = null,
+    private val pickerItemIds: Set<String>? = null,
+) : Screen(Component.literal("Spotlight")) {
     private var closeOnOpenKeyArmed = openedByKey
     private var openingKeyReleased = false
     private val flow = PaletteFlow()
@@ -41,6 +76,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
     private var commands = emptyList<SpotlightCommand>()
     private var items = emptyList<Entry>()
     private var results = emptyList<Entry>()
+    private var recommended = emptySet<String>()
     private val rows = mutableListOf<Button>()
     private val stacks = mutableMapOf<String, ItemStack>()
     private var selectedDetail: String? = null
@@ -82,6 +118,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
     override fun isPauseScreen() = false
 
     override fun init() {
+        if (itemPicker != null && flow.state.stage == PaletteStage.ROOT) flow.start(PaletteStage.ITEMS)
         val selectedId = currentEntry()?.id
         themeWarning = SpotlightTheme.open().warnings.takeIf { it.isNotEmpty() }?.joinToString(" · ")
         panelWidth = minOf(SpotlightTheme.metric("layout.paletteWidth", 560, 160), (width - 16).coerceAtLeast(1))
@@ -222,7 +259,12 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
         val alias = Spotlight.commandAliases(command.id).takeIf { it.isNotEmpty() }?.joinToString(" / ")
         val hotkey = settings.hotkeys[command.id]?.let(::displayChord)
         return Entry(command.id, if (alias == null || command.id.startsWith("macro:")) command.title else "$alias · ${command.title}",
-            listOfNotNull(alias?.takeIf { command.id.startsWith("macro:") }?.let { "Command: $it" }, command.description, hotkey).joinToString(" · "))
+            listOfNotNull(alias?.takeIf { command.id.startsWith("macro:") }?.let { "Command: $it" }, command.description, hotkey,
+                            when (command.id) {
+                                "spotlight:gamma" -> "brightness"
+                                "spotlight:fov" -> "spotlight FOV"
+                                else -> null
+                            }).joinToString(" · "))
     }
     private fun selectedCommand(): SpotlightCommand? {
         if (flow.state.stage == PaletteStage.ROOT && input.value.startsWith('/')) {
@@ -260,9 +302,10 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
             suggestionGeneration++
             suggestionText = null
             suggestions = emptyMap()
+            val pickerItems = if (itemPicker != null && pickerItemIds != null) items.filter { it.itemId in pickerItemIds } else items
             val entries = when (state.stage) {
-                PaletteStage.ROOT -> commands.map(::commandEntry) + items
-                PaletteStage.ITEMS -> items
+                PaletteStage.ROOT -> commands.map(::commandEntry) + items + if (state.query.isNotBlank()) searchableSettings else emptyList()
+                PaletteStage.ITEMS -> pickerItems
                 PaletteStage.ACTIONS -> commands.filter { it.input == CommandInput.ITEM || it.input == CommandInput.ITEM_QUANTITY }.map(::commandEntry)
                 PaletteStage.QUANTITY -> listOf(command(state.commandId)?.let(::commandEntry) ?: Entry("give:run", "Give ${state.itemId}", "Target: ${state.give?.target}"))
                 PaletteStage.NUMBER -> listOfNotNull(command(state.commandId)?.let(::commandEntry))
@@ -284,9 +327,18 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
                 state.query, entries, preferences?.favorites.orEmpty(), preferences?.recent.orEmpty(), entries.size,
             )
             }
+            val recommendedBlock = if (state.stage == PaletteStage.BLOCK && state.query.isBlank() &&
+                Spotlight.spotlightSettings?.recommendations != false) Spotlight.targetedBlockId() else null
+            if (recommendedBlock != null) results = promoteBlock(results, state.query, recommendedBlock)
+            val held = minecraft!!.player?.mainHandItem
+            val equipment = held != null && !held.isEmpty && (held.maxDamage > 0 || held.item is net.minecraft.world.item.Equipable || held.isEnchantable)
+            recommended = if (Spotlight.spotlightSettings?.recommendations != false) recommendations(state.stage, state.query, held != null && !held.isEmpty, equipment,
+                held != null && !held.isEmpty && (held.item is BannerItem || held.`is`(Items.SHIELD)),
+                minecraft!!.hitResult?.type == HitResult.Type.BLOCK, minecraft!!.hitResult?.type == HitResult.Type.ENTITY,
+                BackgroundTasks.snapshot().isNotEmpty()) else emptySet()
+            if (recommendedBlock != null) recommended = recommended + "block:$recommendedBlock"
             if (state.stage == PaletteStage.ROOT && state.query.isBlank()) {
-                val (blocked, allowed) = results.partition { entryReason(it) != null }
-                results = allowed + blocked
+                results = rankRecommendations(results, { it.id.removePrefix("spotlight:") in recommended }, { entryReason(it) != null })
             }
             selected = selected.coerceIn(0, (results.size - 1).coerceAtLeast(0))
             offset = offset.coerceIn(0, maxOffset)
@@ -417,6 +469,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
         else entry.detail.ifBlank { "Enter to choose" }
     }
 
+
     private fun rebuildRows() {
         val hadRowFocus = rows.any { it.isFocused }
         rows.forEach(::removeWidget)
@@ -426,10 +479,12 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
             val absolute = offset + index
             val reason = entryReason(entry)
             val caption = if (flow.state.stage == PaletteStage.QUANTITY) "Run ${entry.title}" else entry.title
+            val isRecommended = entry.id.removePrefix("spotlight:") in recommended
             val detailText = detail(entry)
             val suggestion = suggestions[entry.id]
             val itemId = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
                 else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null
+            val toolItemId = if (flow.state.stage == PaletteStage.BLOCK && entry.id.startsWith("block:")) requiredBlockToolId(entry.itemId) else null
             val entityIcon: LivingEntity? = if (entry.id.startsWith("entity:")) {
                 val key = entry.itemId
                 if (key?.startsWith("uuid:") == true) {
@@ -446,7 +501,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
             val gridTitles = if (columns == 3) font.split(Component.literal(caption), gridTextWidth).take(2) else emptyList()
             val gridDetailCount = ((rowHeight - 12) / font.lineHeight - gridTitles.size).coerceAtLeast(0)
             val gridDetails = if (columns == 3) font.split(Component.literal(detailText), gridTextWidth).take(gridDetailCount) else emptyList()
-            val narration = Component.literal("$caption. $detailText" + if (entry.id in preferences?.favorites.orEmpty()) ". Favorite" else "")
+            val narration = Component.literal("$caption. $detailText" + (if (isRecommended) ". Recommendation" else "") + if (entry.id in preferences?.favorites.orEmpty()) ". Favorite" else "")
             val button = object : Button(left + 10 + index % columns * (cardWidth + 6), listTop + index / columns * rowHeight, cardWidth, rowHeight - 2,
                 narration, OnPress { activateRow(entry.id) }, CreateNarration { supplier -> supplier.get() }) {
                 override fun renderWidget(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
@@ -473,6 +528,12 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
                     pose.scale(rowA, rowA, 1f)
                     pose.translate(-(iconX + 8f), -(iconY + 8f), 0f)
                     val hasIcon = suggestion?.let { renderSuggestionIcon(graphics, it, iconX, iconY) } == true
+                    if (toolItemId != null) {
+                        try {
+                            val stack = stacks.getOrPut(toolItemId) { Spotlight.stack(toolItemId) }
+                            graphics.renderItem(stack, iconX, iconY)
+                        } catch (failure: Exception) { error = "Cannot render tool icon: ${failure.message ?: failure.javaClass.simpleName}" }
+                    }
                     if (itemId != null) {
                         try {
                             val stack = stacks.getOrPut(itemId) { Spotlight.stack(itemId) }
@@ -483,7 +544,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
                     }
                     if (entityIcon != null && entityIcon.isAlive) EntityIcons.render(graphics, entityIcon, iconX, iconY, 16)
                     pose.popPose()
-                    val wide = itemId != null || hasIcon || entityIcon != null
+                    val wide = itemId != null || toolItemId != null || hasIcon || entityIcon != null
                     val textX = x + if (wide) 28 else 8
                     val titleColor = if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF999FA9)
                     if (columns == 3) {
@@ -500,6 +561,19 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
                     if (columns == 1 && height >= 22) {
                         val detailColor = if (reason == null) SpotlightTheme.color(0xFF9DADC3) else SpotlightTheme.color(0xFFE0AA85)
                         graphics.themeText(font, if (wide) detailWide else detailNarrow, textX, y + rowDy + 15, Anim.lerpColor(detailColor and 0x00FFFFFF, detailColor, rowA))
+                    }
+                    if (isRecommended) {
+                        val label = "Recommendation"
+                        val color = SpotlightTheme.color(0xFF81B8FF)
+                        graphics.fill(x + 3, y + rowDy + 2, x + 6, bottom + rowDy - 2, Anim.lerpColor(color and 0x00FFFFFF, color, rowA))
+                        val labelX = right - font.width(label) - if (entry.id in preferences?.favorites.orEmpty()) 22 else 8
+                        if (columns == 1 && labelX > textX + 40) {
+                            graphics.fill(labelX - 3, y + rowDy + 3, right - 5, y + rowDy + 14, Anim.lerpColor(bg and 0x00FFFFFF, bg, rowA))
+                            graphics.themeText(font, label, labelX, y + rowDy + 4, Anim.lerpColor(color and 0x00FFFFFF, color, rowA))
+                        } else if (columns == 3 && height >= 22) {
+                            graphics.fill(textX, bottom + rowDy - font.lineHeight - 2, right - 4, bottom + rowDy - 1, Anim.lerpColor(bg and 0x00FFFFFF, bg, rowA))
+                            graphics.themeText(font, clipped(label, (right - textX - 4).coerceAtLeast(0)), textX, bottom + rowDy - font.lineHeight - 2, Anim.lerpColor(color and 0x00FFFFFF, color, rowA))
+                        }
                     }
                     if (entry.id in preferences?.favorites.orEmpty()) graphics.themeText(font, "★", right - 14, y + rowDy + 5, Anim.lerpColor(0x00FFD27D, SpotlightTheme.color(0xFFFFD27D), rowA))
                     graphics.disableScissor()
@@ -553,8 +627,27 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
             return
         }
         val entry = (if (clickedId == null) currentEntry() else results.firstOrNull { it.id == clickedId }) ?: return
+        if (state.stage == PaletteStage.ROOT && entry.id.startsWith("setting:")) {
+            val setting = entry.id.removePrefix("setting:")
+            if (setting == "hotkey") {
+                minecraft!!.setScreen(object : net.minecraft.client.gui.screens.options.controls.KeyBindsScreen(this, minecraft!!.options) {
+                    override fun init() {
+                        super.init()
+                        val mapping = minecraft!!.options.keyMappings.firstOrNull { it.name == "key.spotlight.open" } ?: return
+                        val list = children().filterIsInstance<net.minecraft.client.gui.screens.options.controls.KeyBindsList>().firstOrNull() ?: return
+                        val entry = list.children().filterIsInstance<net.minecraft.client.gui.screens.options.controls.KeyBindsList.KeyEntry>()
+                            .firstOrNull { it.children().filterIsInstance<Button>().firstOrNull()?.message == mapping.translatedKeyMessage } ?: return
+                        list.setScrollAmount((list.children().indexOf(entry) * 20).toDouble())
+                        setFocused(list)
+                        list.setFocused(entry)
+                        entry.setFocused(entry.children().first())
+                    }
+                })
+            } else minecraft!!.setScreen(SpotlightSettingsScreen(this, setting))
+            return
+        }
         if (entry.id == "calculator:copy") {
-            minecraft!!.keyboardHandler.clipboard = entry.title
+            dev.spotlight.platform.SpotlightClipboard.copy(entry.title)
             error = "Copied ${entry.title}"
             updateSelection()
             return
@@ -575,6 +668,11 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
             val cmd = command(state.commandId) ?: commands.firstOrNull { it.id == "spotlight:tp" && it.input == CommandInput.LOCATION }
             if (cmd == null) showError("Location teleport command unavailable")
             else execute(cmd, text = entry.itemId ?: entry.id)
+            return
+        }
+        if (itemPicker != null && state.stage == PaletteStage.ITEMS && entry.id.startsWith("item:")) {
+            itemPicker.invoke(requireNotNull(entry.itemId))
+            minecraft!!.setScreen(parent)
             return
         }
         if (entry.id.startsWith("item:")) {
@@ -704,7 +802,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
             },
             PaletteMenuAction("Edit location", shortcut = "${primaryModifierLabel}+E", group = "Location") { editLocation(entry) },
             PaletteMenuAction("Copy coordinates", group = "More") {
-                minecraft!!.keyboardHandler.clipboard = "${location.x} ${location.y} ${location.z}"
+                dev.spotlight.platform.SpotlightClipboard.copy("${location.x} ${location.y} ${location.z}")
                 ToastManager.show("Spotlight", "Coordinates copied: ${location.name}")
             },
             PaletteMenuAction("Delete location (confirm)", shortcut = "${primaryModifierLabel}+Shift+D", group = "More") {
@@ -1041,7 +1139,7 @@ class SpotlightScreen(private val parent: Screen?, openedByKey: Boolean = false)
         graphics.enableScissor(left + 4, top + dy, left + panelWidth - 4, bottom + dy)
         val heading = when (flow.state.stage) {
             PaletteStage.ROOT -> "Spotlight"
-            PaletteStage.ITEMS -> "${command(flow.state.commandId)?.title.orEmpty()} › Choose item"
+            PaletteStage.ITEMS -> if (itemPicker != null) "Choose fuel" else "${command(flow.state.commandId)?.title.orEmpty()} › Choose item"
             PaletteStage.ACTIONS -> "${items.firstOrNull { it.itemId == flow.state.itemId }?.title ?: flow.state.itemId} › Choose action"
             PaletteStage.QUANTITY -> "${command(flow.state.commandId)?.title ?: "/give ${flow.state.give?.target}"} › Quantity"
             PaletteStage.NUMBER -> "${command(flow.state.commandId)?.title} › Number"
