@@ -141,7 +141,7 @@ class CatalogScreen(private val parent: Screen) : Screen(catalogText("Selection 
         page = page.coerceIn(0, ((filtered.size - 1) / count).coerceAtLeast(0))
         filtered.drop(page * count).take(count).forEachIndexed { index, row ->
             rows += addRenderableWidget(catalogButton("${row.title} · ${row.value}", left, 64 + index * rowStep, panelWidth) {
-                minecraft!!.keyboardHandler.clipboard = row.value
+                dev.spotlight.platform.SpotlightClipboard.copy(row.value)
             })
         }
         if (hadRowFocus) setFocused(search)

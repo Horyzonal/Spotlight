@@ -109,7 +109,7 @@ class EmojiScreen(private val parent: Screen?, private val onSelect: ((String) -
             onSelect(entry.detail)
             onClose()
         } else {
-            minecraft!!.keyboardHandler.clipboard = entry.detail
+            dev.spotlight.platform.SpotlightClipboard.copy(entry.detail)
             notifySpotlight("Copied ${entry.detail} to clipboard")
         }
     }
