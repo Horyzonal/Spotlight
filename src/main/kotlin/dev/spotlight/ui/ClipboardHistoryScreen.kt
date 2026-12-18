@@ -4,7 +4,16 @@ import dev.spotlight.platform.SpotlightClipboard
 
 class ClipboardHistoryScreen(parent: net.minecraft.client.gui.screens.Screen? = null) : StorageScreen(parent, "Spotlight clipboard history") {
     override fun build() {
-        row("Back", "Clear history") { if (it == 0) onClose() else { SpotlightClipboard.history().clear(); rebuild() } }
+        row("Back", "Clear history") {
+            if (it == 0) onClose() else try {
+                SpotlightClipboard.history().clear()
+                notice = "Clipboard history cleared"
+                rebuild()
+            } catch (failure: Exception) {
+                notice = "Could not clear clipboard history: ${failure.message ?: failure.javaClass.simpleName}"
+            }
+        }
+        SpotlightClipboard.history().error?.let(::text)
         val entries = SpotlightClipboard.history().list()
         if (entries.isEmpty()) {
             text(if (dev.spotlight.platform.Spotlight.spotlightSettings?.retainClipboardHistory == true)

@@ -22,6 +22,23 @@ object ClipboardHistoryCheck {
             check(loaded.list().size == 50 && loaded.list().first().value == "value-59")
             loaded.clear()
             check(loaded.list().isEmpty() && !Files.exists(path))
+
+            val malformed = directory.resolve("malformed.properties")
+            Files.writeString(malformed, "count=not-a-number\\n")
+            val broken = ClipboardHistory(malformed) { true }
+            check(broken.list().isEmpty() && broken.error != null && Files.exists(malformed))
+            broken.addSpotlightCopy("clipboard still works")
+            check(broken.error != null && Files.readString(malformed).contains("not-a-number"))
+
+            val blockedPath = directory.resolve("blocked.properties")
+            Files.writeString(blockedPath, "count=1\\nentry.0.value=preserve\\n")
+            val blocked = ClipboardHistory(blockedPath) { true }
+            Files.delete(blockedPath)
+            Files.createDirectory(blockedPath)
+            Files.writeString(blockedPath.resolve("preserve"), "keep")
+            val before = blocked.list()
+            check(runCatching { blocked.clear() }.isFailure)
+            check(blocked.list() == before)
             println("Clipboard history checks passed")
         } finally { directory.toFile().deleteRecursively() }
     }

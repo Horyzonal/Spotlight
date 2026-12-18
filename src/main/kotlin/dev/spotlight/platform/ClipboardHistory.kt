@@ -5,11 +5,16 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Properties
+import org.slf4j.LoggerFactory
 
 internal data class ClipboardEntry(val value: String, val createdMs: Long)
 
 internal class ClipboardHistory(private val path: Path, private val enabled: () -> Boolean) {
     private val entries = mutableListOf<ClipboardEntry>()
+    @Volatile var error: String? = null
+        private set
+    private val logger = LoggerFactory.getLogger("spotlight.clipboard-history")
+    private var persistenceAvailable = true
 
     init { load() }
 
@@ -18,25 +23,45 @@ internal class ClipboardHistory(private val path: Path, private val enabled: () 
         entries.removeAll { it.value == value }
         entries.add(0, ClipboardEntry(value, System.currentTimeMillis()))
         if (entries.size > 50) entries.subList(50, entries.size).clear()
-        save()
+        if (!persistenceAvailable) return
+        try {
+            save()
+            error = null
+        } catch (failure: Exception) {
+            error = "History not saved: ${failure.message ?: failure.javaClass.simpleName}"
+            logger.warn("Cannot save Spotlight clipboard history; clipboard copy still succeeded", failure)
+        }
     }
 
     @Synchronized fun list(): List<ClipboardEntry> = entries.toList()
 
     @Synchronized fun clear() {
-        entries.clear()
         Files.deleteIfExists(path)
+        entries.clear()
+        persistenceAvailable = true
+        error = null
     }
 
     private fun load() {
         if (!enabled() || !Files.exists(path)) return
-        require(Files.size(path) <= 1_048_576) { "Clipboard history file too large" }
-        val properties = Properties()
-        Files.newInputStream(path).use(properties::load)
-        val count = properties.getProperty("count")?.toIntOrNull()?.coerceIn(0, 50) ?: 0
-        repeat(count) { i ->
-            val value = properties.getProperty("entry.$i.value") ?: return@repeat
-            if (value.length <= 16_384) entries += ClipboardEntry(value, properties.getProperty("entry.$i.time")?.toLongOrNull() ?: 0)
+        try {
+            require(Files.size(path) <= 1_048_576) { "Clipboard history file too large" }
+            val properties = Properties()
+            Files.newInputStream(path).use(properties::load)
+            val count = properties.getProperty("count")?.toIntOrNull()
+                ?: throw IllegalArgumentException("Clipboard history count is invalid")
+            require(count in 0..50) { "Clipboard history count outside 0..50" }
+            repeat(count) { i ->
+                val value = properties.getProperty("entry.$i.value")
+                    ?: throw IllegalArgumentException("Clipboard history entry $i is missing")
+                require(value.length <= 16_384) { "Clipboard history entry $i too large" }
+                entries += ClipboardEntry(value, properties.getProperty("entry.$i.time")?.toLongOrNull() ?: 0)
+            }
+        } catch (failure: Exception) {
+            entries.clear()
+            persistenceAvailable = false
+            error = "History could not be loaded; original file preserved: ${failure.message ?: failure.javaClass.simpleName}"
+            logger.warn("Cannot load Spotlight clipboard history; preserving original file", failure)
         }
     }
 
