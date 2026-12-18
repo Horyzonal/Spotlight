@@ -58,7 +58,14 @@ object CreativeText {
         edit(lines) { setLore(it, lines) }
     }
 
-    fun makeUnbreakable() { edit(emptyList(), ::setUnbreakable) }
+    fun toggleUnbreakable(): Boolean {
+        var enabled = false
+        edit(emptyList()) {
+            enabled = !it.orCreateTag.getBoolean("Unbreakable")
+            if (enabled) setUnbreakable(it) else it.orCreateTag.remove("Unbreakable")
+        }
+        return enabled
+    }
 
     fun clearName() { edit(emptyList()) { clearDisplayKey(it, "Name") } }
 

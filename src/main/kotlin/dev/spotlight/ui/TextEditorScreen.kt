@@ -234,11 +234,11 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
     private fun copy(kind: String) {
         val value = formatted ?: return
         perform("Copied $kind to clipboard") {
-            minecraft!!.keyboardHandler.clipboard = when (kind) {
+            dev.spotlight.platform.SpotlightClipboard.copy(when (kind) {
                 "JSON" -> value.toJson()
                 "custom" -> value.toCustom(custom)
                 else -> value.toLegacy()
-            }
+            })
         }
     }
 
