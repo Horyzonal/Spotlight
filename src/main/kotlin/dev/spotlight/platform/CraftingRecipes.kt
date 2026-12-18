@@ -108,6 +108,8 @@ object CraftingRecipes {
         }
     }
 
+    fun fuelChoices(): List<ItemStack> = mergeRecipeViews(mergedViews).flatMap { it.fuel }.distinctBy { it.item }.sortedBy { it.hoverName.string }
+
     fun status(): String {
         val client = Minecraft.getInstance()
         check(client.isSameThread) { "Recipe search requires the client thread" }

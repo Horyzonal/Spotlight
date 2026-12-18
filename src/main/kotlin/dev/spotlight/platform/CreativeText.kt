@@ -55,7 +55,15 @@ object CreativeText {
         edit(lines) { it.set(DataComponents.LORE, ItemLore(lines)) }
     }
 
-    fun makeUnbreakable() { edit(emptyList()) { it.set(DataComponents.UNBREAKABLE, net.minecraft.util.Unit.INSTANCE) } }
+    fun toggleUnbreakable(): Boolean {
+        var enabled = false
+        edit(emptyList()) {
+            enabled = !it.has(DataComponents.UNBREAKABLE)
+            if (enabled) it.set(DataComponents.UNBREAKABLE, net.minecraft.util.Unit.INSTANCE)
+            else it.remove(DataComponents.UNBREAKABLE)
+        }
+        return enabled
+    }
 
     fun clearName() { edit(emptyList()) { it.remove(DataComponents.CUSTOM_NAME) } }
 
