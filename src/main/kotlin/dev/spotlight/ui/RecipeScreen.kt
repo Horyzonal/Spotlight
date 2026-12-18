@@ -89,7 +89,7 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
         }
         val buttonWidth = (panelWidth / 3).coerceAtLeast(1)
         copy = addRenderableWidget(catalogButton("Copy recipe ID", left, footerY, buttonWidth) {
-            current?.recipeIds?.minOrNull()?.let { minecraft.keyboardHandler.clipboard = it }
+            current?.recipeIds?.minOrNull()?.let { dev.spotlight.platform.SpotlightClipboard.copy(it) }
         })
         addRenderableWidget(catalogButton("Reload", left + buttonWidth, footerY, buttonWidth) { reload() })
         addRenderableWidget(catalogButton("Back (Esc)", left + buttonWidth * 2, footerY, (panelWidth - buttonWidth * 2).coerceAtLeast(1)) { onClose() })

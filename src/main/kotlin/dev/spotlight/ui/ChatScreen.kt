@@ -18,6 +18,7 @@ import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.components.PlayerFaceExtractor
 import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.input.CharacterEvent
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.util.FormattedCharSequence
@@ -89,6 +90,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
 
     private lateinit var input: EditBox
     private lateinit var encryptButton: Button
+    private var chatFont = ChatFont.NORMAL
 
     override fun isPauseScreen() = false
     override fun onClose() { minecraft.gui.setScreen(parent) }
@@ -104,7 +106,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         sidebarWidth = minOf(144, panelWidth / 3)
         contentLeft = left + sidebarWidth
         contentWidth = (panelWidth - sidebarWidth).coerceAtLeast(1)
-        messagesTop = top + 48
+        messagesTop = top + 72
         messagesBottom = top + panelHeight - 48
 
         addRenderableWidget(catalogButton("Public", left + 10, top + 12, sidebarWidth - 20, 32) { select(null) })
@@ -117,7 +119,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         })
         updateEncryptionButton()
         input = addRenderableWidget(SpotlightEditBox(font, contentLeft + 12, top + panelHeight - 34,
-            (contentWidth - 106).coerceAtLeast(40), 22, catalogText("Message")))
+            (contentWidth - 106).coerceAtLeast(1), 22, catalogText("Message")))
         input.setMaxLength(256)
         input.value = drafts.value
         val currentInput = input
@@ -127,6 +129,11 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
                 drafts.edit(text)
             }
         }
+        val fontButton = addRenderableWidget(catalogButton("Font: ${chatFont.label}", contentLeft + 12,
+            top + 44, (contentWidth - 24).coerceAtLeast(1), 22) {
+            minecraft.gui.setScreen(ChatFontScreen(this, chatFont) { chatFont = it })
+        })
+        fontButton.setTooltip(Tooltip.create(catalogText("Choose a Unicode font for newly typed characters")))
         addRenderableWidget(catalogButton("☺", left + panelWidth - 98, top + panelHeight - 34, 32, 22) {
             openEmojiPopup()
         }).setTooltip(Tooltip.create(catalogText("Search and insert emoji")))
@@ -135,6 +142,14 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         revision = ChatHistory.revision
         rebuildTabs()
         setInitialFocus(input)
+    }
+
+    override fun charTyped(event: CharacterEvent): Boolean {
+        if (!emojiOpen && input.isFocused && event.isAllowedChatCharacter && chatFont != ChatFont.NORMAL) {
+            input.insertText(chatFont.convert(event.codepointAsString()))
+            return true
+        }
+        return super.charTyped(event)
     }
 
     private fun syncConnection(): Boolean {
