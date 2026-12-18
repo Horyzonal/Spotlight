@@ -1,7 +1,8 @@
 package dev.spotlight.commands
 
 import dev.spotlight.platform.MacroTargeting
-import dev.spotlight.platform.reportDebug
+
+import dev.spotlight.ui.TargetBlockScreen
 import dev.spotlight.platform.worldUnavailable
 import net.minecraft.client.Minecraft
 import net.minecraft.core.registries.BuiltInRegistries
@@ -15,13 +16,16 @@ internal fun registerTargetBlock() {
         val player = requireNotNull(client.player) { "Join a world first" }
         val pos = MacroTargeting.capture(client, false).block
         if (pos == null) {
-            reportDebug("Targeted block", "No block target in loaded chunks within ${MacroTargeting.MAX_DISTANCE} blocks")
+            error("No block target in loaded chunks within ${MacroTargeting.MAX_DISTANCE} blocks")
         } else {
             val chunk = requireNotNull(level.chunkSource.getChunk(pos.x shr 4, pos.z shr 4, ChunkStatus.FULL, false)) { "Target chunk is no longer loaded" }
             val state = chunk.getBlockState(pos)
+            val id = BuiltInRegistries.BLOCK.getKey(state.block).toString()
             val properties = state.values.toList().sortedBy { it.property().name }.joinToString(", ") { "${it.property().name}=${it.valueName()}" }.ifEmpty { "none" }
+            val biome = level.getBiome(pos).unwrapKey().map { it.identifier().toString() }.orElse("Unregistered biome")
+            val light = level.getMaxLocalRawBrightness(pos)
             val distance = (client.cameraEntity ?: player).eyePosition.distanceTo(Vec3.atCenterOf(pos))
-            reportDebug("Targeted block", "${BuiltInRegistries.BLOCK.getKey(state.block)}; block=${pos.x}, ${pos.y}, ${pos.z}; distance to block center=${debugNumber(distance)} blocks; properties=$properties")
+            client.gui.setScreen(TargetBlockScreen(client.gui.screen(), id, pos.x, pos.y, pos.z, debugNumber(distance), properties, biome, light))
         }
     }
 }
