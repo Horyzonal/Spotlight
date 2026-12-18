@@ -1,6 +1,40 @@
 package dev.spotlight.ui
 
+internal val searchableSettings = listOf(
+    dev.spotlight.core.Entry("setting:replace_key", "Replace command key", "Spotlight settings · slash command"),
+    dev.spotlight.core.Entry("setting:animations", "Animations", "Spotlight settings · reduce animation motion"),
+    dev.spotlight.core.Entry("setting:close_key", "Press open key again to close", "Spotlight settings · keyboard"),
+    dev.spotlight.core.Entry("setting:grid", "Three-column grid", "Spotlight settings · layout"),
+    dev.spotlight.core.Entry("setting:macros", "Run argument-free macros immediately", "Spotlight settings"),
+    dev.spotlight.core.Entry("setting:chat_history", "Retain chat history per server", "Spotlight settings"),
+    dev.spotlight.core.Entry("setting:clipboard_history", "Retain Spotlight clipboard history", "Spotlight settings · local only"),
+    dev.spotlight.core.Entry("setting:recommendations", "Context recommendations", "Spotlight settings"),
+    dev.spotlight.core.Entry("setting:hotkey", "Spotlight hotkey", "Open keybind keyboard shortcut controls"),
+)
+
 internal enum class PaletteStage { ROOT, ITEMS, ACTIONS, QUANTITY, NUMBER, ENTITY, BLOCK, LOCATION, LOCATIONS }
+
+internal fun recommendations(stage: PaletteStage, query: String, held: Boolean, equipment: Boolean, banner: Boolean,
+    targetedBlock: Boolean = false, targetedEntity: Boolean = false, tasks: Boolean = false): Set<String> {
+    if (stage != PaletteStage.ROOT || query.isNotBlank()) return emptySet()
+    return buildSet {
+
+        if (equipment) { add("enchants"); add("unbreakable") }
+        if (banner) add("banner_editor")
+
+
+        if (tasks) add("tasks")
+    }
+}
+
+internal fun <T> rankRecommendations(entries: List<T>, recommended: (T) -> Boolean, blocked: (T) -> Boolean): List<T> {
+    val (unavailable, available) = entries.partition(blocked)
+    fun ranked(group: List<T>): List<T> {
+        val (suggested, other) = group.partition(recommended)
+        return suggested + other
+    }
+    return ranked(available) + ranked(unavailable)
+}
 
 internal data class GiveArguments(val target: String, val item: String, val count: String)
 
