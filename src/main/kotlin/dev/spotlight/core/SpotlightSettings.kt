@@ -14,11 +14,15 @@ class SpotlightSettings(private val path: Path) {
         private set
     var closeOnOpenKey: Boolean = true
         private set
+    var recommendations: Boolean = true
+        private set
     var gridMode: Boolean = false
         private set
     var autoRunArgumentFreeMacros: Boolean = false
         private set
     var retainChatHistory: Boolean = false
+        private set
+    var retainClipboardHistory: Boolean = false
         private set
 
     init {
@@ -31,9 +35,15 @@ class SpotlightSettings(private val path: Path) {
             retainChatHistory = values.getProperty("retainChatHistory")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "retainChatHistory must be true or false" }
             } ?: false
+            retainClipboardHistory = values.getProperty("retainClipboardHistory")?.let {
+                requireNotNull(it.toBooleanStrictOrNull()) { "retainClipboardHistory must be true or false" }
+            } ?: false
             autoRunArgumentFreeMacros = values.getProperty("autoRunArgumentFreeMacros")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "autoRunArgumentFreeMacros must be true or false" }
             } ?: false
+            recommendations = values.getProperty("recommendations")?.let {
+                requireNotNull(it.toBooleanStrictOrNull()) { "recommendations must be true or false" }
+            } ?: true
             gridMode = values.getProperty("gridMode")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "gridMode must be true or false" }
             } ?: false
@@ -56,9 +66,19 @@ class SpotlightSettings(private val path: Path) {
         retainChatHistory = enabled
     }
 
+    fun setRetainClipboardHistory(enabled: Boolean) {
+        persist("retainClipboardHistory", enabled)
+        retainClipboardHistory = enabled
+    }
+
     fun setAutoRunArgumentFreeMacros(enabled: Boolean) {
         persist("autoRunArgumentFreeMacros", enabled)
         autoRunArgumentFreeMacros = enabled
+    }
+
+    fun setRecommendations(enabled: Boolean) {
+        persist("recommendations", enabled)
+        recommendations = enabled
     }
 
     fun setGridMode(enabled: Boolean) {
