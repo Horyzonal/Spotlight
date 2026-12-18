@@ -102,9 +102,20 @@ internal object PlatformCheck {
             check(runCatching { validatedSlash(text) }.isFailure) { "Accepted invalid slash text" }
         }
         check(Spotlight.blocks().any { it.detail == "minecraft:stone" })
+        val blocks = listOf(Entry("block:minecraft:dirt", "Dirt"), Entry("block:minecraft:stone", "Stone"), Entry("block:minecraft:grass_block", "Grass"))
+        check(promoteBlock(blocks, "", "minecraft:stone") == listOf(blocks[1], blocks[0], blocks[2]))
+        check(promoteBlock(blocks, " ", "minecraft:stone").first() == blocks[1])
+        check(promoteBlock(blocks, "stone", "minecraft:stone") == blocks)
+        check(promoteBlock(blocks, "", null) == blocks)
+        check(promoteBlock(blocks, "", "minecraft:missing") == blocks)
+        check(promoteBlock(blocks, "", "minecraft:dirt") == blocks)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:air").isEmpty)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:water").isEmpty)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:stone").item == Items.STONE)
+        check(dev.spotlight.ui.blockToolFor(true, true, false, false, false) == "minecraft:copper_pickaxe")
+        check(dev.spotlight.ui.blockToolFor(false, false, false, false, false) == null)
+
+        check(dev.spotlight.ui.requiredBlockToolId("minecraft:missing") == null)
         check(dev.spotlight.ui.fillBlockIcon("missing:block").isEmpty)
         val stone = ItemStack(Items.STONE)
         val existing = listOf(ItemStack.EMPTY, stone.copyWithCount(60), ItemStack(Items.DIRT))
@@ -122,17 +133,17 @@ internal object PlatformCheck {
         check(creativePlan(listOf(ItemStack.EMPTY, ItemStack.EMPTY), stone, 32) { 16 }.all { it.second.count == 16 })
         registerBuiltIns()
         check(Spotlight.commands.drop(1).map { it.id.removePrefix("spotlight:") } == listOf(
-            "about", "tasks", "look", "fov", "gamma", "find_entities", "find_blocks", "tp", "sync_locations", "add_location", "spawn_location", "copy_item_id",
+            "join_server", "shutdown", "clipboard_history", "notifications", "about", "tasks", "look", "fov", "gamma", "find_entities", "find_blocks", "tp", "sync_locations", "add_location", "spawn_location", "copy_item_id",
             "creative_give", "command_give", "find_inventory", "copy_coordinates", "seed", "uuid", "ping",
                         "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "settings", "custom_commands", "minecraft_settings", "extensions_catalog",
-            "light_level", "biome", "chunk_info", "dimension_info", "world_time", "heightmap",
+            "light_level", "biome", "moon_phase", "local_difficulty", "smelt_time", "chunk_info", "dimension_info", "world_time", "heightmap",
             "facing", "position", "fps", "memory", "player_info", "targeted_block", "targeted_entity", "effects", "connection", "server_plugins",
             "text_editor", "copy_item_data", "clear_item_name", "clear_item_lore", "fill", "clone",
                         "snake", "dino", "2048", "tetris", "banner_editor", "recipes", "sound_manager", "music_player", "current_song", "themes", "unbreakable", "kits", "client_chest", "item_archive", "mods", "wiki", "chat", "emoji", "head_database", "server_heads", "player_skull", "enchants",
         ))
-        check(Spotlight.commands.single { it.id == "spotlight:settings" }.title == "Spotlight settings")
+        check(Spotlight.commands.single { it.id == "spotlight:settings" }.title == "Settings")
         check(Spotlight.commands.single { it.id == "spotlight:minecraft_settings" }.title == "Minecraft settings")
-        for (id in listOf("light_level", "biome", "chunk_info", "dimension_info", "world_time", "heightmap")) {
+        for (id in listOf("light_level", "biome", "moon_phase", "local_difficulty", "smelt_time", "chunk_info", "dimension_info", "world_time", "heightmap")) {
             check(Spotlight.commands.single { it.id == "spotlight:$id" }.input == CommandInput.NONE)
         }
         for ((id, title) in listOf("sound_manager" to "Sounds", "music_player" to "Music player", "current_song" to "Current song")) {

@@ -9,7 +9,7 @@ import net.minecraft.client.gui.screens.TitleScreen
 import net.minecraft.client.gui.screens.options.OptionsScreen
 
 internal fun registerSettings() {
-    registerCommand("settings", "Spotlight settings", access = CommandAccess(menuSafe = true)) {
+    registerCommand("settings", "Settings", "Configure Spotlight", access = CommandAccess(menuSafe = true)) {
         val client = Minecraft.getInstance()
         client.setScreen(SpotlightSettingsScreen(client.screen))
     }

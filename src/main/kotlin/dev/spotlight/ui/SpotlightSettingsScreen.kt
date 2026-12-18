@@ -6,13 +6,13 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.screens.Screen
 
-class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText("Spotlight settings")) {
+class SpotlightSettingsScreen(private val parent: Screen?, private val focusSetting: String? = null) : Screen(catalogText("Spotlight settings")) {
     private var error: String? = Spotlight.spotlightSettingsError
 
     override fun init() {
         val w = minOf(360, (width - 20).coerceAtLeast(1))
         val x = (width - w) / 2
-        val y = maxOf(24, (height - 212) / 2)
+        val y = maxOf(24, (height - 264) / 2)
         val settings = Spotlight.spotlightSettings
         val toggle = addRenderableWidget(catalogButton(label(), x, y, w) {
             try {
@@ -89,8 +89,42 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
         })
         retainToggle.active = settings != null
         retainToggle.setTooltip(Tooltip.create(catalogText("Keeps decrypted chat in memory per server until Minecraft closes. OFF clears it on disconnect.")))
-        addRenderableWidget(catalogButton("Back", x, y + 156, w) { onClose() })
-        setInitialFocus(toggle)
+        val clipboardToggle = addRenderableWidget(catalogButton("Retain Spotlight clipboard history: ${if (settings?.retainClipboardHistory == true) "ON" else "OFF"}", x, y + 156, w) {
+            try {
+                requireNotNull(settings) { "Spotlight settings unavailable" }.setRetainClipboardHistory(!settings.retainClipboardHistory)
+                if (!settings.retainClipboardHistory) dev.spotlight.platform.SpotlightClipboard.history().clear()
+                error = null
+            } catch (failure: Exception) {
+                error = "Cannot save Spotlight settings: ${failure.message}"
+                notifySpotlight(error!!)
+            }
+            rebuildWidgets()
+        })
+        clipboardToggle.active = settings != null
+        clipboardToggle.setTooltip(Tooltip.create(catalogText("Stores only values copied through Spotlight. Never reads external clipboard contents. OFF deletes saved history.")))
+        val recommendationsToggle = addRenderableWidget(catalogButton("Context recommendations: ${if (settings?.recommendations != false) "ON" else "OFF"}", x, y + 182, w) {
+            try {
+                requireNotNull(settings) { "Spotlight settings unavailable" }.setRecommendations(!settings.recommendations)
+                error = null
+            } catch (failure: Exception) {
+                error = "Cannot save Spotlight settings: ${failure.message}"
+                notifySpotlight(error!!)
+            }
+            rebuildWidgets()
+        })
+        recommendationsToggle.active = settings != null
+        recommendationsToggle.setTooltip(Tooltip.create(catalogText("Recommend commands based on your current context when the search is empty.")))
+        addRenderableWidget(catalogButton("Back", x, y + 208, w) { onClose() })
+        setInitialFocus(when (focusSetting) {
+            "animations" -> animationsToggle
+            "close_key" -> closeKeyToggle
+            "grid" -> gridToggle
+            "macros" -> macroToggle
+            "chat_history" -> retainToggle
+            "clipboard_history" -> clipboardToggle
+            "recommendations" -> recommendationsToggle
+            else -> toggle
+        })
     }
 
     private fun label() = "Replace command key: ${if (Spotlight.spotlightSettings?.replaceCommandKey == true) "ON" else "OFF"}"
@@ -101,10 +135,11 @@ class SpotlightSettingsScreen(private val parent: Screen?) : Screen(catalogText(
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xEE101722))
         menuBegin(graphics)
-        val y = maxOf(24, (height - 212) / 2)
+        val y = maxOf(24, (height - 264) / 2)
         graphics.themeText(font, catalogText(title), maxOf(10, (width - font.width(title)) / 2), y - 24, SpotlightTheme.color(0xFFF2F5FC))
-        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 182, SpotlightTheme.color(0xFFFFB4A9)) }
+        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 234, SpotlightTheme.color(0xFFFFB4A9)) }
         super.extractRenderState(graphics, mouseX, mouseY, delta)
+
         menuEnd(graphics)
     }
 }

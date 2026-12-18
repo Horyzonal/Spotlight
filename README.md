@@ -49,6 +49,7 @@ scripts/dev build check --offline
 scripts/dev remoteHeadsCheck --offline -PliveHeads
 ```
 
+
 ## Attributions
 
 [![Minecraft Heads](docs/images/minecraft-heads.webp)](https://minecraft-heads.com/)
