@@ -105,7 +105,7 @@ internal object CommandCatalog {
                     for ((kind, name) in selectionRegistries) {
                         val registry = server.registryAccess().registries().map { it.value() }
                             .filter { it.key().location().toString() == "minecraft:$name" }.findFirst().orElse(null)
-                        if (registry != null) put(kind, entries(registry, kind))
+                        if (registry != null) put(kind, buildEntries(registry, kind, tags = false))
                     }
                     put(SelectionKind.FUNCTIONS, server.functions.functionNames.map {
                         entry(it.toString(), it.toString(), "Integrated-server function", SelectionKind.FUNCTIONS)
@@ -147,12 +147,13 @@ internal object CommandCatalog {
         val rows = catalogCache.getOrPut(kind) { RegistryEntriesCache() }.get(
             listOf(net.minecraft.locale.Language.getInstance(), client.resourceManager, client.connection),
             when (kind) {
-                SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map { it.profile.id to "${it.profile.name}|${it.profile.id}" }.orEmpty()
+                SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map { it.profile.id to it.profile.name }.orEmpty()
                 SelectionKind.ADVANCEMENTS -> client.connection?.advancements?.tree?.nodes()?.map { it.holder().id() to it.holder() }.orEmpty()
                 SelectionKind.SOUNDS -> client.soundManager.availableSounds.map { it to it }
                 SelectionKind.DIMENSIONS -> client.connection?.levels()?.map { it.location() to it }.orEmpty()
                 else -> emptyList()
-            }
+            },
+            valuesByEquality = kind == SelectionKind.PLAYERS
         ) { buildCatalog(kind, client) }
         SearchDiagnostics.record(SearchDiagnostics.Stage.CATALOG, started, output = rows.size)
         return rows
