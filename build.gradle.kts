@@ -488,6 +488,7 @@ tasks.check {
 }
 
 mapOf(
+    "adaptiveSearchCheck" to "dev.spotlight.core.AdaptiveSearchCheck",
     "chatFontsCheck" to "dev.spotlight.ui.ChatFontsCheckKt",
     "clipboardHistoryCheck" to "dev.spotlight.platform.ClipboardHistoryCheck",
     "notificationHistoryCheck" to "dev.spotlight.ui.NotificationHistoryCheck",
