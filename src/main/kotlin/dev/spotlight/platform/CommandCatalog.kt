@@ -44,6 +44,7 @@ internal object CommandCatalog {
     private val catalogCache = HashMap<SelectionKind, RegistryEntriesCache<CommandSuggestion>>()
     private var connection: Any? = null
 
+    @Synchronized
     fun entries(registry: Registry<*>, kind: SelectionKind, tags: Boolean = false): List<CommandSuggestion> {
         val client: Minecraft? = Minecraft.getInstance()
         if (connection !== client?.connection) {
@@ -85,6 +86,7 @@ internal object CommandCatalog {
         return rows
     }
 
+    @Synchronized
     fun catalog(kind: SelectionKind): List<CommandSuggestion> {
         val client = Minecraft.getInstance()
         check(client.isSameThread) { "CommandSuggestions.catalog must run on client thread" }
