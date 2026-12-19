@@ -2,6 +2,56 @@ package dev.spotlight.ui
 
 fun main() {
     SelectorModelCheck.main(emptyArray())
+    val cache = PaletteCandidates()
+    val commands = listOf(
+        dev.spotlight.platform.SpotlightCommand("one", "One", execute = {}),
+        dev.spotlight.platform.SpotlightCommand("two", "Two", input = dev.spotlight.platform.CommandInput.ITEM, execute = {}),
+    )
+    val items = listOf(dev.spotlight.core.Entry("item:stone", "Stone", itemId = "stone"),
+        dev.spotlight.core.Entry("item:dirt", "Dirt", itemId = "dirt"))
+    val context = Any()
+    val aliases = mutableMapOf("one" to "first")
+    val hotkeys = mutableMapOf<String, String>()
+    var builds = 0
+    fun entry(command: dev.spotlight.platform.SpotlightCommand): dev.spotlight.core.Entry {
+        builds++
+        return dev.spotlight.core.Entry(command.id, aliases[command.id] ?: command.title, hotkeys[command.id].orEmpty())
+    }
+    fun update(connection: Any = context, ids: Set<String>? = setOf("stone"), commandList: List<dev.spotlight.platform.SpotlightCommand> = commands) =
+        cache.update(commandList, items, aliases, hotkeys, ids, connection, context, context)
+    update()
+    val root = cache.root(false, ::entry)
+    val withSettings = cache.root(true, ::entry)
+    val actions = cache.actions(::entry)
+    val picker = cache.items()
+    check(builds == 2 && root.map { it.id } == listOf("one", "two", "item:stone", "item:dirt"))
+    check(withSettings == root + searchableSettings && actions.map { it.id } == listOf("two") && picker == listOf(items[0]))
+    update()
+    check(cache.root(false, ::entry) === root && cache.root(true, ::entry) === withSettings &&
+        cache.actions(::entry) === actions && cache.items() === picker && builds == 2)
+    aliases["one"] = "changed"
+    update()
+    check(cache.root(false, ::entry).first().title == "changed" && builds == 4)
+    hotkeys["one"] = "CTRL+A"
+    update()
+    check(cache.root(false, ::entry).first().detail == "CTRL+A" && builds == 6)
+    update(ids = setOf("dirt"))
+    check(cache.items() == listOf(items[1]))
+    update(connection = Any())
+    check(cache.root(false, ::entry) !== root && builds == 8)
+    update(commandList = commands.toList())
+    cache.root(false, ::entry)
+    check(builds == 10)
+    cache.update(commands, items, aliases, hotkeys, setOf("stone"), context, Any(), context)
+    cache.root(false, ::entry)
+    check(builds == 12)
+    cache.update(commands, items, aliases, hotkeys, setOf("stone"), context, context, Any())
+    cache.root(false, ::entry)
+    check(builds == 14)
+    cache.update(commands, items.toList(), aliases, hotkeys, null, context, context, context)
+    check(cache.items() == items)
+    cache.root(false, ::entry)
+    check(builds == 16)
     check(searchableSettings.map { it.id }.toSet().size == searchableSettings.size)
     check(dev.spotlight.core.Fuzzy.search("reduce animation", searchableSettings).first().id == "setting:animations")
     check(dev.spotlight.core.Fuzzy.search("hotkey", searchableSettings).first().id == "setting:hotkey")
