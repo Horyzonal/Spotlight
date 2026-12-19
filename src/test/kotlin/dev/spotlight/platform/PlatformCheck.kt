@@ -114,6 +114,11 @@ internal object PlatformCheck {
         check(cached(conn = Any()) !== cached())
         check(cached(id = "two") !== cached())
         check(cached(item = Any()) !== cached())
+        val playerCache = RegistryEntriesCache<Any>()
+        fun player(name: String) = playerCache.get(listOf(connection), listOf(("id" to name) to Unit)) { listOf(Any()) }
+        val firstPlayer = player(String(charArrayOf('A', 'l', 'e', 'x')))
+        check(player(String(charArrayOf('A', 'l', 'e', 'x'))) === firstPlayer)
+        check(player("Steve") !== firstPlayer)
         check(Spotlight.blocks().any { it.detail == "minecraft:stone" })
         check(Spotlight.blocks() === Spotlight.blocks())
         val blocks = listOf(Entry("block:minecraft:dirt", "Dirt"), Entry("block:minecraft:stone", "Stone"), Entry("block:minecraft:grass_block", "Grass"))
