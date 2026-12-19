@@ -149,8 +149,8 @@ internal object CommandCatalog {
         val rows = catalogCache.getOrPut(kind) { RegistryEntriesCache() }.get(
             listOf(net.minecraft.locale.Language.getInstance(), client.resourceManager, client.connection),
             when (kind) {
-                SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map { it.profile.id() to "${it.profile.name()}|${it.profile.id()}" }.orEmpty()
-                SelectionKind.ADVANCEMENTS -> client.connection?.advancements?.tree()?.nodes()?.map { it.holder().id() to it }.orEmpty()
+                SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map { it.profile.id to "${it.profile.name}|${it.profile.id}" }.orEmpty()
+                SelectionKind.ADVANCEMENTS -> client.connection?.advancements?.tree?.nodes()?.map { it.holder().id() to it }.orEmpty()
                 SelectionKind.SOUNDS -> client.soundManager.availableSounds.map { it to it }
                 SelectionKind.DIMENSIONS -> client.connection?.levels()?.map { it.location() to it }.orEmpty()
                 else -> emptyList()
