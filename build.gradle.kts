@@ -93,6 +93,7 @@ tasks.withType<JavaExec>().configureEach {
 }
 
 val checks = mapOf(
+    "adaptiveSearchCheck" to "dev.spotlight.core.AdaptiveSearchCheck",
     "coreCheck" to "dev.spotlight.core.CoreCheckKt",
     "platformCheck" to "dev.spotlight.platform.PlatformCheck",
     "paletteCheck" to "dev.spotlight.ui.PaletteFlowKt",
