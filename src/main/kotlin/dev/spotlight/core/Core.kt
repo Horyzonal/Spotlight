@@ -37,27 +37,48 @@ object Fuzzy {
         favorites: Set<String> = emptySet(),
         recent: List<String> = emptyList(),
         limit: Int = 60,
+        cancelled: () -> Boolean = { false },
     ): List<Entry> {
         if (limit <= 0) return emptyList()
         val words = normalize(query).split(WHITESPACE).filter { it.isNotEmpty() }
         val rows = DistanceRows()
         val history = recent.withIndex().reversed().associate { it.value to it.index }
-        return entries.withIndex().mapNotNull { indexed ->
-            val entry = indexed.value
-            val scores = words.map { word -> entry.searchFields.mapNotNull { score(word, it, rows) }.minOrNull() }
-            if (scores.any { it == null }) null
-            else Ranked(indexed.index, entry, scores.sumOf { it!! })
-        }.sortedWith(compareBy<Ranked> { it.score }
+        fun checkCancelled() { if (cancelled()) throw java.util.concurrent.CancellationException() }
+        val order = compareBy<Ranked> { it.score }
             .thenBy { if (it.entry.id in favorites) 0 else 1 }
             .thenBy { history[it.entry.id] ?: Int.MAX_VALUE }
-            .thenBy { it.index })
-            .take(limit).map { it.entry }
+            .thenBy { it.index }
+        val bestEntries = java.util.PriorityQueue<Ranked>(order.reversed())
+        entries.withIndex().forEach { indexed ->
+            checkCancelled()
+            val entry = indexed.value
+            var total = 0
+            for (word in words) {
+                checkCancelled()
+                var best: Int? = null
+                for (field in entry.searchFields) {
+                    val value = score(word, field, rows, ::checkCancelled) ?: continue
+                    if (best == null || value < best) best = value
+                    if (best == 0) break
+                }
+                total += best ?: return@forEach
+            }
+            val ranked = Ranked(indexed.index, entry, total)
+            if (bestEntries.size < limit) bestEntries.add(ranked)
+            else if (order.compare(ranked, bestEntries.peek()) < 0) {
+                bestEntries.poll()
+                bestEntries.add(ranked)
+            }
+        }
+        checkCancelled()
+        return bestEntries.sortedWith { a, b -> checkCancelled(); order.compare(a, b) }.map { it.entry }
     }
 
     private data class Ranked(val index: Int, val entry: Entry, val score: Int)
     private fun normalize(text: String) = text.lowercase(Locale.ROOT).trim()
 
-    private fun score(query: String, field: SearchField, rows: DistanceRows): Int? {
+    private fun score(query: String, field: SearchField, rows: DistanceRows, checkCancelled: () -> Unit): Int? {
+            checkCancelled()
         val text = field.text
         if (query == text) return 0
         if (text.startsWith(query)) return 10
@@ -69,6 +90,7 @@ object Fuzzy {
         var first = -1
         var last = -1
         for (character in query) {
+            checkCancelled()
             position = text.indexOf(character, position)
             if (position < 0) break
             if (first < 0) first = position
@@ -77,27 +99,39 @@ object Fuzzy {
         if (position >= 0) return 40 + (last - first + 1 - query.length).coerceAtMost(15)
         val tolerance = if (query.length >= 6) 2 else if (query.length >= 3) 1 else 0
         if (tolerance == 0) return null
-        val distance = (words + text).mapNotNull { word ->
-            if (kotlin.math.abs(query.length - word.length) > tolerance) null
-            else editDistance(query, word, rows.of(word.length + 1))
-        }.minOrNull() ?: return null
-        return if (distance <= tolerance) 60 + distance else null
+        var best = tolerance + 1
+        for (word in words) {
+            checkCancelled()
+            if (kotlin.math.abs(query.length - word.length) <= tolerance) {
+                best = minOf(best, editDistance(query, word, rows.of(word.length + 1), tolerance, checkCancelled))
+            }
+        }
+        if (kotlin.math.abs(query.length - text.length) <= tolerance) {
+            best = minOf(best, editDistance(query, text, rows.of(text.length + 1), tolerance, checkCancelled))
+        }
+        return if (best <= tolerance) 60 + best else null
     }
 
-    private fun editDistance(left: String, right: String, rows: Array<IntArray>): Int {
+    private fun editDistance(left: String, right: String, rows: Array<IntArray>, tolerance: Int, checkCancelled: () -> Unit): Int {
         var previous = rows[0]
         var beforePrevious = rows[1]
         var current = rows[2]
-        for (j in 0..right.length) previous[j] = j
-        for (i in left.indices) {
-            current[0] = i + 1
-            for (j in right.indices) {
-                current[j + 1] = minOf(current[j] + 1, previous[j + 1] + 1,
-                    previous[j] + if (left[i] == right[j]) 0 else 1)
-                if (i > 0 && j > 0 && left[i] == right[j - 1] && left[i - 1] == right[j]) {
-                    current[j + 1] = minOf(current[j + 1], beforePrevious[j - 1] + 1)
+        val outside = tolerance + 1
+        for (j in 0..right.length) previous[j] = if (j <= tolerance) j else outside
+        for (i in 1..left.length) {
+            checkCancelled()
+            val start = maxOf(1, i - tolerance)
+            val end = minOf(right.length, i + tolerance)
+            current[0] = if (i <= tolerance) i else outside
+            if (start > 1) current[start - 1] = outside
+            for (j in start..end) {
+                current[j] = minOf(current[j - 1] + 1, previous[j] + 1,
+                    previous[j - 1] + if (left[i - 1] == right[j - 1]) 0 else 1)
+                if (i > 1 && j > 1 && left[i - 1] == right[j - 2] && left[i - 2] == right[j - 1]) {
+                    current[j] = minOf(current[j], beforePrevious[j - 2] + 1)
                 }
             }
+            if (end < right.length) current[end + 1] = outside
             val reuse = beforePrevious
             beforePrevious = previous
             previous = current
