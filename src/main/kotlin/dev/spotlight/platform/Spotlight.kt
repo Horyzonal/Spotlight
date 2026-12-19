@@ -33,11 +33,13 @@ internal class RegistryEntriesCache<T> {
     private var values: List<Pair<Any, Any>> = emptyList()
     private var rows: List<T>? = null
 
+    @Synchronized
     fun get(context: List<Any?>, values: List<Pair<Any, Any>>, build: () -> List<T>): List<T> {
         val previous = this.context
         if (previous != null && previous.size == context.size && previous.indices.all { previous[it] === context[it] } &&
             this.values.size == values.size && values.indices.all {
-                this.values[it].first == values[it].first && this.values[it].second === values[it].second
+                this.values[it].first == values[it].first && (this.values[it].second === values[it].second ||
+                    (this.values[it].second is String && this.values[it].second == values[it].second))
             }) return rows!!
         return Collections.unmodifiableList(build().toList()).also { this.context = context.toList(); this.values = values.toList(); rows = it }
     }
