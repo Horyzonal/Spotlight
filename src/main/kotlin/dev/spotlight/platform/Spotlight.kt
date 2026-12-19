@@ -28,6 +28,21 @@ internal fun promoteBlock(results: List<Entry>, query: String, blockId: String?)
     return listOf(results[index]) + results.take(index) + results.drop(index + 1)
 }
 
+internal class RegistryEntriesCache<T> {
+    private var context: List<Any?>? = null
+    private var values: List<Pair<Any, Any>> = emptyList()
+    private var rows: List<T>? = null
+
+    fun get(context: List<Any?>, values: List<Pair<Any, Any>>, build: () -> List<T>): List<T> {
+        val previous = this.context
+        if (previous != null && previous.size == context.size && previous.indices.all { previous[it] === context[it] } &&
+            this.values.size == values.size && values.indices.all {
+                this.values[it].first == values[it].first && this.values[it].second === values[it].second
+            }) return rows!!
+        return Collections.unmodifiableList(build().toList()).also { this.context = context.toList(); this.values = values.toList(); rows = it }
+    }
+}
+
 enum class CommandInput { NONE, ITEM, ITEM_QUANTITY, NUMBER, ENTITY, BLOCK, LOCATION }
 
 data class CommandAccess(
@@ -66,16 +81,17 @@ object Spotlight {
         registeredCommands.add(command)
     }
 
-    @Volatile private var itemCache: Pair<Any, List<Entry>>? = null
+    private val itemCache = RegistryEntriesCache<Entry>()
     fun items(): List<Entry> {
-        val key = Triple(BuiltInRegistries.ITEM, BuiltInRegistries.ITEM.entrySet().size, Minecraft.getInstance()?.options?.languageCode)
-        itemCache?.let { if (it.first == key) return it.second }
-        val entries = BuiltInRegistries.ITEM.filter { it != Items.AIR }.map { item ->
-            val id = BuiltInRegistries.ITEM.getKey(item).toString()
-            Entry("item:$id", ItemStack(item).hoverName.string, id, id)
+        val registry = BuiltInRegistries.ITEM
+        val client: Minecraft? = Minecraft.getInstance()
+        return itemCache.get(listOf(registry, net.minecraft.locale.Language.getInstance(), client?.resourceManager, client?.connection),
+            registry.entrySet().map { it.key to it.value }) {
+            registry.filter { it != Items.AIR }.map { item ->
+                val id = registry.getKey(item).toString()
+                Entry("item:$id", ItemStack(item).hoverName.string, id, id)
+            }
         }
-        itemCache = key to entries
-        return entries
     }
 
     fun stack(id: String): ItemStack {
@@ -116,16 +132,17 @@ object Spotlight {
     }
     fun locations(): LocationStore = savedLocations
     fun entities(): List<Entry> = entityEntries()
-    @Volatile private var blockCache: Pair<Any, List<Entry>>? = null
+    private val blockCache = RegistryEntriesCache<Entry>()
     fun blocks(): List<Entry> {
-        val key = Triple(BuiltInRegistries.BLOCK, BuiltInRegistries.BLOCK.entrySet().size, Minecraft.getInstance()?.options?.languageCode)
-        blockCache?.let { if (it.first == key) return it.second }
-        val entries = BuiltInRegistries.BLOCK.map { block ->
-            val id = BuiltInRegistries.BLOCK.getKey(block).toString()
-            Entry("block:$id", block.name.string, id, id)
+        val registry = BuiltInRegistries.BLOCK
+        val client: Minecraft? = Minecraft.getInstance()
+        return blockCache.get(listOf(registry, net.minecraft.locale.Language.getInstance(), client?.resourceManager, client?.connection),
+            registry.entrySet().map { it.key to it.value }) {
+            registry.map { block ->
+                val id = registry.getKey(block).toString()
+                Entry("block:$id", block.name.string, id, id)
+            }
         }
-        blockCache = key to entries
-        return entries
     }
     internal fun targetedBlockId(): String? {
         val client = Minecraft.getInstance()
@@ -175,7 +192,9 @@ object Spotlight {
     }
 
     fun macroCommands(): List<SpotlightCommand> = MacroRuntime.commands()
-    fun allCommands(): List<SpotlightCommand> = commands + macroCommands() + CustomCommands.commands() + serverCommands() + ClientItemStorage.kitCommands()
+    fun allCommands(): List<SpotlightCommand> = Collections.unmodifiableList(
+        (commands + macroCommands() + CustomCommands.commands() + serverCommands() + ClientItemStorage.kitCommands()).toList()
+    )
 
     fun openCommand(id: String) {
         val command = allCommands().firstOrNull { it.id == id } ?: error("Unknown command: $id")
@@ -211,9 +230,20 @@ object Spotlight {
         Minecraft.getInstance().setScreen(SpotlightScreen(parent, openedByKey))
     }
 
+    private var serverCommandConnection: Any? = null
+    private var serverCommandTree: Any? = null
+    private var serverCommandRows: List<SpotlightCommand> = emptyList()
+
     fun serverCommands(): List<SpotlightCommand> {
-        val connection = Minecraft.getInstance().connection ?: return emptyList()
-        return connection.commands.root.children.mapNotNull { node ->
+        val connection = Minecraft.getInstance().connection ?: run {
+            serverCommandConnection = null
+            serverCommandTree = null
+            serverCommandRows = emptyList()
+            return emptyList()
+        }
+        val dispatcher = connection.commands
+        if (serverCommandConnection === connection && serverCommandTree === dispatcher) return serverCommandRows
+        return Collections.unmodifiableList(dispatcher.root.children.mapNotNull { node ->
             val name = node.name
             if (!name.matches(Regex("[a-zA-Z0-9_:.+-]+"))) null
             else SpotlightCommand("server:$name", "/$name", "Execute server command directly via palette", unavailable = ::worldUnavailable) {
@@ -221,7 +251,7 @@ object Spotlight {
                 requestedQuery = "/$name "
                 open()
             }
-        }.sortedBy { it.title }
+        }.sortedBy { it.title }).also { serverCommandConnection = connection; serverCommandTree = dispatcher; serverCommandRows = it }
     }
 }
 
