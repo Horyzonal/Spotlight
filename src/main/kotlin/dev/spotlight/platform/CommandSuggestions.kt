@@ -133,7 +133,9 @@ object CommandSuggestions {
         if (inferredKind == SelectionKind.ENTITIES || inferredKind == SelectionKind.PLAYERS) {
             catalog(SelectionKind.PLAYERS).forEach { knownRows[it.value] = it }
         }
+        val started = SearchDiagnostics.start()
         val ranked = rankCommandSuggestions(query, local)
+        SearchDiagnostics.record(SearchDiagnostics.Stage.SLASH_RANK, started, query.length, knownRows.size, ranked.size)
         return LocalSuggestions(ranked, knownRows, inferredKind)
     }
 
@@ -149,19 +151,29 @@ object CommandSuggestions {
         val dispatcher = connection.commands
         val source = connection.suggestionsProvider
         val reader = StringReader(text).also { it.cursor = 1 }
+        val parseStarted = SearchDiagnostics.start()
         val parsed = dispatcher.parse(reader, source)
+        SearchDiagnostics.record(SearchDiagnostics.Stage.SLASH_PARSE, parseStarted, text.length)
+
         val local = localSuggestions(dispatcher, source, text)
-                val ranked = (NbtSuggestions.request(dispatcher, source, text) + local.ranked)
-                    .distinctBy { Triple(it.start, it.end, it.value) }.take(LIMIT)
-                val knownRows = local.knownRows
-                val inferredKind = local.inferredKind
+        val nbtStarted = SearchDiagnostics.start()
+        val nbt = NbtSuggestions.request(dispatcher, source, text)
+        SearchDiagnostics.record(SearchDiagnostics.Stage.SLASH_NBT, nbtStarted, text.length, output = nbt.size)
+        val rowsStarted = SearchDiagnostics.start()
+        val ranked = (nbt + local.ranked).distinctBy { Triple(it.start, it.end, it.value) }.take(LIMIT)
+        SearchDiagnostics.record(SearchDiagnostics.Stage.SLASH_ROWS, rowsStarted, text.length, nbt.size + local.ranked.size, ranked.size)
+        val knownRows = local.knownRows
+        val inferredKind = local.inferredKind
 
 
 
+        val providerStarted = SearchDiagnostics.start()
         val future = try { boundedCommandCompletion(dispatcher.getCompletionSuggestions(parsed)) }
+
             catch (_: com.mojang.brigadier.exceptions.CommandSyntaxException) { null }
         accept(ranked)
         future?.whenComplete { suggestions, error ->
+            SearchDiagnostics.record(SearchDiagnostics.Stage.SLASH_PROVIDER, providerStarted, text.length, output = suggestions?.list?.size ?: 0)
             client.execute {
                 if (error != null || suggestions == null || client.connection !== connection || connection.commands !== dispatcher) return@execute
                 val remote = suggestions.list.asSequence().take(LIMIT).map { s ->
