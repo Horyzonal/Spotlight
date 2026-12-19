@@ -29,6 +29,14 @@ fun main() {
     check(Fuzzy.search("  STONE  ", entries) == Fuzzy.search("stone", entries))
 
     checkFuzzyEquivalence()
+    checkFuzzyIndex()
+    var cancellationChecks = 0
+    check(runCatching {
+        Fuzzy.search("a".repeat(5000) + "b", listOf(Entry("id", "a".repeat(5000) + "c"))) {
+            ++cancellationChecks > 20
+        }
+    }.exceptionOrNull() is java.util.concurrent.CancellationException)
+    check(Fuzzy.search("", entries, limit = 0) { true }.isEmpty())
 
     val model = PaletteModel()
     check(model.stage == Stage.ROOT && model.selectedItem == null && model.action == null)
@@ -112,6 +120,27 @@ private fun checkFuzzyEquivalence() {
     val recent = entries.shuffled(random).take(30).map { it.id } + listOf("duplicate", "duplicate")
     val queries = listOf("", " ", "STONE", "i", "İ", "σ", "宝石", "😀", "stone sword", "stnoe", "e\u0301") +
         List(250) { text() + if (random.nextBoolean()) " " + text() else "" }
+    val alphabet = listOf("a", "b", "c")
+    var strings = listOf("")
+    val candidates = mutableListOf<String>()
+    repeat(6) {
+        strings = strings.flatMap { prefix -> alphabet.map { prefix + it } }
+        if (it >= 2) candidates.addAll(strings)
+    }
+    val distanceEntries = candidates.mapIndexed { index, value -> Entry("id$index", value) }
+    for (query in candidates.filterIndexed { index, _ -> index % 7 == 0 }) {
+        check(Fuzzy.search(query, distanceEntries, limit = distanceEntries.size) ==
+            ReferenceFuzzy.search(query, distanceEntries, limit = distanceEntries.size)) { "Distance mismatch for $query" }
+    }
+    repeat(100) {
+        val sample = List(random.nextInt(1, 50)) { entries.random(random) }
+        val query = queries.random(random)
+        val favoriteIds = sample.shuffled(random).take(random.nextInt(sample.size + 1)).map { it.id }.toSet()
+        val history = List(random.nextInt(30)) { sample.random(random).id }
+        val limit = random.nextInt(-1, sample.size + 5)
+        check(Fuzzy.search(query, sample, favoriteIds, history, limit) ==
+            ReferenceFuzzy.search(query, sample, favoriteIds, history, limit)) { "Random mismatch for $query, limit $limit" }
+    }
     val originalLocale = java.util.Locale.getDefault()
     try {
         for (locale in listOf(java.util.Locale.US, java.util.Locale.forLanguageTag("tr-TR"))) {
