@@ -12,7 +12,6 @@ import dev.spotlight.core.parseQuantity
 import com.mojang.brigadier.StringReader
 import dev.spotlight.platform.CommandSuggestion
 import dev.spotlight.platform.CommandSuggestions
-import dev.spotlight.platform.commandDispatcher
 import dev.spotlight.platform.SelectionKind
 import dev.spotlight.platform.ItemFacts
 import net.minecraft.client.Minecraft
@@ -369,12 +368,12 @@ class SpotlightScreen(
     }
 
     private fun pollSearch() {
-        if (!searchPending || minecraft.gui.screen() !== this) return
+        if (!searchPending || minecraft!!.screen !== this) return
         val state = search?.state() ?: return
         if (state.generation != searchGeneration) return
         val catalog = catalogGeneration ?: return
-        if (catalog.connection !== minecraft.connection || catalog.language !== net.minecraft.locale.Language.getInstance() ||
-            catalog.resources !== minecraft.resourceManager) {
+        if (catalog.connection !== minecraft!!.connection || catalog.language !== net.minecraft.locale.Language.getInstance() ||
+            catalog.resources !== minecraft!!.resourceManager) {
             search?.reset()
             searchPending = false
             refresh()
@@ -427,7 +426,7 @@ class SpotlightScreen(
             val aliases = settings.aliases
             val hotkeys = settings.hotkeys
             candidates.update(commands, items, aliases, hotkeys, if (itemPicker != null) pickerItemIds else null,
-                minecraft.connection, net.minecraft.locale.Language.getInstance(), minecraft.resourceManager)
+                minecraft!!.connection, net.minecraft.locale.Language.getInstance(), minecraft!!.resourceManager)
             val commandEntry = { command: SpotlightCommand -> commandEntry(command, aliases, hotkeys) }
             val entries = when (state.stage) {
                 PaletteStage.ROOT -> candidates.root(state.query.isNotBlank(), commandEntry)
@@ -469,7 +468,7 @@ class SpotlightScreen(
                 rebuildRows()
                 updateSelection()
             } else {
-                val catalog = SearchCatalog(state.stage, searchEntries, minecraft.connection, net.minecraft.locale.Language.getInstance(), minecraft.resourceManager)
+                val catalog = SearchCatalog(state.stage, searchEntries, minecraft!!.connection, net.minecraft.locale.Language.getInstance(), minecraft!!.resourceManager)
                 if (catalogGeneration != catalog) {
                     search?.reset()
                     catalogGeneration = catalog
@@ -504,15 +503,15 @@ class SpotlightScreen(
     }
 
     private fun slashCurrent(text: String): Boolean {
-        val connection = minecraft.connection
-        return suggestionSnapshot?.matches(text, connection, connection?.commandDispatcher()) == true
+        val connection = minecraft!!.connection
+        return suggestionSnapshot?.matches(text, connection, connection?.commands) == true
     }
 
     private fun refreshSlash(text: String) {
         if (!slashCurrent(text)) {
             suggestionText = text
-            val connection = minecraft.connection
-            val snapshot = SlashSnapshot(text, connection, connection?.commandDispatcher())
+            val connection = minecraft!!.connection
+            val snapshot = SlashSnapshot(text, connection, connection?.commands)
             suggestionSnapshot = snapshot
             val generation = ++suggestionGeneration
             suggestions = emptyMap()
@@ -545,11 +544,11 @@ class SpotlightScreen(
         val text = input.value
         if (!text.startsWith('/')) return false
         val selector = selectorSpan(text, input.cursorPosition) ?: return false
-        val connection = minecraft.connection
+        val connection = minecraft!!.connection
         val snapshot = SlashSnapshot(text, connection, connection?.commands)
         var expectedRemoval = removalGeneration
         minecraft!!.setScreen(SelectorScreen(this, text.substring(selector.first, selector.last + 1)) { value ->
-            val currentConnection = minecraft.connection
+            val currentConnection = minecraft!!.connection
             if (minecraft!!.screen !== this || removalGeneration != expectedRemoval ||
                 flow.state.stage != PaletteStage.ROOT || input.value != text ||
                 !snapshot.matches(text, currentConnection, currentConnection?.commands)) return@SelectorScreen

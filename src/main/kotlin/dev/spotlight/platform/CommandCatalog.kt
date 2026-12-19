@@ -31,7 +31,7 @@ internal object CommandCatalog {
     private fun registries(): List<Registry<*>> {
         val access = Minecraft.getInstance().connection?.registryAccess()
         return (access?.registries()?.map { it.value() }?.toList().orEmpty() +
-            BuiltInRegistries.REGISTRY.toList()).distinctBy { it.first.location() }
+            BuiltInRegistries.REGISTRY.toList()).distinctBy { it.key().location() }
     }
 
     fun registry(id: String): Registry<*>? = registries().firstOrNull {
@@ -53,7 +53,7 @@ internal object CommandCatalog {
             connection = client?.connection
         }
         val key = EntriesKey(registry, kind)
-        val source: List<Pair<Any, Any>> = if (tags) registry.tags.map { it.key() as Any to it as Any }.toList()
+        val source: List<Pair<Any, Any>> = if (tags) registry.tags.map { it.first as Any to it.second as Any }.toList()
             else registry.entrySet().map { it.key as Any to it.value as Any }
         return (if (tags) tagEntriesCache else entriesCache).getOrPut(key) { RegistryEntriesCache() }.get(
             listOf(registry, net.minecraft.locale.Language.getInstance(), client?.resourceManager, client?.connection),
@@ -147,10 +147,10 @@ internal object CommandCatalog {
         val rows = catalogCache.getOrPut(kind) { RegistryEntriesCache() }.get(
             listOf(net.minecraft.locale.Language.getInstance(), client.resourceManager, client.connection),
             when (kind) {
-                SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map { it.profile.id() to "${it.profile.name()}|${it.profile.id()}" }.orEmpty()
-                SelectionKind.ADVANCEMENTS -> client.connection?.advancements?.tree()?.nodes()?.map { it.holder().id() to it }.orEmpty()
+                SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map { it.profile.id to "${it.profile.name}|${it.profile.id}" }.orEmpty()
+                SelectionKind.ADVANCEMENTS -> client.connection?.advancements?.advancements?.allAdvancements?.map { it.id to it }.orEmpty()
                 SelectionKind.SOUNDS -> client.soundManager.availableSounds.map { it to it }
-                SelectionKind.DIMENSIONS -> client.connection?.levels()?.map { it.identifier() to it }.orEmpty()
+                SelectionKind.DIMENSIONS -> client.connection?.levels()?.map { it.location() to it }.orEmpty()
                 else -> emptyList()
             }
         ) { buildCatalog(kind, client) }
