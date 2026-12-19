@@ -40,7 +40,7 @@ internal class RegistryEntriesCache<T> {
             this.values.size == values.size && values.indices.all {
                 this.values[it].first == values[it].first && this.values[it].second === values[it].second
             }) return rows!!
-        return build().also { this.context = context; this.values = values; rows = it }
+        return Collections.unmodifiableList(build().toList()).also { this.context = context.toList(); this.values = values.toList(); rows = it }
     }
 }
 
@@ -193,7 +193,9 @@ object Spotlight {
     }
 
     fun macroCommands(): List<SpotlightCommand> = MacroRuntime.commands()
-    fun allCommands(): List<SpotlightCommand> = commands + macroCommands() + CustomCommands.commands() + serverCommands() + ClientItemStorage.kitCommands()
+    fun allCommands(): List<SpotlightCommand> = Collections.unmodifiableList(
+        (commands + macroCommands() + CustomCommands.commands() + serverCommands() + ClientItemStorage.kitCommands()).toList()
+    )
 
     fun openCommand(id: String) {
         val command = allCommands().firstOrNull { it.id == id } ?: error("Unknown command: $id")
@@ -228,9 +230,21 @@ object Spotlight {
         Minecraft.getInstance().setScreen(SpotlightScreen(parent, openedByKey))
     }
 
+    private var serverCommandConnection: Any? = null
+    private var serverCommandTree: Any? = null
+    private var serverCommandRows: List<SpotlightCommand> = emptyList()
+
     fun serverCommands(): List<SpotlightCommand> {
-        val connection = Minecraft.getInstance().connection ?: return emptyList()
-        return connection.commands.root.children.mapNotNull { node ->
+        val connection = Minecraft.getInstance().connection ?: run {
+            serverCommandConnection = null
+            serverCommandTree = null
+            serverCommandRows = emptyList()
+            return emptyList()
+        }
+        val dispatcher = connection.commands
+        if (serverCommandConnection === connection && serverCommandTree === dispatcher) return serverCommandRows
+        return Collections.unmodifiableList(dispatcher.root.children.mapNotNull { node ->
+
             val name = node.name
             if (!name.matches(Regex("[a-zA-Z0-9_:.+-]+"))) null
             else SpotlightCommand("server:$name", "/$name", "Execute server command directly via palette", unavailable = ::worldUnavailable) {
@@ -238,7 +252,7 @@ object Spotlight {
                 requestedQuery = "/$name "
                 open()
             }
-        }.sortedBy { it.title }
+        }.sortedBy { it.title }).also { serverCommandConnection = connection; serverCommandTree = dispatcher; serverCommandRows = it }
     }
 }
 

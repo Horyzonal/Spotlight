@@ -6,7 +6,7 @@ import dev.spotlight.core.Calculator
 import dev.spotlight.core.SavedLocation
 
 import dev.spotlight.core.Entry
-import dev.spotlight.core.Fuzzy
+import dev.spotlight.core.FuzzyIndex
 import dev.spotlight.core.Preferences
 import dev.spotlight.core.parseQuantity
 import com.mojang.brigadier.StringReader
@@ -24,6 +24,7 @@ import dev.spotlight.platform.CommandContext
 import dev.spotlight.platform.CommandInput
 import dev.spotlight.platform.Spotlight
 import dev.spotlight.platform.SpotlightCommand
+import dev.spotlight.platform.aliasesForCommand
 import dev.spotlight.platform.promoteBlock
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
@@ -65,6 +66,60 @@ internal fun requiredBlockToolId(blockId: String?): String? = try {
         state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_HOE))
 } catch (_: Exception) { null }
 
+internal class PaletteCandidates {
+    private var commands: List<SpotlightCommand>? = null
+    private var items: List<Entry>? = null
+    private var aliases = emptyMap<String, String>()
+    private var hotkeys = emptyMap<String, String>()
+    private var pickerIds: Set<String>? = null
+    private var connection: Any? = null
+    private var language: Any? = null
+    private var resources: Any? = null
+    private var commandEntries: List<Entry>? = null
+    private var root: List<Entry>? = null
+    private var rootWithSettings: List<Entry>? = null
+    private var actions: List<Entry>? = null
+    private var pickerItems: List<Entry>? = null
+
+    fun update(commands: List<SpotlightCommand>, items: List<Entry>, aliases: Map<String, String>, hotkeys: Map<String, String>,
+        pickerIds: Set<String>?, connection: Any?, language: Any, resources: Any) {
+        if (this.commands !== commands || this.items !== items || this.aliases != aliases || this.hotkeys != hotkeys ||
+            this.pickerIds != pickerIds || this.connection !== connection || this.language !== language || this.resources !== resources) {
+            this.commands = commands
+            this.items = items
+            this.aliases = aliases.toMap()
+            this.hotkeys = hotkeys.toMap()
+            this.pickerIds = pickerIds?.toSet()
+            this.connection = connection
+            this.language = language
+            this.resources = resources
+            commandEntries = null
+            root = null
+            rootWithSettings = null
+            actions = null
+            pickerItems = null
+        }
+    }
+
+    fun root(withSettings: Boolean, entry: (SpotlightCommand) -> Entry): List<Entry> {
+        val base = root ?: (commandEntries(entry) + requireNotNull(items)).also { root = it }
+        return if (withSettings) rootWithSettings ?: (base + searchableSettings).also { rootWithSettings = it } else base
+    }
+
+    fun actions(entry: (SpotlightCommand) -> Entry): List<Entry> = actions ?: run {
+        val entries = commandEntries(entry)
+        requireNotNull(commands).mapIndexedNotNull { index, command ->
+            entries[index].takeIf { command.input == CommandInput.ITEM || command.input == CommandInput.ITEM_QUANTITY }
+        }.also { actions = it }
+    }
+
+    fun items(): List<Entry> = pickerItems ?: (pickerIds?.let { ids -> requireNotNull(items).filter { it.itemId in ids } }
+        ?: requireNotNull(items)).also { pickerItems = it }
+
+    private fun commandEntries(entry: (SpotlightCommand) -> Entry): List<Entry> =
+        commandEntries ?: requireNotNull(commands).map(entry).also { commandEntries = it }
+}
+
 internal class SlashSnapshot(val text: String, val connection: Any?, val tree: Any?) {
     fun matches(text: String, connection: Any?, tree: Any?) =
         this.text == text && this.connection === connection && this.tree === tree
@@ -84,13 +139,17 @@ class SpotlightScreen(
     private var namedSubmission: String? = null
     private var commands = emptyList<SpotlightCommand>()
     private var items = emptyList<Entry>()
-    private data class SearchInput(val query: String, val entries: List<Entry>, val favorites: Set<String>, val recent: List<String>, val limit: Int)
+    private val candidates = PaletteCandidates()
+    private data class SearchInput(val query: String, val index: FuzzyIndex, val favorites: Set<String>, val recent: List<String>, val limit: Int)
     private data class SearchCatalog(val stage: PaletteStage, val entries: List<Entry>, val connection: Any?, val language: Any, val resources: Any)
     private var search: AdaptiveSearch<SearchInput, Pair<PaletteStage, String>, SearchCatalog, List<Entry>>? = null
     private var catalogGeneration: SearchCatalog? = null
     private var restoreSearchSelection: String? = null
     private var searchGeneration = 0L
+    private var indexGeneration = 0L
+    private var fuzzyIndex: FuzzyIndex? = null
     private var searchPending = false
+    private var searchStartedAt = 0L
     private var searchBlock: String? = null
     private var searchCalculation: Entry? = null
     private var results = emptyList<Entry>()
@@ -276,10 +335,9 @@ class SpotlightScreen(
     }
 
     private fun command(id: String?) = commands.firstOrNull { it.id == id }
-    private fun commandEntry(command: SpotlightCommand): Entry {
-        val settings = Spotlight.settings()
-        val alias = Spotlight.commandAliases(command.id).takeIf { it.isNotEmpty() }?.joinToString(" / ")
-        val hotkey = settings.hotkeys[command.id]?.let(::displayChord)
+    private fun commandEntry(command: SpotlightCommand, aliases: Map<String, String>, hotkeys: Map<String, String>): Entry {
+        val alias = aliasesForCommand(command.id, aliases).takeIf { it.isNotEmpty() }?.joinToString(" / ")
+        val hotkey = hotkeys[command.id]?.let(::displayChord)
         return Entry(command.id, if (alias == null || command.id.startsWith("macro:")) command.title else "$alias · ${command.title}",
             listOfNotNull(alias?.takeIf { command.id.startsWith("macro:") }?.let { "Command: $it" }, command.description, hotkey,
                             when (command.id) {
@@ -313,7 +371,7 @@ class SpotlightScreen(
     }
 
     private fun pollSearch() {
-        if (!searchPending || minecraft.gui.screen() !== this) return
+        if (!searchPending || minecraft!!.screen !== this) return
         val state = search?.state() ?: return
         if (state.generation != searchGeneration) return
         val catalog = catalogGeneration ?: return
@@ -367,13 +425,18 @@ class SpotlightScreen(
             suggestionSnapshot = null
             suggestions = emptyMap()
             val catalogStarted = SearchDiagnostics.start()
-            val pickerItems = if (itemPicker != null && pickerItemIds != null) items.filter { it.itemId in pickerItemIds } else items
+            val settings = Spotlight.settings()
+            val aliases = settings.aliases
+            val hotkeys = settings.hotkeys
+            candidates.update(commands, items, aliases, hotkeys, if (itemPicker != null) pickerItemIds else null,
+                minecraft.connection, net.minecraft.locale.Language.getInstance(), minecraft.resourceManager)
+            val commandEntry = { command: SpotlightCommand -> commandEntry(command, aliases, hotkeys) }
             val entries = when (state.stage) {
-                PaletteStage.ROOT -> commands.map(::commandEntry) + items + if (state.query.isNotBlank()) searchableSettings else emptyList()
-                PaletteStage.ITEMS -> pickerItems
-                PaletteStage.ACTIONS -> commands.filter { it.input == CommandInput.ITEM || it.input == CommandInput.ITEM_QUANTITY }.map(::commandEntry)
-                PaletteStage.QUANTITY -> listOf(command(state.commandId)?.let(::commandEntry) ?: Entry("give:run", "Give ${state.itemId}", "Target: ${state.give?.target}"))
-                PaletteStage.NUMBER -> listOfNotNull(command(state.commandId)?.let(::commandEntry))
+                PaletteStage.ROOT -> candidates.root(state.query.isNotBlank(), commandEntry)
+                PaletteStage.ITEMS -> candidates.items()
+                PaletteStage.ACTIONS -> candidates.actions(commandEntry)
+                PaletteStage.QUANTITY -> listOf(command(state.commandId)?.let(commandEntry) ?: Entry("give:run", "Give ${state.itemId}", "Target: ${state.give?.target}"))
+                PaletteStage.NUMBER -> listOfNotNull(command(state.commandId)?.let(commandEntry))
                 PaletteStage.ENTITY -> Spotlight.entities()
                 PaletteStage.BLOCK -> Spotlight.blocks()
                 PaletteStage.LOCATION, PaletteStage.LOCATIONS -> Spotlight.locationEntries()
@@ -381,7 +444,10 @@ class SpotlightScreen(
 
             val naturalTp = state.stage == PaletteStage.ROOT && state.query.startsWith("tp ")
             val calculation = if (state.stage == PaletteStage.ROOT) Calculator.evaluate(state.query) else null
-            val searchEntries = (if (naturalTp) Spotlight.locationEntries() else entries).toList()
+            val searchEntries = if (naturalTp) Spotlight.locationEntries().toList() else when (state.stage) {
+                PaletteStage.ROOT, PaletteStage.ITEMS, PaletteStage.ACTIONS -> entries
+                else -> entries.toList()
+            }
             SearchDiagnostics.record(SearchDiagnostics.Stage.PALETTE_CATALOG, catalogStarted, state.query.length, output = searchEntries.size)
             val recommendedBlock = if (state.stage == PaletteStage.BLOCK && state.query.isBlank() &&
                 Spotlight.spotlightSettings?.recommendations != false) Spotlight.targetedBlockId() else null
@@ -407,21 +473,24 @@ class SpotlightScreen(
                 rebuildRows()
                 updateSelection()
             } else {
-                val snapshot = SearchInput(if (naturalTp) state.query.removePrefix("tp ") else state.query, searchEntries,
-                    if (naturalTp) emptySet() else preferences?.favorites.orEmpty().toSet(),
-                    if (naturalTp) emptyList() else preferences?.recent.orEmpty().toList(), if (naturalTp) 4096 else searchEntries.size)
                 val catalog = SearchCatalog(state.stage, searchEntries, minecraft.connection, net.minecraft.locale.Language.getInstance(), minecraft.resourceManager)
                 if (catalogGeneration != catalog) {
                     search?.reset()
                     catalogGeneration = catalog
+                    fuzzyIndex = FuzzyIndex.create(searchEntries, ++indexGeneration)
                 }
+                val index = fuzzyIndex ?: FuzzyIndex.create(searchEntries, ++indexGeneration).also { fuzzyIndex = it }
+                val snapshot = SearchInput(if (naturalTp) state.query.removePrefix("tp ") else state.query, index,
+                    if (naturalTp) emptySet() else preferences?.favorites.orEmpty().toSet(),
+                    if (naturalTp) emptyList() else preferences?.recent.orEmpty().toList(), if (naturalTp) 4096 else searchEntries.size)
                 val scheduler = search ?: AdaptiveSearch<SearchInput, Pair<PaletteStage, String>, SearchCatalog, List<Entry>>(2_000_000L, { request, cancelled ->
                     val started = SearchDiagnostics.start()
-                    val found = Fuzzy.search(request.query, request.entries, request.favorites, request.recent, request.limit, cancelled)
-                    SearchDiagnostics.record(SearchDiagnostics.Stage.PALETTE_RANK, started, request.query.length, request.entries.size, found.size)
+                    val found = request.index.search(request.query, request.favorites, request.recent, request.limit, cancelled)
+                    SearchDiagnostics.record(SearchDiagnostics.Stage.PALETTE_RANK, started, request.query.length, request.index.entries.size, found.size)
                     found
                 }).also { search = it }
                 searchPending = true
+                searchStartedAt = System.nanoTime()
                 scheduler.submit(AdaptiveSearch.Request(++searchGeneration, snapshot, state.stage to snapshot.query, requireNotNull(catalogGeneration)))
                 pollSearch()
             }
@@ -440,14 +509,14 @@ class SpotlightScreen(
 
     private fun slashCurrent(text: String): Boolean {
         val connection = minecraft.connection
-        return suggestionSnapshot?.matches(text, connection, connection?.commandDispatcher()) == true
+        return suggestionSnapshot?.matches(text, connection, connection?.commands) == true
     }
 
     private fun refreshSlash(text: String) {
         if (!slashCurrent(text)) {
             suggestionText = text
             val connection = minecraft.connection
-            val snapshot = SlashSnapshot(text, connection, connection?.commandDispatcher())
+            val snapshot = SlashSnapshot(text, connection, connection?.commands)
             suggestionSnapshot = snapshot
             val generation = ++suggestionGeneration
             suggestions = emptyMap()
@@ -958,6 +1027,8 @@ class SpotlightScreen(
         search?.close()
         search = null
         catalogGeneration = null
+        fuzzyIndex = null
+        indexGeneration++
         restoreSearchSelection = null
         suggestionGeneration++
         suggestionText = null
@@ -969,6 +1040,13 @@ class SpotlightScreen(
     override fun tick() {
         super.tick()
         if (flow.state.stage == PaletteStage.ROOT && input.value.startsWith('/') && !Spotlight.inMenu() && !slashCurrent(input.value)) refresh()
+        fuzzyIndex?.let { index ->
+            if (!searchPending && !index.isComplete) try {
+                fuzzyIndex = index.step(maxMillis = 2, maxEntries = 64) { indexGeneration }
+            } catch (_: java.util.concurrent.CancellationException) {
+                if (index.generation == indexGeneration) fuzzyIndex = null
+            }
+        }
         pollSearch()
         pulseTicks++
         entrance.tick()
@@ -1284,7 +1362,7 @@ class SpotlightScreen(
         super.render(graphics, mouseX, mouseY, delta)
         graphics.enableScissor(left + 4, top + dy, left + panelWidth - 4, bottom + dy)
         if (!searchPending && results.isEmpty() && listTop + 20 < footerTop) graphics.themeText(font, argumentHint() ?: if (input.value.trim() == "/seed") "Custom seed copies known full seed · singleplayer only" else if (input.value.startsWith('/')) "Enter runs valid command · Tab completes · ${primaryModifierLabel}+Enter forces · ${primaryModifierLabel}+E edits target" else "No matches. Try an item ID or shorter query.", left + 15, listTop + 8 + dy, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
-        val status = (if (searchPending && search?.state()?.searching == true) "Searching…" else null) ?: error ?: themeWarning ?: argumentHint() ?: (if (flow.state.stage == PaletteStage.LOCATIONS) Spotlight.locationSyncStatus() else null) ?: selectedDetail ?: "Search commands and every loaded item"
+        val status = (if (searchPending && search?.state()?.searching == true && System.nanoTime() - searchStartedAt >= 150_000_000L) "Searching…" else null) ?: error ?: themeWarning ?: argumentHint() ?: (if (flow.state.stage == PaletteStage.LOCATIONS) Spotlight.locationSyncStatus() else null) ?: selectedDetail ?: "Search commands and every loaded item"
         graphics.fill(left + 8, footerTop - 3 + dy, left + panelWidth - 8, footerTop - 2 + dy, Anim.lerpColor(SpotlightTheme.color(0xFF243146) and 0x00FFFFFF, SpotlightTheme.color(0xFF243146), contentA))
         graphics.enableScissor(left + 12, footerTop + dy, left + 12 + footerTextWidth, bottom + dy)
         val statusColor = if (error != null || themeWarning != null) SpotlightTheme.color(0xFFFFA49A) else SpotlightTheme.color(0xFF9DADC3)
