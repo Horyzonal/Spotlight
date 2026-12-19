@@ -28,18 +28,10 @@ internal val selectionRegistries = mapOf(
 )
 
 internal object CommandCatalog {
-    private object NoConnection
-    private var registriesSource: Any? = null
-    private var registriesCache: List<Registry<*>> = emptyList()
     private fun registries(): List<Registry<*>> {
         val access = Minecraft.getInstance().connection?.registryAccess()
-        val source: Any = access ?: NoConnection
-        if (source !== registriesSource) {
-            registriesCache = (access?.registries()?.map { it.value() }?.toList().orEmpty() +
-                BuiltInRegistries.REGISTRY.toList()).distinctBy { it.key().identifier() }
-            registriesSource = source
-        }
-        return registriesCache
+        return (access?.registries()?.map { it.value() }?.toList().orEmpty() +
+            BuiltInRegistries.REGISTRY.toList()).distinctBy { it.key().identifier() }
     }
 
     fun registry(id: String): Registry<*>? = registries().firstOrNull {
@@ -47,25 +39,29 @@ internal object CommandCatalog {
     }
 
     private data class EntriesKey(val registry: Registry<*>, val kind: SelectionKind)
-    private data class CachedEntries(val language: net.minecraft.locale.Language, val values: Map<*, *>, val rows: List<CommandSuggestion>)
-    private val entriesCache = HashMap<EntriesKey, CachedEntries>()
+    private val entriesCache = HashMap<EntriesKey, RegistryEntriesCache<CommandSuggestion>>()
+    private var connection: Any? = null
 
     fun entries(registry: Registry<*>, kind: SelectionKind, tags: Boolean = false): List<CommandSuggestion> {
         if (tags) return buildEntries(registry, kind, true)
+        val client: Minecraft? = Minecraft.getInstance()
+        if (connection !== client?.connection) {
+            entriesCache.clear()
+            connection = client?.connection
+        }
         val key = EntriesKey(registry, kind)
-        val language = net.minecraft.locale.Language.getInstance()
-        val values = registry.entrySet().associate { it.key to it.value }
-        val cached = entriesCache[key]
-        if (cached != null && cached.language === language && cached.values == values) return cached.rows
-        return buildEntries(registry, kind, false).also { entriesCache[key] = CachedEntries(language, values, it) }
+        return entriesCache.getOrPut(key) { RegistryEntriesCache() }.get(
+            listOf(registry, net.minecraft.locale.Language.getInstance(), client?.resourceManager, client?.connection),
+            registry.entrySet().map { it.key to it.value }
+        ) { buildEntries(registry, kind, false) }
     }
 
     private fun buildEntries(registry: Registry<*>, kind: SelectionKind, tags: Boolean): List<CommandSuggestion> {
-        if (tags) return registry.tags.map {
+        val started = SearchDiagnostics.start()
+        val rows = if (tags) registry.tags.map {
             val id = "#${it.key().location()}"
             entry(id, id, registry.key().identifier().toString(), SelectionKind.TAGS)
-        }.toList()
-        return registry.entrySet().map { (key, value) ->
+        }.toList() else registry.entrySet().map { (key, value) ->
             val id = key.identifier().toString()
             val title = when (value) {
                 is Item -> Component.translatable(value.descriptionId).string
@@ -80,12 +76,15 @@ internal object CommandCatalog {
             val detail = if (value is GameRule<*>) "$id · ${value.valueClass().simpleName}" else id
             entry(id, title, detail, kind, if (kind in setOf(SelectionKind.ITEMS, SelectionKind.EFFECTS, SelectionKind.ENTITY_TYPES)) id else null)
         }
+        SearchDiagnostics.record(SearchDiagnostics.Stage.CATALOG_ENTRIES, started, output = rows.size)
+        return rows
     }
 
     fun catalog(kind: SelectionKind): List<CommandSuggestion> {
         val client = Minecraft.getInstance()
         check(client.isSameThread) { "CommandSuggestions.catalog must run on client thread" }
-        return when (kind) {
+        val started = SearchDiagnostics.start()
+        val rows = when (kind) {
             SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map {
                 val profile = it.profile
                 entry(profile.name(), profile.name(), "${profile.id()}${if (profile.id() == client.player?.uuid) " · me" else ""}", kind, profile.id().toString())
@@ -115,6 +114,8 @@ internal object CommandCatalog {
             SelectionKind.RECIPES -> registry("recipe")?.let { entries(it, kind) }.orEmpty()
             else -> selectionRegistries[kind]?.let { registry(it) }?.let { entries(it, kind) }.orEmpty()
         }.sortedBy { it.value }
+        SearchDiagnostics.record(SearchDiagnostics.Stage.CATALOG, started, output = rows.size)
+        return rows
     }
 
     private fun entry(value: String, title: String, detail: String, kind: SelectionKind, icon: String? = null) =
