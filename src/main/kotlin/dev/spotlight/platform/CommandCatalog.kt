@@ -46,6 +46,7 @@ internal object CommandCatalog {
 
     fun entries(registry: Registry<*>, kind: SelectionKind, tags: Boolean = false): List<CommandSuggestion> {
         val client: Minecraft? = Minecraft.getInstance()
+        check(client == null || client.isSameThread) { "CommandCatalog.entries must run on client thread" }
         if (connection !== client?.connection) {
             entriesCache.clear()
             tagEntriesCache.clear()
@@ -105,7 +106,7 @@ internal object CommandCatalog {
                     for ((kind, name) in selectionRegistries) {
                         val registry = server.registryAccess().registries().map { it.value() }
                             .filter { it.key().location().toString() == "minecraft:$name" }.findFirst().orElse(null)
-                        if (registry != null) put(kind, entries(registry, kind))
+                        if (registry != null) put(kind, buildEntries(registry, kind, tags = false))
                     }
                     put(SelectionKind.FUNCTIONS, server.functions.functionNames.map {
                         entry(it.toString(), it.toString(), "Integrated-server function", SelectionKind.FUNCTIONS)
@@ -147,7 +148,7 @@ internal object CommandCatalog {
         val rows = catalogCache.getOrPut(kind) { RegistryEntriesCache() }.get(
             listOf(net.minecraft.locale.Language.getInstance(), client.resourceManager, client.connection),
             when (kind) {
-                SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map { it.profile.id to "${it.profile.name}|${it.profile.id}" }.orEmpty()
+                SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map { (it.profile.id to it.profile.name) to Unit }.orEmpty()
                 SelectionKind.ADVANCEMENTS -> client.connection?.advancements?.advancements?.allAdvancements?.map { it.id to it }.orEmpty()
                 SelectionKind.SOUNDS -> client.soundManager.availableSounds.map { it to it }
                 SelectionKind.DIMENSIONS -> client.connection?.levels()?.map { it.location() to it }.orEmpty()
