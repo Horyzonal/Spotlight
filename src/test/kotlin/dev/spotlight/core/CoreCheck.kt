@@ -29,6 +29,7 @@ fun main() {
     check(Fuzzy.search("  STONE  ", entries) == Fuzzy.search("stone", entries))
 
     checkFuzzyEquivalence()
+    checkFuzzyIndex()
     var cancellationChecks = 0
     check(runCatching {
         Fuzzy.search("a".repeat(5000) + "b", listOf(Entry("id", "a".repeat(5000) + "c"))) {
