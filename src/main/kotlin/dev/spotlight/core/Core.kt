@@ -8,7 +8,7 @@ import java.util.Locale
 import java.util.Properties
 
 data class Entry(val id: String, val title: String, val detail: String = "", val itemId: String? = null) {
-    internal val searchFields by lazy {
+    internal val searchFields by lazy(LazyThreadSafetyMode.PUBLICATION) {
         listOf(title, id, itemId.orEmpty(), detail).filter { it.isNotBlank() }
             .map { SearchField(it.lowercase(Locale.ROOT).trim()) }
     }
@@ -16,7 +16,7 @@ data class Entry(val id: String, val title: String, val detail: String = "", val
 
 internal class SearchField(val text: String) {
     companion object { private val WORD_BREAK = Regex("[^\\p{L}\\p{N}]+") }
-    val words by lazy { text.split(WORD_BREAK).filter { it.isNotEmpty() } }
+    val words by lazy(LazyThreadSafetyMode.PUBLICATION) { text.split(WORD_BREAK).filter { it.isNotEmpty() } }
 }
 
 object Fuzzy {
@@ -38,6 +38,16 @@ object Fuzzy {
         recent: List<String> = emptyList(),
         limit: Int = 60,
         cancelled: () -> Boolean = { false },
+    ): List<Entry> = searchWithFields(query, entries, favorites, recent, limit, cancelled) { _, entry -> entry.searchFields }
+
+    internal fun searchWithFields(
+        query: String,
+        entries: List<Entry>,
+        favorites: Set<String>,
+        recent: List<String>,
+        limit: Int,
+        cancelled: () -> Boolean,
+        fieldsAt: (Int, Entry) -> List<SearchField>,
     ): List<Entry> {
         if (limit <= 0) return emptyList()
         val words = normalize(query).split(WHITESPACE).filter { it.isNotEmpty() }
@@ -56,7 +66,7 @@ object Fuzzy {
             for (word in words) {
                 checkCancelled()
                 var best: Int? = null
-                for (field in entry.searchFields) {
+                for (field in fieldsAt(indexed.index, entry)) {
                     val value = score(word, field, rows, ::checkCancelled) ?: continue
                     if (best == null || value < best) best = value
                     if (best == 0) break

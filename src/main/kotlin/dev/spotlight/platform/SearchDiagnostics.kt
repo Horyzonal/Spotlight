@@ -14,13 +14,14 @@ internal object SearchDiagnostics {
 
     fun start(): Long = if (enabled) System.nanoTime() else 0L
 
-    @Synchronized
     fun record(stage: Stage, start: Long, length: Int = 0, input: Int = 0, output: Int = 0) {
         if (!enabled) return
         val now = System.nanoTime()
-        if (emitted[stage.ordinal] && now - last[stage.ordinal] < INTERVAL_NS) return
-        emitted[stage.ordinal] = true
-        last[stage.ordinal] = now
+        synchronized(this) {
+            if (emitted[stage.ordinal] && now - last[stage.ordinal] < INTERVAL_NS) return
+            emitted[stage.ordinal] = true
+            last[stage.ordinal] = now
+        }
         logger.info("stage={} length={} input={} output={} elapsed_ms={}", stage, length, input, output, (now - start) / 1_000_000.0)
     }
 }
