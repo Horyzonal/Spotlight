@@ -876,7 +876,6 @@ class SpotlightScreen(
     }
 
     private fun runSlash(text: String) = attempt {
-        require(validSlash(text)) { "Incomplete command · complete argument or correct syntax" }
         val name = text.drop(1).takeWhile { !it.isWhitespace() }
         val custom = dev.spotlight.platform.CustomCommands.byName(name)
         if (custom != null) {
