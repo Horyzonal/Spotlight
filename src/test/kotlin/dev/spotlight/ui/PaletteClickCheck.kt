@@ -26,6 +26,14 @@ object PaletteClickCheck {
         routePaletteRowClick("slash:6:8:@p", true, complete, activate)
         check(executed == listOf(clickedId, "macro:build"))
         check(completed == listOf("slash:1:3:give", "slash:6:8:@p"))
+        val connection = Any()
+        val tree = Any()
+        val snapshot = SlashSnapshot("/give", connection, tree)
+        check(snapshot.matches("/give", connection, tree))
+        check(!snapshot.matches("/gamemode", connection, tree))
+        check(!snapshot.matches("/give", Any(), tree))
+        check(!snapshot.matches("/give", connection, Any()))
+        check(!snapshot.matches("/give", null, tree))
         println("Palette click checks passed")
     }
 }

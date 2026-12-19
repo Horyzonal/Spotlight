@@ -100,7 +100,22 @@ internal object PlatformCheck {
         for (text in listOf("", "/", "//tp", "tp", "/say hi\nstop", "/say hi\rstop", "/say\u0000hi", "/" + "x".repeat(32768))) {
             check(runCatching { validatedSlash(text) }.isFailure) { "Accepted invalid slash text" }
         }
+        val cache = RegistryEntriesCache<Any>()
+        val language = Any()
+        val resource = Any()
+        val connection = Any()
+        val value = Any()
+        fun cached(lang: Any = language, resources: Any = resource, conn: Any = connection, id: String = "one", item: Any = value) =
+            cache.get(listOf(lang, resources, conn), listOf(id to item)) { listOf(Any()) }
+        val original = cached()
+        check(cached() === original && cached()[0] === original[0])
+        check(cached(lang = Any()) !== original)
+        check(cached(resources = Any()) !== cached())
+        check(cached(conn = Any()) !== cached())
+        check(cached(id = "two") !== cached())
+        check(cached(item = Any()) !== cached())
         check(Spotlight.blocks().any { it.detail == "minecraft:stone" })
+        check(Spotlight.blocks() === Spotlight.blocks())
         val blocks = listOf(Entry("block:minecraft:dirt", "Dirt"), Entry("block:minecraft:stone", "Stone"), Entry("block:minecraft:grass_block", "Grass"))
         check(promoteBlock(blocks, "", "minecraft:stone") == listOf(blocks[1], blocks[0], blocks[2]))
         check(promoteBlock(blocks, " ", "minecraft:stone").first() == blocks[1])
