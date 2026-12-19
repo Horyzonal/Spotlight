@@ -875,8 +875,8 @@ class SpotlightScreen(
         }
     }
 
-    private fun runSlash(text: String) = attempt {
-        require(validSlash(text)) { "Incomplete command · complete argument or correct syntax" }
+    private fun runSlash(text: String, force: Boolean = false) = attempt {
+        require(force || validSlash(text)) { "Incomplete command · complete argument or correct syntax" }
         val name = text.drop(1).takeWhile { !it.isWhitespace() }
         val custom = dev.spotlight.platform.CustomCommands.byName(name)
         if (custom != null) {
@@ -1234,7 +1234,7 @@ class SpotlightScreen(
             }
 
             event.isConfirmation && primaryModifier(event) && input.isFocused && input.value.trim().startsWith('/') -> {
-                runSlash(input.value.trim()); return true
+                runSlash(input.value.trim(), force = true); return true
             }
             event.isConfirmation && input.isFocused -> { activate(); if (minecraft.screen === this) setFocused(input); return true }
             event.isConfirmation && rows.any { it.isFocused } -> {
