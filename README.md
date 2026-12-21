@@ -1,3 +1,11 @@
+# AI
+MOST OF THE CODE BASE IS AI GENERATED
+
+Im not skilled though to do rust.
+
+Model:
+- OpenAI GPT-6.1 Terra
+- OpenAI GPT-6.1 luna
 # Spotlight
 
 The minecraft equivilant of MacOS' spotlight, Windows' Powertools, Raycast, Alfred and Vicinae.
@@ -35,19 +43,14 @@ A: idk
 
 ## Build and install
 
-Requires Minecraft Java **26.3**, **Java 25**, Fabric Loader, Fabric API and Fabric Language Kotlin. Exact dependency versions are pinned in `gradle.properties`.
+Install the Horizon mod toolchain, then build the package from the repository root:
 
 ```sh
-scripts/dev build
+cargo horizon-mod build
+cargo horizon-mod check target/horizon-mod/spotlight.hmod
 ```
 
-Production artifact: `build/libs/spotlight-1.0.7.jar`.
-
-
-```sh
-scripts/dev build check --offline
-scripts/dev remoteHeadsCheck --offline -PliveHeads
-```
+The manifest pins the supported game and Horizon versions.
 
 ## Attributions
 

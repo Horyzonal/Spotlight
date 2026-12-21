@@ -1,0 +1,12 @@
+{
+  "key.spotlight.open": "Open Spotlight",
+  "key.category.spotlight.controls": "Spotlight",
+  "spotlight.settings.auto_run_macros": "Run argument-free macros immediately",
+  "spotlight.settings.auto_run_macros.tooltip": "Run macros without arguments immediately instead of showing a preview.",
+  "spotlight.settings.grid_mode": "Three-column grid",
+  "spotlight.settings.grid_mode.tooltip": "Show palette results in a three-column grid.",
+  "spotlight.settings.retain_clipboard_history": "Retain Spotlight clipboard history",
+  "spotlight.settings.retain_clipboard_history.tooltip": "Save Spotlight-origin copies locally. External clipboard contents are not recorded.",
+  "spotlight.settings.recommendations": "Context recommendations",
+  "spotlight.settings.recommendations.tooltip": "Recommend commands based on your current context when the search is empty."
+}
