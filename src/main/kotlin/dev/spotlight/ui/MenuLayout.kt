@@ -1,5 +1,8 @@
 package dev.spotlight.ui
 
+internal fun clampedPage(page: Int, size: Int, pageSize: Int): Int =
+    page.coerceIn(0, ((size - 1) / pageSize).coerceAtLeast(0))
+
 internal data class MenuRow(val heading: String = "", val actionIndex: Int = -1)
 
 internal fun menuRows(groups: List<String>): List<MenuRow> = buildList {

@@ -122,7 +122,7 @@ class CatalogScreen(private val parent: Screen) : Screen(catalogText("Selection 
         val filtered = entries.map { minOf(commandMatch(search.value, it.value), commandMatch(search.value, it.title)) to it }
             .filter { it.first != Int.MAX_VALUE }.sortedBy { it.first }.map { it.second }
         total = filtered.size
-        page = page.coerceIn(0, ((filtered.size - 1) / count).coerceAtLeast(0))
+        page = clampedPage(page, filtered.size, count)
         filtered.drop(page * count).take(count).forEachIndexed { index, row ->
             rows += addRenderableWidget(catalogButton("${row.title} · ${row.value}", left, 64 + index * rowStep, panelWidth) {
                 dev.spotlight.platform.SpotlightClipboard.copy(row.value)
