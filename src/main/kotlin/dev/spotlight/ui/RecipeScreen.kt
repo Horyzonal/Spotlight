@@ -205,6 +205,7 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
         graphics.disableScissor()
         val contentBottom = (footerY - 28).coerceAtLeast(0)
         graphics.enableScissor(detailX, minOf(detailY, contentBottom), detailX + detailWidth, contentBottom)
+        var hoveredStack: ItemStack? = null
         val recipe = current
         if (recipe == null) {
             text(graphics, if (recipes.isEmpty()) "No supported recipe displays available" else "No matching recipes", detailX, detailY, detailWidth)
@@ -221,7 +222,7 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
                     (SpotlightTheme.color(0xFFFFB4A9) and 0x00FFFFFF) or 0x55000000)
                 if (!stack.isEmpty && mouseX in x until x + slot - 1 && mouseY in y until y + slot - 1 &&
                     mouseX in detailX until detailX + detailWidth && mouseY in detailY until contentBottom)
-                    graphics.setTooltipForNextFrame(font, stack, mouseX, mouseY)
+                    hoveredStack = stack
             }
             recipe.stationItems.firstOrNull()?.let { item(it, detailX + slot * 4 + 24, gridY, false) }
             repeat(9) { cell ->
@@ -246,5 +247,6 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
         if (mouseY in footerY - 12 until footerY - 1 && mouseX in listX until width - listX)
             graphics.setTooltipForNextFrame(catalogText(sourceStatus), mouseX, mouseY)
         menuEnd(graphics)
+        hoveredStack?.let { graphics.renderTooltip(font, it, mouseX, mouseY) }
     }
 }

@@ -11,11 +11,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(targets = "net.minecraft.client.Options$3")
 public abstract class VanillaOptionReadsMixin {
-    public static volatile boolean applied = false;
-
     @Inject(method = "<init>", at = @At("RETURN"))
     private void spotlight$markApplied(CallbackInfo ci) {
-        applied = true;
+        ExtendedOptions.markVanillaReadMixinApplied();
     }
 
     @Redirect(method = "process(Ljava/lang/String;Lnet/minecraft/client/OptionInstance;)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/OptionInstance;get()Ljava/lang/Object;"))

@@ -96,13 +96,13 @@ internal fun catalogFont(font: Font): Font = object : Font(
 }
 
 internal fun GuiGraphics.themeText(font: Font, text: String, x: Int, y: Int, color: Int) =
-    drawString(font, text, x, y, color, SpotlightTheme.textShadow())
+    if (color ushr 24 < 4) 0 else drawString(font, text, x, y, color, SpotlightTheme.textShadow())
 
 internal fun GuiGraphics.themeText(font: Font, text: Component, x: Int, y: Int, color: Int) =
-    drawString(font, text, x, y, color, SpotlightTheme.textShadow())
+    if (color ushr 24 < 4) 0 else drawString(font, text, x, y, color, SpotlightTheme.textShadow())
 
 internal fun GuiGraphics.themeText(font: Font, text: FormattedCharSequence, x: Int, y: Int, color: Int) =
-    drawString(font, text, x, y, color, SpotlightTheme.textShadow())
+    if (color ushr 24 < 4) 0 else drawString(font, text, x, y, color, SpotlightTheme.textShadow())
 
 internal fun GuiGraphics.themeCenteredText(font: Font, text: Component, x: Int, y: Int, color: Int) =
     themeText(font, text, x - font.width(text) / 2, y, color)
