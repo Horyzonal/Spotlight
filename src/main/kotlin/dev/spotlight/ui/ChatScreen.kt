@@ -554,7 +554,7 @@ private class CreateChatScreen(
         rows.forEach(::removeWidget)
         rows.clear()
         val matches = matches()
-        page = page.coerceIn(0, ((matches.size - 1) / count).coerceAtLeast(0))
+        page = clampedPage(page, matches.size, count)
         matches.drop(page * count).take(count).forEachIndexed { index, player ->
             val self = player.equals(minecraft.player?.name?.string, ignoreCase = true)
             rows += addRenderableWidget(catalogButton(if (self) "• $player · YOU" else player,

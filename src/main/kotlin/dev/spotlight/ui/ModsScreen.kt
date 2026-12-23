@@ -57,7 +57,7 @@ class ModsScreen(private val parent: Screen?) : Screen(catalogText("Installed mo
     private fun rebuildRows() {
         rows.forEach(::removeWidget)
         rows.clear()
-        page = page.coerceIn(0, ((mods.size - 1) / rowCount).coerceAtLeast(0))
+        page = clampedPage(page, mods.size, rowCount)
         mods.drop(page * rowCount).take(rowCount).forEachIndexed { index, mod ->
             val row = addRenderableWidget(catalogButton("${mod.name} · ${mod.id} · ${mod.version}", left, 60 + index * 24, panelWidth) {
                 selected = mod

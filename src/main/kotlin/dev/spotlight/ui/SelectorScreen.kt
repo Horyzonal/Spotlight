@@ -133,7 +133,7 @@ class SelectorScreen(
                 dev.spotlight.platform.commandMatch(query, title) != Int.MAX_VALUE
         }
         totalChoices = filtered.size
-        page = page.coerceIn(0, ((filtered.size - 1) / choiceCount).coerceAtLeast(0))
+        page = clampedPage(page, filtered.size, choiceCount)
         filtered.drop(page * choiceCount).take(choiceCount).forEachIndexed { index, (id, title) ->
             choices += addRenderableWidget(catalogButton("$title · $id", left, top + 100 + index * rowStep, panelWidth) {
                 value.value = (if (value.value.startsWith('!')) "!" else "") + id
