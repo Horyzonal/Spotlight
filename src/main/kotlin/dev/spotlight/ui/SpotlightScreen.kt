@@ -1280,14 +1280,18 @@ class SpotlightScreen(
     override fun getNarrationMessage(): Component = Component.literal("Spotlight. " +
         if (::input.isInitialized) input.message.string else "Search commands and items")
 
+    private var backgroundRendered = false
+
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        if (backgroundRendered) return
         val behind = parent
         if (behind != null) {
             runCatching {
-                behind.renderBackground(graphics, mouseX, mouseY, delta)
                 behind.render(graphics, mouseX, mouseY, delta)
             }
+            graphics.flush()
             graphics.fill(0, 0, width, height, SpotlightTheme.color(0x66060A12))
+            graphics.flush()
         } else {
             graphics.fill(0, 0, width, height, SpotlightTheme.color(0x99060A12))
         }
@@ -1323,6 +1327,10 @@ class SpotlightScreen(
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        renderBackground(graphics, mouseX, mouseY, delta)
+        graphics.pose().pushPose()
+        graphics.pose().translate(0.0, 0.0, 500.0)
+        try {
         val contentA = entrance.contentAlpha
         val dy = entrance.rowOffset(0).toInt()
         val panelColor = Anim.lerpColor(SpotlightTheme.color(0xFA101722) and 0x00FFFFFF, SpotlightTheme.color(0xFA101722), contentA)
@@ -1349,10 +1357,12 @@ class SpotlightScreen(
         graphics.disableScissor()
         if (::input.isInitialized) {
             input.y = top + 29 + dy
+            input.visible = contentA >= 0.98f
         }
         tabs.forEachIndexed { i, tab -> tab.animAlpha = entrance.rowAlpha(i); tab.animDy = entrance.rowOffset(i).toInt(); tab.visible = tab.animAlpha > 0.02f }
         nowPlaying?.button?.let { it.animAlpha = contentA; it.animDy = dy; it.visible = it.active && contentA > 0.02f }
-        super.render(graphics, mouseX, mouseY, delta)
+        backgroundRendered = true
+        try { super.render(graphics, mouseX, mouseY, delta) } finally { backgroundRendered = false }
         graphics.enableScissor(left + 4, top + dy, left + panelWidth - 4, bottom + dy)
         if (!searchPending && results.isEmpty() && listTop + 20 < footerTop) graphics.themeText(font, argumentHint() ?: if (input.value.trim() == "/seed") "Custom seed copies known full seed · singleplayer only" else if (input.value.startsWith('/')) "Enter runs valid command · Tab completes · ${primaryModifierLabel}+Enter forces · ${primaryModifierLabel}+E edits target" else "No matches. Try an item ID or shorter query.", left + 15, listTop + 8 + dy, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
         val status = (if (searchPending && search?.state()?.searching == true && System.nanoTime() - searchStartedAt >= 150_000_000L) "Searching…" else null) ?: error ?: themeWarning ?: argumentHint() ?: (if (flow.state.stage == PaletteStage.LOCATIONS) Spotlight.locationSyncStatus() else null) ?: selectedDetail ?: "Search commands and every loaded item"
@@ -1374,5 +1384,9 @@ class SpotlightScreen(
         graphics.disableScissor()
         if (error != null && mouseX >= left + 12 && mouseX < left + 12 + footerTextWidth && mouseY >= footerTop && mouseY < footerTop + 12)
             graphics.setTooltipForNextFrame(font, Component.literal(error!!), mouseX, mouseY)
+        } finally {
+            graphics.flush()
+            graphics.pose().popPose()
+        }
     }
 }

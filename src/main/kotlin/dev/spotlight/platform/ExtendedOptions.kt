@@ -121,9 +121,14 @@ object ExtendedOptions {
         warnIfReadbackInactive()
     }
 
+    @Volatile private var vanillaReadMixinApplied = false
+
+    @JvmStatic
+    fun markVanillaReadMixinApplied() { vanillaReadMixinApplied = true }
+
     private var readbackWarned = false
     private fun warnIfReadbackInactive() {
-        if (!readbackWarned && !dev.spotlight.mixin.VanillaOptionReadsMixin.applied) {
+        if (!readbackWarned && !vanillaReadMixinApplied) {
             readbackWarned = true
             LoggerFactory.getLogger("spotlight").warn(
                 "VanillaOptionReadsMixin did not apply (Options$3 target shifted); extended gamma/FOV may be written into options.txt")

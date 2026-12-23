@@ -133,13 +133,19 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
     override fun onClose() { minecraft!!.setScreen(parent) }
 
     override fun renderBackground(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
-        super.renderBackground(graphics, mouseX, mouseY, delta)
+        if (!rendering) super.renderBackground(graphics, mouseX, mouseY, delta)
+    }
+
+    private var rendering = false
+
+    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        renderBackground(graphics, mouseX, mouseY, delta)
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xEE101722))
         menuBegin(graphics)
         val y = maxOf(24, (height - 264) / 2)
         graphics.themeText(font, catalogText(title), maxOf(10, (width - font.width(title)) / 2), y - 24, SpotlightTheme.color(0xFFF2F5FC))
         error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, y + 234, SpotlightTheme.color(0xFFFFB4A9)) }
-        super.render(graphics, mouseX, mouseY, delta)
-        menuEnd(graphics)
+        rendering = true
+        try { super.render(graphics, mouseX, mouseY, delta) } finally { rendering = false; menuEnd(graphics) }
     }
 }
