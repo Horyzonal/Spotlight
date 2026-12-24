@@ -42,7 +42,6 @@ mod world;
 use app::{State, MOD_ID};
 
 const TOAST_LAYER: &str = "spotlight:toasts";
-const CLOCK_LAYER: &str = "spotlight:clock";
 
 // `Mutex<State>` would be `!Sync` and fail `Hooks: Send + Sync`. Every client hook
 // that touches state (tick/render/input/music/chat/gui) runs on the single client
@@ -74,10 +73,6 @@ impl Hooks for Mod {
     fn register_gui_layers(&self, _cx: &RegistrationContext, event: &mut RegisterGuiLayersEvent<'_>) {
         event.layers.push(GuiLayer {
             id: TOAST_LAYER.to_string(),
-            placement: GuiLayerPlacement::AboveAll,
-        });
-        event.layers.push(GuiLayer {
-            id: CLOCK_LAYER.to_string(),
             placement: GuiLayerPlacement::AboveAll,
         });
     }
@@ -194,11 +189,6 @@ impl Hooks for Mod {
             STATE.with(|s| {
                 let mut st = s.borrow_mut();
                 st.toasts.draw(event.draw, host.millis());
-            });
-        } else if event.layer == CLOCK_LAYER {
-            STATE.with(|s| {
-                let st = s.borrow();
-                app::draw_widgets(host, &st, event);
             });
         }
     }

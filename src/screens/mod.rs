@@ -26,6 +26,7 @@ pub mod locations;
 pub mod look;
 pub mod macros;
 pub mod music_ui;
+pub mod current_song;
 pub mod sounds;
 pub mod smelt_time;
 pub mod recipes;

@@ -207,13 +207,15 @@ pub fn execute_checked(def: &CommandDef, args: &str, snap: &world::Snapshot) -> 
 pub fn unavailable_reason(def: &CommandDef, snap: &world::Snapshot) -> Option<String> {
     let ctx = permissions::Ctx {
         in_menu: !snap.in_world,
-        permission_granted: permissions::permission_granted(def.access.min_permission, snap.permission_level),
+        // These built-ins issue server commands; the server checks their authority.
+        permission_granted: snap.permission_level.is_none() || permissions::permission_granted(def.access.min_permission, snap.permission_level),
         gamemode: snap.gamemode,
     };
     if let Some(reason) = permissions::access_reason(def.access, &ctx) {
         return Some(reason);
     }
     permissions::world_unavailable(def.world_only, snap.in_world).map(str::to_string)
+        .or_else(|| (def.name == "enchants" && snap.held_item != Some(true)).then(|| "Hold an item".to_string()))
 }
 
 fn available_outcome(def: &CommandDef, outcome: Outcome) -> Outcome {
@@ -511,8 +513,13 @@ mod tests {
         // menuSafe passes even in menu.
         let s = snap(false);
         assert_eq!(execute_checked(def("about"), "", &s), Outcome::Toast("Spotlight 1.2.0 — by Horyzon\nhory.zone · codeberg.org/horyzon/Spotlight".into()));
-        // Permission unknown → op-gated command refused even in a world.
-        assert_eq!(execute_checked(def("gamemode_creative"), "", &snap(true)), Outcome::Toast("Requires permission level 2".into()));
+        // The client cannot read operator levels; the server authorizes these commands.
+        assert_eq!(execute_checked(def("gamemode_creative"), "", &snap(true)), Outcome::Send("/gamemode creative".into()));
+        let mut known = snap(true);
+        known.permission_level = Some(1);
+        assert_eq!(execute_checked(def("gamemode_creative"), "", &known), Outcome::Toast("Requires permission level 2".into()));
+        known.permission_level = Some(4);
+        assert_eq!(execute_checked(def("gamemode_creative"), "", &known), Outcome::Send("/gamemode creative".into()));
         // Gamemode gate.
         let mut s = snap(true);
         s.gamemode = Some(mod_api::GameMode::Survival);

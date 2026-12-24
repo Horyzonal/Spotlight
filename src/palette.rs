@@ -59,6 +59,7 @@ pub struct Palette {
     pub custom: Vec<crate::custom_commands::CustomCommand>,
     pub grid_mode: bool,
     pub theme: crate::themes::Theme,
+    unavailable: Vec<Option<String>>,
     suggestions: Vec<String>,
     items: Vec<PaletteItem>,
     stage: Stage,
@@ -139,6 +140,7 @@ impl Palette {
             custom: Vec::new(),
             grid_mode: false,
             theme: crate::themes::Theme::default(),
+            unavailable: Vec::new(),
             suggestions: Vec::new(),
             items: Vec::new(),
             stage: Stage::Root,
@@ -321,7 +323,22 @@ impl Palette {
         in_rect(mouse, self.layout(size).music())
     }
 
+    pub fn update_access(&mut self, snap: &crate::world::Snapshot) {
+        self.unavailable = commands::catalog().iter().map(|def| commands::unavailable_reason(def, snap))
+            .chain(self.custom.iter().map(|cmd| {
+                let access = crate::permissions::Access { menu_safe: cmd.menu_safe, min_permission: cmd.permission, gamemode: None };
+                let ctx = crate::permissions::Ctx { in_menu: !snap.in_world, permission_granted: crate::permissions::permission_granted(cmd.permission, snap.permission_level), gamemode: snap.gamemode };
+                crate::permissions::access_reason(access, &ctx).or_else(||
+                    (!crate::permissions::permission_granted(cmd.permission, snap.permission_level)).then(|| format!("Requires permission level {}", cmd.permission)))
+            })).collect();
+    }
+
+    fn unavailable_reason(&self, idx: usize) -> Option<&str> {
+        self.unavailable.get(idx).and_then(Option::as_deref)
+    }
+
     fn activate(&mut self, idx: usize) -> Action {
+        if self.unavailable_reason(idx).is_some() && matches!(self.stage, Stage::Root | Stage::Actions(_)) { return Action::None; }
         if idx == usize::MAX {
             return self.calculation.as_ref().map_or(Action::None, |value| Action::CopyCalculation(value.display.clone()));
         }
@@ -738,9 +755,10 @@ impl Palette {
                         }
                     }
                     let name = fit_text(draw, name, right - text_x);
-                    draw.text(&name, [text_x, ty], color(C::Text), shadow);
-                    let desc = fit_text(&*draw, description, avail);
-                    draw.text(&desc, [text_x, ty + 11.0], color(C::TextMuted), shadow);
+                    draw.text(&name, [text_x, ty], color(if self.unavailable_reason(idx).is_some() { C::RowTextDisabled } else { C::Text }), shadow);
+                    let reason = self.unavailable_reason(idx);
+                    let desc = fit_text(&*draw, reason.unwrap_or(description), avail);
+                    draw.text(&desc, [text_x, ty + 11.0], color(if reason.is_some() { C::Unavailable } else { C::TextMuted }), shadow);
                 }
             }
             let _ = draw.pop_clip();
@@ -839,6 +857,69 @@ fn fit_text(draw: &dyn mod_api::DrawContext, text: &str, max_w: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_commands_are_grey_and_cannot_activate() {
+        let mut p = Palette::new();
+        let enchant = commands::catalog().iter().position(|c| c.name == "enchants").unwrap();
+        let mut snap = crate::world::Snapshot { in_world: true, gamemode: Some(mod_api::GameMode::Survival), held_item: Some(true), ..Default::default() };
+        p.update_access(&snap);
+        p.results = vec![enchant];
+        let mut d = crate::screens::mock::MockDraw::default();
+        p.draw(&mut d, SIZE, [0.0; 2], 0, ["06:00", "12:00"], None, &[]);
+        assert!(d.texts.iter().any(|(text, _, c)| text == "enchants" && *c == p.theme.argb(crate::themes::ThemeColor::RowTextDisabled)));
+        assert!(d.texts.iter().any(|(text, _, c)| text == "Requires creative mode" && *c == p.theme.argb(crate::themes::ThemeColor::Unavailable)));
+        assert_eq!(p.key("key.keyboard.enter", 0), Action::None);
+        let rect = p.layout(SIZE).cell(0, 1);
+        assert_eq!(p.click([rect[0] + 5.0, rect[1] + 5.0], SIZE), Action::None);
+        snap.gamemode = Some(mod_api::GameMode::Creative);
+        snap.held_item = Some(false);
+        p.update_access(&snap);
+        assert_eq!(p.unavailable_reason(enchant), Some("Hold an item"));
+        snap.held_item = Some(true);
+        p.update_access(&snap);
+        assert_eq!(p.key("key.keyboard.enter", 0), Action::Execute(enchant));
+        snap.gamemode = None;
+        p.update_access(&snap);
+        assert_eq!(p.key("key.keyboard.enter", 0), Action::None);
+    }
+
+    #[test]
+    fn unknown_server_permissions_defer_builtins_but_not_custom_commands() {
+        let mut p = Palette::new();
+        let fill = commands::catalog().iter().position(|c| c.name == "fill").unwrap();
+        p.custom.push(crate::custom_commands::CustomCommand { name: "restricted".into(), aliases: vec![], description: String::new(), template: "hello".into(), permission: 2, menu_safe: false, source: String::new() });
+        let mut snap = crate::world::Snapshot { in_world: true, permission_level: None, ..Default::default() };
+        p.update_access(&snap);
+        assert_eq!(p.unavailable_reason(fill), None);
+        assert_eq!(p.unavailable_reason(commands::catalog().len()), Some("Requires permission level 2"));
+        p.results = vec![fill];
+        assert_eq!(p.key("key.keyboard.enter", 0), Action::Execute(fill));
+        snap.permission_level = Some(1);
+        p.update_access(&snap);
+        assert_eq!(p.unavailable_reason(fill), Some("Requires permission level 2"));
+        assert_eq!(p.key("key.keyboard.enter", 0), Action::None);
+        snap.permission_level = Some(4);
+        p.update_access(&snap);
+        assert_eq!(p.unavailable_reason(fill), None);
+    }
+
+    #[test]
+    fn unavailable_item_command_does_not_open_picker_or_block_items() {
+        let mut p = Palette::new();
+        let give = commands::catalog().iter().position(|c| c.name == "creative_give").unwrap();
+        let snap = crate::world::Snapshot { in_world: true, gamemode: Some(mod_api::GameMode::Survival), ..Default::default() };
+        p.update_access(&snap);
+        p.results = vec![give];
+        assert_eq!(p.key("key.keyboard.enter", 0), Action::None);
+        assert!(p.is_root());
+        p.stage = Stage::Items(give);
+        p.items.push(PaletteItem { key: None, id: "minecraft:stone".into(), name: "Stone".into() });
+        let item = commands::catalog().len() + p.custom.len();
+        p.results = vec![item];
+        assert_eq!(p.key("key.keyboard.enter", 0), Action::None);
+        assert!(matches!(p.stage, Stage::Quantity(_, _)));
+    }
 
     #[test]
     fn unicode_cursor_selection_and_editing() {

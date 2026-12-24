@@ -26,7 +26,7 @@ fn creative_give_rejects_truncation() {
 }
 
 use mod_api::{
-    ClientHost, DrawContext, Flow, GuiLayerDrawEvent, MusicEvent, ScreenCharTypedPreEvent,
+    ClientHost, DrawContext, Flow, MusicEvent, ScreenCharTypedPreEvent,
     ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
     ScreenRenderPostEvent, Text,
 };
@@ -76,6 +76,7 @@ pub enum ScreenKind {
     ServerHeads,
     Skull,
     Music,
+    CurrentSong,
     Sounds,
     Macros,
     Themes,
@@ -112,6 +113,7 @@ impl ScreenKind {
             "heads" => Self::Heads,
             "skull" => Self::Skull,
             "music" => Self::Music,
+            "current_song" => Self::CurrentSong,
             "sounds" => Self::Sounds,
             "macros" => Self::Macros,
             "themes" => Self::Themes,
@@ -206,6 +208,7 @@ pub enum ScreenInstance {
     Heads(screens::heads::HeadsScreen),
     Skull(screens::skull::SkullScreen),
     Music(screens::music_ui::MusicScreen),
+    CurrentSong(screens::current_song::CurrentSongScreen),
     Sounds(screens::sounds::SoundScreen),
     Macros(screens::macros::MacrosScreen),
     Themes(screens::themes_ui::ThemesUiScreen),
@@ -243,6 +246,7 @@ macro_rules! each_screen {
             ScreenInstance::Heads($s) => $body,
             ScreenInstance::Skull($s) => $body,
             ScreenInstance::Music($s) => $body,
+            ScreenInstance::CurrentSong($s) => $body,
             ScreenInstance::Sounds($s) => $body,
             ScreenInstance::Macros($s) => $body,
             ScreenInstance::Themes($s) => $body,
@@ -282,6 +286,7 @@ macro_rules! input_screen {
             ScreenInstance::Heads($s) => $body,
             ScreenInstance::Skull($s) => $body,
             ScreenInstance::Music($s) => $body,
+            ScreenInstance::CurrentSong($s) => $body,
             ScreenInstance::Sounds($s) => $body,
             ScreenInstance::Macros($s) => $body,
             ScreenInstance::Themes($s) => $body,
@@ -340,6 +345,7 @@ pub enum View {
 pub struct State {
     pub view: View,
     recipe_parent: Option<screens::recipes::RecipesScreen>,
+    music_parent: bool,
     drag_button: Option<i32>,
     pub palette: palette::Palette,
     pub animations: bool,
@@ -382,6 +388,7 @@ impl Default for State {
         State {
             view: View::Palette,
             recipe_parent: None,
+            music_parent: false,
             drag_button: None,
             palette: palette::Palette::new(),
             animations: true,
@@ -474,6 +481,8 @@ fn now_playing(music: &MusicPlayer) -> Option<NowPlaying> {
     music.now_playing().map(|t| NowPlaying {
         id: t.id.clone(),
         label: t.label(),
+        title: t.title.clone(),
+        artist: t.artist.clone(),
         paused: music.paused(),
     })
 }
@@ -681,6 +690,7 @@ fn build_screen(kind: ScreenKind, host: &dyn ClientHost, history: &ChatHistory) 
         )),
         ScreenKind::ServerHeads => ScreenInstance::Heads(screens::heads::HeadsScreen::new_server(crate::heads::server_heads(host))),
         ScreenKind::Skull => ScreenInstance::Skull(screens::skull::SkullScreen::new()),
+        ScreenKind::CurrentSong => ScreenInstance::CurrentSong(screens::current_song::CurrentSongScreen::new(None)),
         ScreenKind::Sounds => ScreenInstance::Sounds(screens::sounds::SoundScreen::new(host.sound_events().iter().map(ToString::to_string).collect())),
         ScreenKind::Music => ScreenInstance::Music(screens::music_ui::MusicScreen::new(
             crate::music::catalog(),
@@ -734,6 +744,7 @@ fn open_screen(st: &mut State, kind: ScreenKind, host: &dyn ClientHost) {
         ScreenInstance::Music(s) => {
             s.sync(now_playing(&st.music), st.music.endless());
         }
+        ScreenInstance::CurrentSong(s) => s.sync(now_playing(&st.music)),
         ScreenInstance::Tasks(s) => s.refresh(tasks_snapshot(&st.heads, st.search.as_ref())),
         ScreenInstance::Notifications(s) => s.refresh(st.toasts.history().cloned().collect()),
         ScreenInstance::CustomCommands(s) => s.refresh(st.bundles.clone()),
@@ -803,7 +814,8 @@ fn command_open(name: &str) -> Option<Open> {
         "head_database" => Open::Utility(ScreenKind::Heads),
         "server_heads" => Open::Utility(ScreenKind::ServerHeads),
         "player_skull" => Open::Utility(ScreenKind::Skull),
-        "music_player" | "current_song" => Open::Utility(ScreenKind::Music),
+        "music_player" => Open::Utility(ScreenKind::Music),
+        "current_song" => Open::Utility(ScreenKind::CurrentSong),
         "sound_manager" => Open::Utility(ScreenKind::Sounds),
         "themes" => Open::Utility(ScreenKind::Themes),
         "enchants" => Open::Utility(ScreenKind::Enchants),
@@ -834,7 +846,14 @@ fn apply_screen_action(host: &dyn ClientHost, st: &mut State, action: ScreenActi
         ScreenAction::Open("chat_send") => st.pending_chat_send = true,
         ScreenAction::Open("targeted_block") => { open_target_block(host, st); }
         ScreenAction::Open(id) => {
+            if id == "enchants" {
+                if let Some(reason) = commands::find("enchants").and_then(|def| commands::unavailable_reason(def, &Snapshot::read(host))) {
+                    st.toasts.push("enchants", &reason, host.millis());
+                    return;
+                }
+            }
             if let Some(kind) = ScreenKind::from_id(id) {
+                st.music_parent = kind == ScreenKind::Music && matches!(st.view, View::Utility(ScreenInstance::CurrentSong(_)));
                 if matches!(kind, ScreenKind::Banner | ScreenKind::Enchants) && matches!(st.view, View::Utility(ScreenInstance::Recipes(_))) {
                     if let View::Utility(ScreenInstance::Recipes(parent)) = std::mem::replace(&mut st.view, View::Palette) {
                         st.recipe_parent = Some(parent);
@@ -846,6 +865,12 @@ fn apply_screen_action(host: &dyn ClientHost, st: &mut State, action: ScreenActi
             }
         }
         ScreenAction::Back => {
+            if st.music_parent && matches!(st.view, View::Utility(ScreenInstance::Music(_))) {
+                st.music_parent = false;
+                open_screen(st, ScreenKind::CurrentSong, host);
+                return;
+            }
+            st.music_parent = false;
             if matches!(st.view, View::Utility(ScreenInstance::Banner(_) | ScreenInstance::Enchants(_))) {
                 if let Some(parent) = st.recipe_parent.take() {
                     st.view = View::Utility(ScreenInstance::Recipes(parent));
@@ -860,6 +885,7 @@ fn apply_screen_action(host: &dyn ClientHost, st: &mut State, action: ScreenActi
         }
         ScreenAction::Close => {
             st.recipe_parent = None;
+            st.music_parent = false;
             st.close_requested = true;
             st.view = View::Palette;
         }
@@ -930,6 +956,7 @@ fn drain_screen_input(host: &dyn ClientHost, st: &mut State) -> bool {
         }
         View::Utility(ScreenInstance::Selector(s)) => s.pending_apply.take().map(Intent::Apply),
         View::Utility(ScreenInstance::Music(s)) => s.pending.take().map(Intent::Music),
+        View::Utility(ScreenInstance::CurrentSong(s)) => s.pending.take().map(Intent::Music),
         View::Utility(ScreenInstance::Sounds(s)) => s.pending_control.take().map(Intent::SoundControl)
             .or_else(|| s.pending.take().map(|op| Intent::Sound(op, s.volume, s.pitch))),
         _ => None,
@@ -999,8 +1026,10 @@ fn drain_screen_input(host: &dyn ClientHost, st: &mut State) -> bool {
         }
         Some(Intent::Music(op)) => {
             apply_music_op(host, st, op);
-            if let View::Utility(ScreenInstance::Music(m)) = &mut st.view {
-                m.sync(now_playing(&st.music), st.music.endless());
+            match &mut st.view {
+                View::Utility(ScreenInstance::Music(m)) => m.sync(now_playing(&st.music), st.music.endless()),
+                View::Utility(ScreenInstance::CurrentSong(s)) => s.sync(now_playing(&st.music)),
+                _ => {}
             }
         }
         Some(Intent::Sound(op, volume, pitch)) => {
@@ -1083,6 +1112,7 @@ pub fn on_key(host: &dyn ClientHost, st: &mut State, event: &ScreenKeyPressedPre
     }
     match &mut st.view {
         View::Palette => {
+            st.palette.update_access(&Snapshot::read(host));
             let primary = if cfg!(target_os = "macos") { 8 } else { 2 };
             if modifiers == primary {
                 match key {
@@ -1189,8 +1219,9 @@ pub fn on_click(host: &dyn ClientHost, st: &mut State, event: &ScreenMouseButton
     let mouse = event.screen.mouse;
     match &mut st.view {
         View::Palette => {
+            st.palette.update_access(&Snapshot::read(host));
             if st.music.now_playing().is_some() && st.palette.music_hit(mouse, size) {
-                open_screen(st, ScreenKind::Music, host);
+                open_screen(st, ScreenKind::CurrentSong, host);
                 return;
             }
             let action = st.palette.click(mouse, size);
@@ -1300,6 +1331,7 @@ pub fn draw_view(host: &dyn ClientHost, st: &mut State, event: &mut ScreenRender
     let now = host.millis();
     match &mut st.view {
         View::Palette => {
+            st.palette.update_access(&Snapshot::read(host));
             st.palette.poll_search();
             let animation = if st.animations { ((now.saturating_sub(st.intro_started) as f32) / 180.0).clamp(0.0, 1.0) } else { 1.0 };
             let dy = (1.0 - animation) * 12.0;
@@ -1532,6 +1564,7 @@ fn refresh_screen(host: &dyn ClientHost, st: &mut State, snap: &Snapshot) {
             h.sync(st.heads.heads(st.heads_cat.as_deref()), st.heads.status().to_string());
         }
         View::Utility(ScreenInstance::Music(m)) => m.sync(now_playing(&st.music), st.music.endless()),
+        View::Utility(ScreenInstance::CurrentSong(s)) => s.sync(now_playing(&st.music)),
         View::Utility(ScreenInstance::Macros(m)) => {
             m.refresh_world(snap, Some(local_name(host)).filter(|n| !n.is_empty()));
             m.set_online_players(host.client_session().client_tab_list().map(|t| t.entries.into_iter().map(|e| e.name).collect()));
@@ -2095,6 +2128,16 @@ mod chat_coordinator_tests {
     }
 
     #[test]
+    fn current_song_has_its_own_route_and_metadata() {
+        assert!(matches!(command_open("current_song"), Some(Open::Utility(ScreenKind::CurrentSong))));
+        assert!(matches!(command_open("music_player"), Some(Open::Utility(ScreenKind::Music))));
+        let mut player = MusicPlayer::new();
+        let id = player.tracks()[0].id.clone();
+        assert!(player.select(&id));
+        assert!(now_playing(&player).is_none());
+    }
+
+    #[test]
     fn palette_screen_routes_have_catalog_entries() {
         for (name, expected) in [("macros", ScreenKind::Macros), ("item_archive", ScreenKind::Vault), ("chat", ScreenKind::Chat), ("emoji", ScreenKind::Emoji), ("recipes", ScreenKind::Recipes), ("smelt_time", ScreenKind::SmeltTime)] {
             assert!(commands::find(name).is_some());
@@ -2187,40 +2230,8 @@ pub fn stopping(st: &mut State) {
 }
 
 // ---------------------------------------------------------------------------
-// Widgets: clock (MC time + IRL) and now-playing, on "spotlight:clock"
+// Palette clock formatting
 // ---------------------------------------------------------------------------
-
-pub fn draw_widgets(host: &dyn ClientHost, st: &State, event: &mut GuiLayerDrawEvent<'_>) {
-    if host.mod_screen() == Some(MOD_ID) && matches!(st.view, View::Palette) { return; }
-    let snap = Snapshot::read(host);
-    let d = &mut *event.draw;
-    let size = d.size();
-
-    // Clock: only in-world. Top-right, left of the toast column so they never overlap.
-    if snap.in_world {
-        let mc = snap.clock.map(|(_, day)| mc_clock(day)).unwrap_or_else(|| "--:--".into());
-        let irl = irl_clock();
-        let label = format!("MC {mc} · {irl}");
-        let w = d.text_width(&label) + 12.0;
-        let h = 18.0;
-        let x = (size[0] - 8.0 - 160.0 - w - 4.0).max(4.0);
-        let y = 8.0;
-        d.fill([x, y, w, h], 0xF0101014);
-        d.fill([x, y, 2.0, h], 0xFF7C5CFF);
-        d.text(&label, [x + 6.0, y + 5.0], 0xFFFFFFFF, false);
-    }
-
-    // Now-playing: minimal bottom-left line while a track is owned.
-    if let Some(t) = st.music.now_playing() {
-        let label = format!("♪ {}{}", t.label(), if st.music.paused() { " (paused)" } else { "" });
-        let w = d.text_width(&label) + 12.0;
-        let h = 18.0;
-        let x = 8.0;
-        let y = (size[1] - h - 8.0).max(0.0);
-        d.fill([x, y, w, h], 0xF0101014);
-        d.text(&label, [x + 6.0, y + 5.0], 0xFFA0A0A8, false);
-    }
-}
 
 /// Minecraft day-time ticks → HH:MM (0 ticks = 06:00).
 fn mc_clock(day_time: i64) -> String {

@@ -38,6 +38,8 @@ pub struct Snapshot {
     pub position: Option<[f64; 3]>,
     pub dimension: Option<String>,
     pub gamemode: Option<GameMode>,
+    /// Whether the client's selected main-hand stack is nonempty; None means unavailable.
+    pub held_item: Option<bool>,
     /// `(min_y, height)` from `LevelRef::height`; exclusive max_y = min_y + height.
     pub build_height: Option<(i32, i32)>,
     /// `(game_time, day_time)` in ticks.
@@ -144,6 +146,7 @@ impl Snapshot {
             position,
             dimension: player.and_then(|p| p.dimension(host)).map(|d| d.to_string()),
             gamemode: player.and_then(|p| p.game_mode(host)),
+            held_item: player.map(|_| host.local_held_stack(mod_api::Hand::Main).is_some_and(|stack| stack.count() > 0 && stack.item().id(host) != "minecraft:air")),
             build_height: level.and_then(|l| l.height(host)),
             clock: host.clock().map(|c| (c.game_time, c.day_time)),
             yaw_pitch: camera.as_ref().map(|c| (c.yaw, c.pitch)),

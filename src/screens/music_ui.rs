@@ -21,6 +21,8 @@ use super::{screen_bg, List, Row, ScreenAction};
 pub struct NowPlaying {
     pub id: String,
     pub label: String,
+    pub title: String,
+    pub artist: Option<String>,
     pub paused: bool,
 }
 
@@ -531,7 +533,7 @@ mod tests {
         let a = s.tracks[s.filtered[0]].id.clone();
         let b = s.tracks[s.filtered[1]].id.clone();
         s.selected_id = Some(a);
-        s.sync(Some(NowPlaying { id: b.clone(), label: "B".into(), paused: false }), false);
+        s.sync(Some(NowPlaying { id: b.clone(), label: "B".into(), title: "B".into(), artist: None, paused: false }), false);
         s.key("key.keyboard.right", 2);
         let ids: Vec<String> = s.filtered.iter().map(|&i| s.tracks[i].id.clone()).collect();
         let expect = adjacent_music_track(&ids, Some(&b), 1).unwrap();
@@ -548,7 +550,7 @@ mod tests {
         s.key("key.keyboard.p", 2);
         assert_eq!(s.pending, Some(MusicOp::Endless(true)));
         assert_eq!(s.status, "No music playing");
-        s.sync(Some(NowPlaying { id: "x".into(), label: "X".into(), paused: false }), true);
+        s.sync(Some(NowPlaying { id: "x".into(), label: "X".into(), title: "X".into(), artist: None, paused: false }), true);
         s.key("key.keyboard.p", 2);
         assert_eq!(s.pending, Some(MusicOp::TogglePause));
         s.key("key.keyboard.s", 2);
@@ -587,7 +589,7 @@ mod tests {
     #[test]
     fn draw_smoke() {
         let mut s = screen();
-        s.sync(Some(NowPlaying { id: "x".into(), label: "Sweden — C418".into(), paused: true }), false);
+        s.sync(Some(NowPlaying { id: "x".into(), label: "Sweden — C418".into(), title: "Sweden".into(), artist: Some("C418".into()), paused: true }), false);
         let mut d = MockDraw::default();
         s.draw(&mut d, SIZE, [-100.0, -100.0], 0);
         let texts: Vec<&str> = d.texts.iter().map(|(t, _, _)| t.as_str()).collect();

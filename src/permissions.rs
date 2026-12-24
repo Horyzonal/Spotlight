@@ -1,6 +1,7 @@
 //! Command access gates, ported from platform/Spotlight.kt (accessError L183-191,
 //! accessReason L245-255, worldUnavailable L242-243). Pure logic; fail-closed:
-//! an unknown permission level or game mode never grants access.
+//! unknown levels fail closed unless a caller explicitly defers to the server;
+//! unknown game mode never grants access.
 
 use mod_api::GameMode;
 
@@ -20,8 +21,7 @@ impl Access {
 }
 
 /// Fail-closed permission grant: `None` (level unknown / no player) never grants.
-/// and op-gated commands stay blocked (features-core §17.7). Wire a real read
-/// when mod_api exposes one.
+/// Custom client commands stay blocked when their required level is unknown.
 pub fn permission_granted(min_permission: u8, player_level: Option<u8>) -> bool {
     min_permission == 0 || player_level.is_some_and(|level| level >= min_permission)
 }
