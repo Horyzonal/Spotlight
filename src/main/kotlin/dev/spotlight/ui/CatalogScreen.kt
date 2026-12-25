@@ -100,6 +100,7 @@ class CatalogScreen(private val parent: Screen) : Screen(catalogText("Selection 
             refresh()
         })
         search = addRenderableWidget(SpotlightEditBox(font, left, 38, panelWidth, 20, catalogText("Fuzzy search data list")))
+        search.setMaxLength(256)
         search.value = query
         search.setResponder { query = it; page = 0; refresh() }
         entries = CommandSuggestions.catalog(kind)

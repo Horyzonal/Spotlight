@@ -34,6 +34,7 @@ class CustomCommandsScreen(private val parent: Screen?) : Screen(catalogText("Cu
         left = (width - panelWidth) / 2
         count = ((height - 180) / rowStep).coerceIn(1, 12)
         search = addRenderableWidget(SpotlightEditBox(font, left, 44, panelWidth, 20, catalogText("Search bundles")))
+        search.setMaxLength(128)
         search.value = query
         search.setResponder { query = it; selected = 0; offset = 0; refresh() }
         load()
@@ -74,7 +75,7 @@ class CustomCommandsScreen(private val parent: Screen?) : Screen(catalogText("Cu
             if (chosen()?.enabled == true) "Disable · $primaryModifierLabel+T" else "Enable · $primaryModifierLabel+T"
         )
         markSelected(rows, offset, selected)
-        search.message = catalogText("Search bundles. ${results.getOrNull(selected)?.name ?: "No matches"}. ${selected + 1} of ${results.size}. ${error.orEmpty()}")
+        search.message = catalogText("Search bundles. ${results.getOrNull(selected)?.name ?: "No matches"}. ${if (results.isEmpty()) 0 else selected + 1} of ${results.size}. ${error.orEmpty()}")
     }
 
     private fun chosen(): BundleInfo? =
@@ -149,10 +150,13 @@ class CustomCommandsScreen(private val parent: Screen?) : Screen(catalogText("Cu
         chosen()?.let { bundle ->
             val status = if (bundle.enabled) "Enabled" else "Disabled"
             graphics.themeText(font, catalogText("Target: ${bundle.name} · $status"), left, height - 128, SpotlightTheme.color(0xFF81B8FF))
-            val detail = bundle.commands.joinToString(", ") { it.name }.ifBlank { bundle.error ?: "No commands" }
-            graphics.themeText(font, catalogClip(font, detail, panelWidth), left, height - 112, SpotlightTheme.color(0xFF9DADC3))
+            val commands = bundle.commands.joinToString(", ") { it.name }.ifBlank { "No commands" }
+            val detail = if (bundle.error != null) "Error: ${bundle.error} · $commands" else commands
+            val detailColor = SpotlightTheme.color(if (bundle.error != null) 0xFFFFB4A9 else 0xFF9DADC3)
+            graphics.themeText(font, catalogClip(font, detail, panelWidth), left, height - 112, detailColor)
         }
         error?.let { graphics.themeText(font, catalogClip(font, it, panelWidth), left, height - 144, SpotlightTheme.color(0xFFFFB4A9)) }
+        catalogHints(graphics, font, width, height, "↑↓ Navigate · Enter Toggle · ${primaryModifierLabel}+R Reload · Esc Back")
         menuEnd(graphics)
     }
 }

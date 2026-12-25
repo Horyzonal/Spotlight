@@ -78,6 +78,7 @@ class SoundManagerScreen(private val parent: Screen?) : Screen(catalogText("Soun
     private var selectedSound: String? = null
     private var playing = emptyList<PlayingSound>()
     private var catalog = emptyList<String>()
+    private var displayedEntries = emptyList<Pair<String, String>>()
     private var ticks = 0
     private var status = ""
     private var volumeText = "1"
@@ -104,9 +105,10 @@ class SoundManagerScreen(private val parent: Screen?) : Screen(catalogText("Soun
         top = ((height - 430) / 2).coerceAtLeast(4)
         bottom = minOf(height - 4, top + 430)
         val half = panelWidth / 2
-        addRenderableWidget(catalogButton(if (manual) "Playing" else "[Playing]", left, top, half) { tab(false) })
-        addRenderableWidget(catalogButton(if (manual) "[Play sound]" else "Play sound", left + half, top, panelWidth - half) { tab(true) })
+        addRenderableWidget(catalogButton(if (manual) "Playing" else "• Playing", left, top, half) { tab(false) })
+        addRenderableWidget(catalogButton(if (manual) "• Play sound" else "Play sound", left + half, top, panelWidth - half) { tab(true) })
         search = addRenderableWidget(SpotlightEditBox(font, left, top + 24, panelWidth, 20, catalogText("Search sounds")))
+        search.setMaxLength(256)
         search.value = query
         search.setResponder { query = it; filter() }
         list = addRenderableWidget(SoundMenuList(minecraft, font, panelWidth, (bottom - top - 138).coerceAtLeast(1), top + 48) {
@@ -114,9 +116,11 @@ class SoundManagerScreen(private val parent: Screen?) : Screen(catalogText("Soun
         }.also { it.x = left })
         val fieldWidth = (panelWidth / 2 - 4).coerceAtLeast(1)
         volume = addRenderableWidget(SpotlightEditBox(font, left, bottom - 62, fieldWidth, 20, catalogText("Volume (0–1)")))
+        volume.setMaxLength(32)
         volume.value = volumeText
         volume.setResponder { volumeText = it }
         pitch = addRenderableWidget(SpotlightEditBox(font, left + half, bottom - 62, fieldWidth, 20, catalogText("Pitch (0.5–2)")))
+        pitch.setMaxLength(32)
         pitch.value = pitchText
         pitch.setResponder { pitchText = it }
         volume.isVisible = manual
@@ -140,6 +144,7 @@ class SoundManagerScreen(private val parent: Screen?) : Screen(catalogText("Soun
         manual = value
         query = if (manual) catalogQuery else playingQuery
         status = ""
+        displayedEntries = emptyList()
         rebuildWidgets()
     }
     private fun refresh() {
@@ -149,7 +154,11 @@ class SoundManagerScreen(private val parent: Screen?) : Screen(catalogText("Soun
     private fun filter() {
         if (!::list.isInitialized) return
         val entries = if (manual) catalog.map { it to it } else playing.map { it.id to soundRow(it) }
-        list.show(soundMatches(query, entries), if (manual) selectedSound else selectedToken)
+        val matches = soundMatches(query, entries)
+        if (matches != displayedEntries) {
+            displayedEntries = matches
+            list.show(matches, if (manual) selectedSound else selectedToken)
+        }
     }
     private fun act() {
         if (manual) {

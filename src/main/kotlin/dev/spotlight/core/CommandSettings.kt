@@ -16,17 +16,27 @@ import java.util.Locale
 class CommandSettings(private val path: Path) {
     private var aliasValues = linkedMapOf<String, String>()
     private var hotkeyValues = linkedMapOf<String, String>()
+    private var hotkeyOptionValues = linkedMapOf<String, HotkeySettings>()
     val aliases: Map<String, String> get() = aliasValues.toMap()
     val hotkeys: Map<String, String> get() = hotkeyValues.toMap()
     val hotkeysView: Map<String, String> get() = hotkeyValues
+    val hotkeySettingsView: Map<String, HotkeySettings> get() = hotkeyOptionValues
     var hotkeyRevision = 0; private set
 
     init {
-        CoreStorage.read(path, "spotlight.commands.1") { input ->
+        CoreStorage.readAny(path, setOf("spotlight.commands.1", "spotlight.commands.2")) { magic, input ->
+            val withOptions = magic == "spotlight.commands.2"
             repeat(CoreStorage.count(input, 1024)) {
                 val id = input.readUTF().also { CoreStorage.text(it, "Command ID", 128) }
                 val alias = normalizeAlias(input.readUTF())
                 val chord = normalizeChord(input.readUTF())
+                val options = if (withOptions) {
+                    HotkeySettings.fromEncoded(
+                        input.readUnsignedByte(),
+                        input.readUnsignedByte(),
+                        input.readUnsignedByte(),
+                    )
+                } else HotkeySettings.DEFAULT
                 require(id !in aliasValues && id !in hotkeyValues) { "Duplicate command ID: $id" }
                 require(alias.isNotEmpty() || chord.isNotEmpty()) { "Empty command binding" }
                 if (alias.isNotEmpty()) {
@@ -36,10 +46,13 @@ class CommandSettings(private val path: Path) {
                 if (chord.isNotEmpty()) {
                     require(chord !in hotkeyValues.values) { "Duplicate hotkey: $chord" }
                     hotkeyValues[id] = chord
+                    if (!options.isDefault) hotkeyOptionValues[id] = options
                 }
             }
         }
     }
+
+    fun hotkeySettings(commandId: String): HotkeySettings = hotkeyOptionValues[commandId] ?: HotkeySettings.DEFAULT
 
     fun setAlias(commandId: String, alias: String) {
         CoreStorage.text(commandId, "Command ID", 128)
@@ -47,18 +60,40 @@ class CommandSettings(private val path: Path) {
         require(aliasValues.none { it.key != commandId && it.value == normalized }) { "Alias already assigned: $normalized" }
         val next = LinkedHashMap(aliasValues)
         if (normalized.isEmpty()) next.remove(commandId) else next[commandId] = normalized
-        save(next, hotkeyValues)
+        save(next, hotkeyValues, hotkeyOptionValues)
         aliasValues = next
     }
 
     fun setHotkey(commandId: String, chord: String) {
+        setHotkey(commandId, chord, hotkeyOptionValues[commandId] ?: HotkeySettings.DEFAULT)
+    }
+
+    fun setHotkey(commandId: String, chord: String, options: HotkeySettings) {
         CoreStorage.text(commandId, "Command ID", 128)
         val normalized = normalizeChord(chord)
         require(hotkeyValues.none { it.key != commandId && it.value == normalized }) { "Hotkey already assigned: $normalized" }
-        val next = LinkedHashMap(hotkeyValues)
-        if (normalized.isEmpty()) next.remove(commandId) else next[commandId] = normalized
-        save(aliasValues, next)
-        hotkeyValues = next
+        val nextHotkeys = LinkedHashMap(hotkeyValues)
+        val nextOptions = LinkedHashMap(hotkeyOptionValues)
+        if (normalized.isEmpty()) {
+            nextHotkeys.remove(commandId)
+            nextOptions.remove(commandId)
+        } else {
+            nextHotkeys[commandId] = normalized
+            if (options.isDefault) nextOptions.remove(commandId) else nextOptions[commandId] = options
+        }
+        save(aliasValues, nextHotkeys, nextOptions)
+        hotkeyValues = nextHotkeys
+        hotkeyOptionValues = nextOptions
+        hotkeyRevision++
+    }
+
+    fun setHotkeySettings(commandId: String, options: HotkeySettings) {
+        CoreStorage.text(commandId, "Command ID", 128)
+        require(commandId in hotkeyValues) { "Assign a hotkey before changing its settings" }
+        val nextOptions = LinkedHashMap(hotkeyOptionValues)
+        if (options.isDefault) nextOptions.remove(commandId) else nextOptions[commandId] = options
+        save(aliasValues, hotkeyValues, nextOptions)
+        hotkeyOptionValues = nextOptions
         hotkeyRevision++
     }
 
@@ -67,15 +102,27 @@ class CommandSettings(private val path: Path) {
         it.value == text.trim().lowercase(Locale.ROOT)
     }?.key
 
-    private fun save(aliases: Map<String, String>, hotkeys: Map<String, String>) {
+    private fun save(
+        aliases: Map<String, String>,
+        hotkeys: Map<String, String>,
+        options: Map<String, HotkeySettings>,
+    ) {
         val ids = (aliases.keys + hotkeys.keys).sorted()
         require(ids.size <= 1024) { "Too many command bindings (maximum 1024)" }
-        CoreStorage.write(path, "spotlight.commands.1") { output ->
+        val hasCustomOptions = options.values.any { !it.isDefault }
+        val magic = if (hasCustomOptions) "spotlight.commands.2" else "spotlight.commands.1"
+        CoreStorage.write(path, magic) { output ->
             output.writeInt(ids.size)
             for (id in ids) {
                 output.writeUTF(id)
                 output.writeUTF(aliases[id].orEmpty())
                 output.writeUTF(hotkeys[id].orEmpty())
+                if (hasCustomOptions) {
+                    val opt = options[id] ?: HotkeySettings.DEFAULT
+                    output.writeByte(opt.context.ordinal)
+                    output.writeByte(opt.activateOn.ordinal)
+                    output.writeByte(opt.toFlags())
+                }
             }
         }
     }
@@ -135,15 +182,18 @@ internal object CoreStorage {
         require(it in 0..limit) { "Invalid record count (maximum $limit)" }
     }
 
-    fun read(path: Path, magic: String, read: (DataInputStream) -> Unit) {
+    fun read(path: Path, magic: String, read: (DataInputStream) -> Unit) =
+        readAny(path, setOf(magic)) { _, input -> read(input) }
 
+    fun readAny(path: Path, magics: Set<String>, read: (String, DataInputStream) -> Unit) {
         val bytes = try {
             Files.newInputStream(path).use { it.readNBytes(MAX_BYTES + 1) }
         } catch (_: java.nio.file.NoSuchFileException) { return }
         require(bytes.size <= MAX_BYTES) { "Store exceeds $MAX_BYTES bytes" }
         DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-            require(input.readUTF() == magic) { "Unknown store format" }
-            read(input)
+            val magic = input.readUTF()
+            require(magic in magics) { "Unknown store format" }
+            read(magic, input)
             require(input.read() == -1) { "Unexpected trailing store data" }
         }
     }

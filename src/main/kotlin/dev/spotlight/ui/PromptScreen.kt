@@ -63,8 +63,11 @@ internal class PromptScreen(
     override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xEE101722))
         menuBegin(graphics)
+        val w = minOf(SpotlightTheme.metric("promptWidth", 440, 160, 4096), (width - 20).coerceAtLeast(1))
+        val x = (width - w) / 2
+        val messageColor = SpotlightTheme.color(if (error == null) 0xFF9DADC3 else 0xFFFFB4A9)
         graphics.themeText(font, catalogText(title), maxOf(10, (width - font.width(catalogText(title))) / 2), height / 2 - 48, SpotlightTheme.color(0xFFF2F5FC))
-        graphics.themeText(font, catalogClip(font, error ?: hint, (width - 20).coerceAtLeast(0)), 10, height / 2 + 54, SpotlightTheme.color(0xFFFFB4A9))
+        graphics.themeText(font, catalogClip(font, error ?: hint, w), x, height / 2 + 54, messageColor)
         super.extractRenderState(graphics)
         catalogHints(graphics, font, width, height, "${primaryModifierLabel}+Enter Save · Tab Next · Esc Back")
         menuEnd(graphics)

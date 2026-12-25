@@ -35,18 +35,19 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
         left = (width - panelWidth) / 2
         count = ((height - 192) / 26).coerceIn(1, 14)
         search = addRenderableWidget(SpotlightEditBox(font, left, 30, panelWidth, 20, catalogText("Search themes")))
+        search.setMaxLength(128)
         search.value = query
         search.setResponder { query = it; offset = 0; refresh() }
         try {
             entries = SpotlightTheme.library().list().sortedBy { if (it.id == "default") 0 else if (it.id == "current") 1 else if (it.builtin) 2 else 3 }
         } catch (failure: Exception) { entries = emptyList(); error(failure) }
         val cell = ((panelWidth - 20) / 6).coerceAtLeast(1)
-        apply = addRenderableWidget(macroButton("Apply · Enter", left, height - 48, cell) { applySelected() })
-        edit = addRenderableWidget(macroButton("Edit · $primaryModifierLabel+E", left + cell + 4, height - 48, cell) { editSelected() })
-        addRenderableWidget(macroButton("New · $primaryModifierLabel+N", left + (cell + 4) * 2, height - 48, cell) { minecraft.gui.setScreen(ThemeEditorScreen(this)) })
-        addRenderableWidget(macroButton("Import · $primaryModifierLabel+I", left + (cell + 4) * 3, height - 48, cell) { openImport() })
+        apply = addRenderableWidget(macroButton("Apply", left, height - 48, cell) { applySelected() })
+        edit = addRenderableWidget(macroButton("Edit", left + cell + 4, height - 48, cell) { editSelected() })
+        addRenderableWidget(macroButton("New", left + (cell + 4) * 2, height - 48, cell) { minecraft.gui.setScreen(ThemeEditorScreen(this)) })
+        addRenderableWidget(macroButton("Import", left + (cell + 4) * 3, height - 48, cell) { openImport() })
         remove = addRenderableWidget(macroButton("Remove", left + (cell + 4) * 4, height - 48, cell) { removeSelected() })
-        addRenderableWidget(macroButton("Back · Esc", left + (cell + 4) * 5, height - 48, cell) { onClose() })
+        addRenderableWidget(macroButton("Back", left + (cell + 4) * 5, height - 48, cell) { onClose() })
         refresh()
         setInitialFocus(search)
     }
@@ -163,6 +164,7 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
                 left + 14, previewY + 9, entry.config.color(ThemeColor.TEXT.defaultArgb), entry.config.textShadow())
         }
         graphics.themeText(font, catalogClip(font, if (results.isEmpty() && !failed) "No matching themes" else notice, panelWidth), left, height - 65, SpotlightTheme.color(if (failed) 0xFFFFB4A9 else 0xFF9DADC3))
+        catalogHints(graphics, font, width, height, "↑↓ Select · Enter Apply · ${primaryModifierLabel}+E Edit · ${primaryModifierLabel}+N New · ${primaryModifierLabel}+I Import · Esc Back")
         menuEnd(graphics)
     }
 }

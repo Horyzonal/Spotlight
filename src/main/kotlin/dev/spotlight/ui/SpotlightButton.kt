@@ -30,7 +30,14 @@ class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component,
         if (selected) graphics.fill(this.x, this.y + dy, this.x + 2, bottom + dy, fade(SpotlightTheme.color(0xFF81B8FF)))
         val font = Minecraft.getInstance().font
         graphics.enableScissor(this.x, this.y + dy, right, bottom + dy)
-        graphics.themeText(font, message, this.x + (this.width - font.width(message)) / 2,
+        val maxTextWidth = (this.width - 8).coerceAtLeast(0)
+        val label = if (font.width(message) <= maxTextWidth) message else {
+            val raw = message.string
+            val clipped = if (maxTextWidth <= font.width("…")) "" else
+                font.plainSubstrByWidth(raw, (maxTextWidth - font.width("…")).coerceAtLeast(0)) + "…"
+            catalogText(clipped)
+        }
+        graphics.themeText(font, label, this.x + (this.width - font.width(label)) / 2,
             this.y + dy + (this.height - font.lineHeight) / 2,
             fade(if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF91A0B5)))
         graphics.disableScissor()

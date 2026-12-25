@@ -22,8 +22,9 @@ internal class LocationEditScreen(private val parent: Screen?, private val locat
 
     override fun init() {
         fields.clear()
-        val w = minOf(SpotlightTheme.metric("locationWidth", 360, 160, 4096), (width - 70).coerceAtLeast(1))
-        val x = (width - w) / 2
+        val labelReserve = minOf(62, (width / 4).coerceAtLeast(0))
+        val w = minOf(SpotlightTheme.metric("locationWidth", 360, 160, 4096), (width - labelReserve - 16).coerceAtLeast(1))
+        val x = maxOf(labelReserve + 8, (width - w) / 2)
         val step = ((height - 80) / 5).coerceIn(20, 28)
         val y = maxOf(16, (height - (step * 5 + 60)) / 2)
         labels.forEachIndexed { index, label ->
@@ -66,8 +67,13 @@ internal class LocationEditScreen(private val parent: Screen?, private val locat
     override fun extractRenderState(graphics: GuiGraphicsExtractor) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xEE101722))
         menuBegin(graphics)
-        fields.forEachIndexed { index, field -> graphics.themeText(font, catalogText(labels[index]), maxOf(2, field.x - 60), field.y + 6, SpotlightTheme.color(0xFFF2F5FC)) }
-        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, height - 44, SpotlightTheme.color(0xFFFFB4A9)) }
+        fields.forEachIndexed { index, field ->
+            val maxLabel = (field.x - 10).coerceAtLeast(0)
+            val labelText = catalogClip(font, labels[index], maxLabel)
+            graphics.themeText(font, labelText, maxOf(4, field.x - 60), field.y + 6, SpotlightTheme.color(0xFFF2F5FC))
+        }
+        val errorY = (fields.lastOrNull()?.bottom ?: height / 2) + 28
+        error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, minOf(height - 24, errorY), SpotlightTheme.color(0xFFFFB4A9)) }
         super.extractRenderState(graphics)
         catalogHints(graphics, font, width, height, "${primaryModifierLabel}+Enter Save · Tab Next · Esc / ${primaryModifierLabel}+W Cancel")
         menuEnd(graphics)
