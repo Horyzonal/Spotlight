@@ -263,7 +263,7 @@ class MacroEditorScreen(private val parent: Screen?, private val macro: Macro? =
                 updateCompletionRows()
                 return true
             }
-            if (event.modifiers() == 0) {
+            if (HotkeyCapture.hasNoModifiers(event.modifiers())) {
                 if (event.key() == InputConstants.KEY_TAB) {
                     if (listOpen) acceptCompletion(selected)
                     else { listOpen = true; updateCompletionRows(); scheduleNarration() }

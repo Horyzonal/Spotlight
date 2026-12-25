@@ -58,11 +58,11 @@ internal class ScreenEntrance {
 }
 
 internal class CurtainEntrance(
-    private val dropMs: Float = 500f,
-    private val wireMs: Float = 600f,
-    private val staggerDelayMs: Float = 250f,
-    private val rowRiseMs: Float = 220f,
-    private val rowGapMs: Float = 50f,
+    private val dropMs: Float = 140f,
+    private val wireMs: Float = 200f,
+    private val staggerDelayMs: Float = 0f,
+    private val rowRiseMs: Float = 120f,
+    private val rowGapMs: Float = 16f,
 ) {
     private val startMs = System.currentTimeMillis()
     var curtain = 0f; private set

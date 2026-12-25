@@ -100,6 +100,15 @@ internal class CommandMenuScreen(
         return super.keyPressed(event)
     }
 
+    override fun mouseClicked(event: net.minecraft.client.input.MouseButtonEvent, doubleClick: Boolean): Boolean {
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT &&
+            (event.x() < left || event.x() >= left + menuWidth || event.y() < top || event.y() >= top + menuHeight)) {
+            onClose()
+            return true
+        }
+        return super.mouseClicked(event, doubleClick)
+    }
+
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean {
         if (vertical != 0.0) moveSelection(if (vertical > 0) -1 else 1)
         return true
@@ -120,7 +129,7 @@ internal class CommandMenuScreen(
                 SpotlightTheme.color(0xFF9DADC3))
         }
         super.extractRenderState(graphics)
-        graphics.themeText(font, "↑↓ / Tab Navigate · Enter Run · Esc Back", left + 5, top + menuHeight - 12, SpotlightTheme.color(0xFF9DADC3))
+        graphics.themeText(font, catalogClip(font, "↑↓ / Tab Navigate · Enter Run · Esc Back", (menuWidth - 10).coerceAtLeast(0)), left + 5, top + menuHeight - 12, SpotlightTheme.color(0xFF9DADC3))
         graphics.disableScissor()
         menuEnd(graphics)
     }

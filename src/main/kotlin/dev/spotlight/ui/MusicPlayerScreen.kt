@@ -26,6 +26,7 @@ class MusicPlayerScreen(private val parent: Screen?) : Screen(catalogText("Music
     private var current = ""
     private var playingId: String? = null
     private var filteredIds = emptyList<String>()
+    private var displayedEntries = emptyList<Pair<String, String>>()
     private var status = ""
     private var ticks = 0
     private lateinit var search: EditBox
@@ -49,6 +50,7 @@ class MusicPlayerScreen(private val parent: Screen?) : Screen(catalogText("Music
         val top = ((height - 430) / 2).coerceAtLeast(4)
         bottom = minOf(height - 4, top + 430)
         search = addRenderableWidget(SpotlightEditBox(font, left, top + 14, panelWidth, 20, catalogText("Search titles, artists or file IDs")))
+        search.setMaxLength(256)
         search.value = query
         search.setResponder { query = it; filter() }
         list = addRenderableWidget(SoundMenuList(minecraft, font, panelWidth, (bottom - top - 168).coerceAtLeast(1), top + 38) {
@@ -72,7 +74,10 @@ class MusicPlayerScreen(private val parent: Screen?) : Screen(catalogText("Music
     private fun filter() {
         val matches = soundMatches(query, music.map { it.id to "${it.label} · ${it.id}" })
         filteredIds = matches.map { it.first }
-        if (::list.isInitialized) list.show(matches, selectedId)
+        if (::list.isInitialized && matches != displayedEntries) {
+            displayedEntries = matches
+            list.show(matches, selectedId)
+        }
     }
     private fun refresh() {
         runCatching { CurrentMusic.snapshot() }.fold({ song ->
@@ -132,7 +137,7 @@ class MusicPlayerScreen(private val parent: Screen?) : Screen(catalogText("Music
             if (event.key() == InputConstants.KEY_RIGHT) { skip(1); return true }
         }
         if (primaryModifier(event) && !event.hasAltDown() && event.key() == InputConstants.KEY_S) { stop(); return true }
-        if (!search.isFocused && primaryModifier(event) && !event.hasAltDown()) {
+        if (primaryModifier(event) && !event.hasAltDown()) {
             if (event.key() == InputConstants.KEY_E) { toggleEndless(); return true }
             if (event.key() == InputConstants.KEY_P) { togglePause(); return true }
         }

@@ -38,6 +38,7 @@ class MacroListScreen(private val parent: SpotlightScreen) : Screen(catalogText(
             addRenderableWidget(macroButton("$label · ${primaryModifierLabel}+${index + 1}", left + index * (tabWidth + 4), 16, tabWidth) { tab(index) })
         }
         search = addRenderableWidget(SpotlightEditBox(font, left, 44, panelWidth, 20, catalogText("Search macros")))
+        search.setMaxLength(256)
         search.value = query
         search.setResponder { query = it; selected = 0; offset = 0; refresh() }
         try { macros = MacroRuntime.store().list() }
@@ -65,7 +66,7 @@ class MacroListScreen(private val parent: SpotlightScreen) : Screen(catalogText(
             })
         }
         markSelected(rows, offset, selected)
-        search.message = catalogText("Search macros. ${results.getOrNull(selected)?.name ?: "No matches"}. ${selected + 1} of ${results.size}. ${error.orEmpty()}")
+        search.message = catalogText("Search macros. ${results.getOrNull(selected)?.name ?: "No matches"}. ${if (results.isEmpty()) 0 else selected + 1} of ${results.size}. ${error.orEmpty()}")
     }
 
     private fun chosen(): Macro? = results.getOrNull(rows.indexOfFirst { it.isFocused }.takeIf { it >= 0 }?.plus(offset) ?: selected)
@@ -119,6 +120,7 @@ class MacroListScreen(private val parent: SpotlightScreen) : Screen(catalogText(
         super.extractRenderState(graphics)
         if (results.isEmpty()) graphics.themeText(font, catalogText("No macros. ${primaryModifierLabel}+N creates one."), left, 76, SpotlightTheme.color(0xFF9DADC3))
         error?.let { graphics.themeText(font, catalogClip(font, it, panelWidth), left, height - 110, SpotlightTheme.color(0xFFFFB4A9)) }
+        catalogHints(graphics, font, width, height, "↑↓ Navigate · Enter Run · Click Edit · ${primaryModifierLabel}+N New · Esc Back")
         menuEnd(graphics)
 
     }

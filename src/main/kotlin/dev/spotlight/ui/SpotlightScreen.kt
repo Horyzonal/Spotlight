@@ -686,7 +686,7 @@ class SpotlightScreen(
                     val rowA = entrance.rowAlpha(index / columns)
                     val rowDy = entrance.rowOffset(index / columns).toInt()
                     val bg = when {
-                        isHighlighted -> Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF2B3F59), Anim.easeOutCubic(if (isHighlighted) 1f else 0f))
+                        isHighlighted -> SpotlightTheme.color(0xFF2B3F59)
                         chosen -> Anim.lerpColor(SpotlightTheme.color(0xFF161D29), SpotlightTheme.color(0xFF22334B), Anim.easeOutCubic(1f))
                         else -> SpotlightTheme.color(0xFF161D29)
                     }
@@ -941,8 +941,13 @@ class SpotlightScreen(
         val settings = Spotlight.settings()
         val current = (if (hotkey) settings.hotkeys else settings.aliases)[cmd.id].orEmpty()
         if (hotkey) {
-            minecraft.gui.setScreen(HotkeyCaptureScreen(this, "Hotkey: ${cmd.title}", current) { value ->
-                settings.setHotkey(cmd.id, value)
+            minecraft.gui.setScreen(HotkeyCaptureScreen(
+                parent = this,
+                title = "Hotkey: ${cmd.title}",
+                current = current,
+                initialSettings = settings.hotkeySettings(cmd.id),
+            ) { value, options ->
+                settings.setHotkey(cmd.id, value, options)
             })
             return@attempt
         }
@@ -1191,7 +1196,9 @@ class SpotlightScreen(
         }
         when {
             columns == 3 && !primaryModifier(event) && !event.hasAltDown() &&
-                (event.isUp || event.isDown || event.key() == InputConstants.KEY_LEFT || event.key() == InputConstants.KEY_RIGHT) &&
+                (event.isUp || event.isDown ||
+                    ((event.key() == InputConstants.KEY_LEFT || event.key() == InputConstants.KEY_RIGHT) &&
+                        (rows.any { it.isFocused } || input.value.isEmpty()))) &&
                 (input.isFocused || rows.any { it.isFocused }) -> {
                 if (results.isNotEmpty()) {
                     val step = when {
@@ -1316,15 +1323,15 @@ class SpotlightScreen(
 
     private fun renderClocks(graphics: GuiGraphicsExtractor, rightX: Int, y: Int, contentA: Float) {
         val (mc, real) = clockTexts()
-        val x = clockBox(graphics, "IRL", real, rightX, y, contentA, 0xFF7CFC9A.toInt())
-        clockBox(graphics, "MC", mc, x - 4, y, contentA, 0xFF81B8FF.toInt())
+        val x = clockBox(graphics, "IRL", real, rightX, y, contentA, SpotlightTheme.color(0xFF81B8FF))
+        clockBox(graphics, "MC", mc, x - 4, y, contentA, SpotlightTheme.color(0xFFF2F5FC))
     }
 
     private fun clockBox(graphics: GuiGraphicsExtractor, label: String, time: String, rightX: Int, y: Int, contentA: Float, digit: Int): Int {
         val labelW = font.width(label)
         val w = labelW + 4 + font.width(time) + 12
         val x = rightX - w
-        graphics.fill(x, y, rightX, y + 18, Anim.lerpColor(SpotlightTheme.color(0xF20B1220) and 0x00FFFFFF, SpotlightTheme.color(0xF20B1220), contentA))
+        graphics.fill(x, y, rightX, y + 18, Anim.lerpColor(SpotlightTheme.color(0xFF161D29) and 0x00FFFFFF, SpotlightTheme.color(0xFF161D29), contentA))
         graphics.outline(x, y, w, 18, Anim.lerpColor(SpotlightTheme.color(0xFF415877) and 0x00FFFFFF, SpotlightTheme.color(0xFF415877), contentA))
         graphics.themeText(font, label, x + 6, y + 5, Anim.lerpColor(SpotlightTheme.color(0xFF9DADC3) and 0x00FFFFFF, SpotlightTheme.color(0xFF9DADC3), contentA))
         graphics.themeText(font, time, x + 6 + labelW + 4, y + 5, Anim.lerpColor(digit and 0x00FFFFFF, digit, contentA))

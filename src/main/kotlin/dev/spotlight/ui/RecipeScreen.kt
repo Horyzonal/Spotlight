@@ -56,17 +56,18 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
         val left = (width - panelWidth) / 2
         footerY = (height - margin - 20).coerceAtLeast(0)
         search = addRenderableWidget(SpotlightEditBox(font, left, margin, panelWidth, minOf(20, height.coerceAtLeast(1)), catalogText("Search recipe names or IDs")))
+        search.setMaxLength(256)
         search.value = query
         search.setResponder { query = it; filter() }
         val stations = listOf(null) + RecipeStation.entries
         val stationWidth = (panelWidth / stations.size).coerceAtLeast(1)
         stations.forEachIndexed { index, value ->
-            addRenderableWidget(catalogButton("${if (station == value) "> " else ""}${value?.label ?: "All"}", left + index * stationWidth, margin + 24, stationWidth) {
+            addRenderableWidget(catalogButton("${if (station == value) "• " else ""}${value?.label ?: "All"}", left + index * stationWidth, margin + 24, stationWidth) {
                 station = value; rebuildWidgets(); filter()
             })
         }
         val tabWidth = (panelWidth / 2).coerceAtLeast(1)
-        addRenderableWidget(catalogButton("Loom / banner tool (not recipes)", left, margin + 46, tabWidth) {
+        addRenderableWidget(catalogButton("Banner editor", left, margin + 46, tabWidth) {
             minecraft.gui.setScreen(BannerEditorScreen(this))
         })
         addRenderableWidget(catalogButton("Enchantment compatibility", left + tabWidth, margin + 46, tabWidth) {

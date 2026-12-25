@@ -34,7 +34,9 @@ class SpotlightClient : ClientModInitializer {
                     openKeyMapping?.matches(event) == true) {
                     Spotlight.open(openedByKey = true)
                     false
-                } else true
+                } else {
+                    CommandHotkeys.onScreenKeyPress(event)
+                }
             }
         }
 

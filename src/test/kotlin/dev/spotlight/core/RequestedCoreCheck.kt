@@ -21,6 +21,7 @@ object RequestedCoreCheck {
         val directory = Files.createTempDirectory("spotlight-core-check-")
         try {
             settings(directory)
+            hotkeySettingsAndMatcher(directory)
             spotlightSettings(directory)
             hotkeyCapture()
             animations()
@@ -34,20 +35,127 @@ object RequestedCoreCheck {
         println("RequestedCoreCheck passed: calculator, settings, hotkey capture, animations, locations, reconciliation")
     }
 
+    private fun hotkeySettingsAndMatcher(directory: Path) {
+        // 1. HotkeySettings encoding/decoding round-trip and strict validation
+        val custom = HotkeySettings(
+            context = HotkeyContext.ANY,
+            activateOn = HotkeyAction.BOTH,
+            allowExtraKeys = false,
+            orderSensitive = true,
+            exclusive = true,
+            cancel = true,
+        )
+        check(HotkeySettings.fromEncoded(custom.context.ordinal, custom.activateOn.ordinal, custom.toFlags()) == custom)
+        check(HotkeySettings.DEFAULT.isDefault && !custom.isDefault)
+        rejects { HotkeySettings.fromEncoded(99, 0, 0) }
+        rejects { HotkeySettings.fromEncoded(0, 99, 0) }
+        rejects { HotkeySettings.fromEncoded(0, 0, 16) }
+
+        // 2. CommandSettings backwards-compatible persistence (v1 default / v2 with custom options)
+        val v1Path = directory.resolve("commands-v1.bin")
+        val s1 = CommandSettings(v1Path)
+        s1.setHotkey("cmd:a", "CTRL+K")
+        java.io.DataInputStream(java.io.ByteArrayInputStream(Files.readAllBytes(v1Path))).use {
+            check(it.readUTF() == "spotlight.commands.1") { "Default settings should keep v1 format" }
+        }
+        val v2Path = directory.resolve("commands-v2.bin")
+        val s2 = CommandSettings(v2Path)
+        s2.setHotkey("cmd:a", "CTRL+K", custom)
+        s2.setHotkey("cmd:b", "F6")
+        java.io.DataInputStream(java.io.ByteArrayInputStream(Files.readAllBytes(v2Path))).use {
+            check(it.readUTF() == "spotlight.commands.2") { "Custom settings should use v2 format" }
+        }
+        val reloaded = CommandSettings(v2Path)
+        check(reloaded.hotkeys == mapOf("cmd:a" to "CTRL+K", "cmd:b" to "F6"))
+        check(reloaded.hotkeySettings("cmd:a") == custom)
+        check(reloaded.hotkeySettings("cmd:b") == HotkeySettings.DEFAULT)
+        // Rebinding preserves options; clearing removes them
+        reloaded.setHotkey("cmd:a", "CTRL+J")
+        check(reloaded.hotkeySettings("cmd:a") == custom)
+        reloaded.setHotkey("cmd:a", "")
+        check(reloaded.hotkeySettings("cmd:a") == HotkeySettings.DEFAULT)
+        check(CommandSettings(v2Path).hotkeySettings("cmd:a") == HotkeySettings.DEFAULT)
+        rejects { reloaded.setHotkeySettings("cmd:missing", custom) }
+
+        // 3. HotkeyMatcher: allowExtraKeys (e.g., walking with W while triggering CTRL+K)
+        val walkFriendly = HotkeyMatcher.Binding("walk", listOf("CTRL", "K"), HotkeySettings(allowExtraKeys = true))
+        val strict = HotkeyMatcher.Binding("strict", listOf("CTRL", "K"), HotkeySettings(allowExtraKeys = false))
+        check(HotkeyMatcher.isSatisfied(walkFriendly, setOf("CTRL", "K", "W"), listOf("W", "CTRL", "K")))
+        check(!HotkeyMatcher.isSatisfied(strict, setOf("CTRL", "K", "W"), listOf("W", "CTRL", "K")))
+        check(HotkeyMatcher.isSatisfied(strict, setOf("CTRL", "K"), listOf("CTRL", "K")))
+
+        // 4. HotkeyMatcher: orderSensitive
+        val ordered = HotkeyMatcher.Binding("ord", listOf("CTRL", "SHIFT", "G"), HotkeySettings(orderSensitive = true))
+        check(HotkeyMatcher.isSatisfied(ordered, setOf("CTRL", "SHIFT", "G"), listOf("CTRL", "SHIFT", "G")))
+        check(!HotkeyMatcher.isSatisfied(ordered, setOf("CTRL", "SHIFT", "G"), listOf("G", "CTRL", "SHIFT")))
+        check(!HotkeyMatcher.isSatisfied(ordered, setOf("CTRL", "SHIFT", "G"), listOf("SHIFT", "CTRL", "G")))
+
+        // 5. HotkeyMatcher: context & activateOn (PRESS / RELEASE / BOTH)
+        val releaseGui = HotkeyMatcher.Binding(
+            "rel",
+            listOf("CTRL", "M"),
+            HotkeySettings(context = HotkeyContext.GUI, activateOn = HotkeyAction.RELEASE, cancel = true),
+        )
+        val (t1, m1) = HotkeyMatcher.evaluate(listOf(releaseGui), setOf("CTRL", "M"), listOf("CTRL", "M"), emptySet(), inGui = true, contextAllowed = true)
+        check(t1.isEmpty() && m1 == setOf("rel"))
+        val (t2, m2) = HotkeyMatcher.evaluate(listOf(releaseGui), emptySet(), emptyList(), m1, inGui = true, contextAllowed = true)
+        check(t2 == listOf(HotkeyMatcher.Trigger("rel", cancel = true)) && m2.isEmpty())
+        val (tWrongCtx, _) = HotkeyMatcher.evaluate(listOf(releaseGui), emptySet(), emptyList(), m1, inGui = false, contextAllowed = true)
+        check(tWrongCtx.isEmpty())
+
+        val both = HotkeyMatcher.Binding("both", listOf("F7"), HotkeySettings(activateOn = HotkeyAction.BOTH))
+        val (bp, bm) = HotkeyMatcher.evaluate(listOf(both), setOf("F7"), listOf("F7"), emptySet(), inGui = false, contextAllowed = true)
+        val (br, bm2) = HotkeyMatcher.evaluate(listOf(both), emptySet(), emptyList(), bm, inGui = false, contextAllowed = true)
+        check(bp.single().id == "both" && br.single().id == "both" && bm2.isEmpty())
+
+        // 6. HotkeyMatcher: exclusive suppresses subset/non-exclusive bindings on same tick
+        val base = HotkeyMatcher.Binding("base", listOf("K"), HotkeySettings(allowExtraKeys = true, exclusive = false))
+        val combo = HotkeyMatcher.Binding("combo", listOf("CTRL", "K"), HotkeySettings(exclusive = true, cancel = true))
+        val (exTriggers, _) = HotkeyMatcher.evaluate(
+            listOf(base, combo), setOf("CTRL", "K"), listOf("CTRL", "K"), emptySet(), inGui = false, contextAllowed = true,
+        )
+        check(exTriggers == listOf(HotkeyMatcher.Trigger("combo", cancel = true)))
+    }
+
     private fun hotkeyCapture() {
         val codes = dev.spotlight.ui.HotkeyCapture.codes
         fun chord(code: Int, bits: Int, mac: Boolean = false) = dev.spotlight.ui.HotkeyCapture.chord(code, bits, mac)
-        check(chord(codes.getValue("G"), 2) == "CTRL+G")
-        check(chord(codes.getValue("G"), 1 or 2) == "CTRL+SHIFT+G")
-        check(chord(codes.getValue("G"), 8, mac = true) == "CTRL+G")
-        check(chord(codes.getValue("G"), 8, mac = false) == "SUPER+G")
+        val lShift = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_LSHIFT
+        val rShift = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_RSHIFT
+        val lCtrl = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_LCTRL
+        val rCtrl = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_RCTRL
+        val lAlt = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_LALT
+        val rAlt = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_RALT
+        val lGui = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_LGUI
+        val rGui = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_RGUI
+        val numLock = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_NUM
+        val capsLock = org.lwjgl.sdl.SDLKeycode.SDL_KMOD_CAPS
+        check(chord(codes.getValue("G"), lCtrl) == "CTRL+G")
+        check(chord(codes.getValue("G"), rCtrl or numLock) == "CTRL+G")
+        check(chord(codes.getValue("G"), rShift) == "SHIFT+G")
+        check(chord(codes.getValue("G"), lShift or lCtrl) == "CTRL+SHIFT+G")
+        check(chord(codes.getValue("G"), lAlt) == "ALT+G")
+        check(chord(codes.getValue("G"), rAlt) == "ALT+G")
+        check(chord(codes.getValue("G"), lGui, mac = true) == "CTRL+G")
+        check(chord(codes.getValue("G"), rGui, mac = true) == "CTRL+G")
+        check(chord(codes.getValue("G"), lGui, mac = false) == "SUPER+G")
+        check(chord(codes.getValue("G"), rGui, mac = false) == "SUPER+G")
         check(chord(codes.getValue("F5"), 0) == "F5")
+        check(chord(codes.getValue("F5"), numLock or capsLock) == "F5")
+        check(dev.spotlight.ui.HotkeyCapture.hasNoModifiers(0))
+        check(dev.spotlight.ui.HotkeyCapture.hasNoModifiers(numLock or capsLock))
+        check(!dev.spotlight.ui.HotkeyCapture.hasNoModifiers(lCtrl))
+        check(!dev.spotlight.ui.HotkeyCapture.hasNoModifiers(rShift))
+        check(dev.spotlight.ui.HotkeyCapture.modifierBit(codes.getValue("LCONTROL")) == lCtrl)
+        check(dev.spotlight.ui.HotkeyCapture.modifierBit(codes.getValue("RSHIFT")) == rShift)
+        check(dev.spotlight.ui.HotkeyCapture.modifierBit(codes.getValue("LALT")) == lAlt)
+        check(dev.spotlight.ui.HotkeyCapture.modifierBit(codes.getValue("RGUI")) == rGui)
         check(chord(codes.getValue("RETURN"), 0) == "ENTER")
         check(chord(codes.getValue("NUMPAD5"), 0) == "KP_5")
         check(chord(-999, 0) == null)
         check(dev.spotlight.ui.HotkeyCapture.modifierCodes.contains(codes.getValue("LSHIFT")))
         check(!dev.spotlight.ui.HotkeyCapture.modifierCodes.contains(codes.getValue("G")))
-        for (chord in listOf("CTRL+G", "CTRL+SHIFT+G", "SUPER+G", "F5", "ENTER", "KP_5")) {
+        for (chord in listOf("CTRL+G", "CTRL+SHIFT+G", "ALT+G", "SHIFT+G", "SUPER+G", "F5", "ENTER", "KP_5")) {
             check(runCatching { CommandSettings.normalizeChord(chord) }.isSuccess) { "Capture chord rejected: $chord" }
         }
     }

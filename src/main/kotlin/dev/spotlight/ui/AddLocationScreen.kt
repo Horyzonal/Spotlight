@@ -50,7 +50,7 @@ internal class AddLocationScreen(private val parent: Screen?) : Screen(catalogTe
             onClose()
             return true
         }
-        if (focused !is EditBox && event.modifiers() == 0) {
+        if (focused !is EditBox && HotkeyCapture.hasNoModifiers(event.modifiers())) {
             when {
                 event.isConfirmation -> { choose { prefill() }; return true }
                 event.key() == InputConstants.KEY_L -> { choose { LocationActions.lookedAt() }; return true }
