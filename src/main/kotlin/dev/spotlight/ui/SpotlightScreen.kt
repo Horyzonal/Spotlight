@@ -39,35 +39,13 @@ import net.minecraft.network.chat.Component
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import net.minecraft.world.item.BannerItem
-import net.minecraft.core.registries.BuiltInRegistries
+
 import net.minecraft.world.phys.HitResult
 import dev.spotlight.platform.BackgroundTasks
 import net.minecraft.core.component.DataComponents
 import com.mojang.blaze3d.platform.InputConstants
 import kotlin.math.sin
 
-internal fun blockToolFor(requiresCorrectTool: Boolean, pickaxe: Boolean, axe: Boolean, shovel: Boolean, hoe: Boolean): String? {
-    if (!requiresCorrectTool && !(pickaxe || axe || shovel || hoe)) return null
-    val tool = when {
-        pickaxe -> Items.COPPER_PICKAXE
-        axe -> Items.COPPER_AXE
-        shovel -> Items.COPPER_SHOVEL
-        hoe -> Items.COPPER_HOE
-        requiresCorrectTool -> Items.COPPER_PICKAXE
-        else -> return null
-    }
-    return BuiltInRegistries.ITEM.getKey(tool).toString()
-}
-
-internal fun requiredBlockToolId(blockId: String?): String? = try {
-    val id = Identifier.tryParse(blockId ?: return null) ?: return null
-    val state = BuiltInRegistries.BLOCK.getOptional(id).orElse(null)?.defaultBlockState() ?: return null
-    blockToolFor(state.requiresCorrectToolForDrops() || state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE) ||
-        state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_AXE) || state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_SHOVEL) ||
-        state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_HOE), state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE),
-        state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_AXE), state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_SHOVEL),
-        state.`is`(net.minecraft.tags.BlockTags.MINEABLE_WITH_HOE))
-} catch (_: Exception) { null }
 
 internal class PaletteCandidates {
     private var commands: List<SpotlightCommand>? = null
@@ -660,7 +638,12 @@ class SpotlightScreen(
             val suggestion = suggestions[entry.id]
             val itemId = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
                 else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null
-            val toolItemId = if (flow.state.stage == PaletteStage.BLOCK && entry.id.startsWith("block:")) requiredBlockToolId(entry.itemId) else null
+            val blockIcon = when {
+                suggestion?.kind == SelectionKind.BLOCKS -> BlockIcon(suggestion.iconId ?: suggestion.value)
+                entry.id.startsWith("block:") -> BlockIcon(entry.itemId ?: entry.id.removePrefix("block:"))
+                itemId != null -> itemBlockIcon(itemStack(entry))
+                else -> null
+            }
             val entityIcon: LivingEntity? = if (entry.id.startsWith("entity:")) {
                 val key = entry.itemId
                 if (key?.startsWith("uuid:") == true) {
@@ -704,13 +687,8 @@ class SpotlightScreen(
                     pose.scale(rowA, rowA)
                     pose.translate(-(iconX + 8f), -(iconY + 8f))
                     val hasIcon = suggestion?.let { renderSuggestionIcon(graphics, it, iconX, iconY) } == true
-                    if (toolItemId != null) {
-                        try {
-                            val stack = stacks.getOrPut(toolItemId) { Spotlight.stack(toolItemId) }
-                            graphics.item(stack, iconX, iconY)
-                        } catch (failure: Exception) { error = "Cannot render tool icon: ${failure.message ?: failure.javaClass.simpleName}" }
-                    }
-                    if (itemId != null) {
+                    blockIcon?.render(graphics, iconX, iconY)
+                    if (itemId != null && blockIcon == null) {
                         try {
                             val stack = stacks.getOrPut(itemId) { Spotlight.stack(itemId) }
                             graphics.item(stack, iconX, iconY)
@@ -720,7 +698,7 @@ class SpotlightScreen(
                     }
                     if (entityIcon != null && entityIcon.isAlive) EntityIcons.render(graphics, entityIcon, iconX, iconY, 16)
                     pose.popMatrix()
-                    val wide = itemId != null || toolItemId != null || hasIcon || entityIcon != null
+                    val wide = itemId != null || blockIcon?.visible == true || hasIcon || entityIcon != null
                     val textX = x + if (wide) 28 else 8
                     val titleColor = if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF999FA9)
                     if (columns == 3) {
