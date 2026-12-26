@@ -10,14 +10,60 @@ import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
+import net.minecraft.core.component.DataComponents
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
+import net.minecraft.tags.BlockTags
+import net.minecraft.world.item.BlockItem
+import net.minecraft.world.item.Items
 import net.minecraft.world.item.ItemStack
 
 internal fun fillBlockIcon(id: String): ItemStack {
     val key = Identifier.tryParse(id) ?: return ItemStack.EMPTY
     if (!BuiltInRegistries.BLOCK.containsKey(key)) return ItemStack.EMPTY
     return ItemStack(requireNotNull(BuiltInRegistries.BLOCK.getValue(key)).asItem())
+}
+
+internal fun itemBlockIcon(stack: ItemStack?): BlockIcon? {
+    val item = stack?.item as? BlockItem ?: return null
+    return BlockIcon(BuiltInRegistries.BLOCK.getKey(item.block).toString(), stack)
+}
+
+private val pickaxes = listOf(Items.WOODEN_PICKAXE, Items.STONE_PICKAXE, Items.COPPER_PICKAXE, Items.IRON_PICKAXE, Items.DIAMOND_PICKAXE, Items.NETHERITE_PICKAXE)
+private val axes = listOf(Items.WOODEN_AXE, Items.STONE_AXE, Items.COPPER_AXE, Items.IRON_AXE, Items.DIAMOND_AXE, Items.NETHERITE_AXE)
+private val shovels = listOf(Items.WOODEN_SHOVEL, Items.STONE_SHOVEL, Items.COPPER_SHOVEL, Items.IRON_SHOVEL, Items.DIAMOND_SHOVEL, Items.NETHERITE_SHOVEL)
+private val hoes = listOf(Items.WOODEN_HOE, Items.STONE_HOE, Items.COPPER_HOE, Items.IRON_HOE, Items.DIAMOND_HOE, Items.NETHERITE_HOE)
+
+private fun blockTool(id: String): ItemStack? {
+    val key = Identifier.tryParse(id) ?: return null
+    val state = BuiltInRegistries.BLOCK.getOptional(key).orElse(null)?.defaultBlockState() ?: return null
+    val tools = when {
+        state.`is`(BlockTags.MINEABLE_WITH_PICKAXE) -> pickaxes
+        state.`is`(BlockTags.MINEABLE_WITH_AXE) -> axes
+        state.`is`(BlockTags.MINEABLE_WITH_SHOVEL) -> shovels
+        state.`is`(BlockTags.MINEABLE_WITH_HOE) -> hoes
+        else -> return null
+    }
+    return tools.firstOrNull { it.components().get(DataComponents.TOOL)?.isCorrectForDrops(state) == true }?.let { ItemStack(it) }
+}
+
+internal class BlockIcon(id: String, val block: ItemStack = fillBlockIcon(id)) {
+    val tool = blockTool(id)
+    val visible get() = !block.isEmpty || tool != null
+
+    fun render(graphics: GuiGraphicsExtractor, x: Int, y: Int) {
+        if (!block.isEmpty) graphics.item(block, x, y)
+        if (tool == null) return
+        val pose = graphics.pose()
+        pose.pushMatrix()
+        try {
+            pose.translate(x + 8f, y + 8f)
+            pose.scale(0.5f, 0.5f)
+            graphics.item(tool, 0, 0)
+        } finally {
+            pose.popMatrix()
+        }
+    }
 }
 
 internal fun fillModes(advertised: List<String>): List<String> {
@@ -37,6 +83,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
     private var entries = emptyList<Entry>()
     private var results = emptyList<Entry>()
     private val rows = mutableListOf<Button>()
+    private val icons = mutableListOf<BlockIcon>()
     private lateinit var search: EditBox
     private var query = ""
     private var filterTarget = false
@@ -153,7 +200,9 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
         if (keepId != null) selected = results.indexOfFirst { it.id == keepId }.takeIf { it >= 0 } ?: selected
         selected = selected.coerceIn(0, (results.size - 1).coerceAtLeast(0))
         offset = offset.coerceIn((selected - count.coerceAtLeast(1) + 1).coerceAtLeast(0), selected)
+        icons.clear()
         results.drop(offset).take(count).forEachIndexed { index, entry ->
+            icons += BlockIcon(entry.detail)
             rows += addRenderableWidget(catalogButton("      ${if (offset + index == selected) "• " else ""}${entry.title} · ${entry.detail}",
                 left, 84 + index * rowStep, panelWidth) {
                 selected = offset + index
@@ -231,10 +280,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
         menuBegin(graphics)
         graphics.themeText(font, catalogText("fill · choose block and mode"), left, 12, SpotlightTheme.color(0xFFF2F5FC))
         super.extractRenderState(graphics)
-        results.drop(offset).take(count).forEachIndexed { index, entry ->
-            val stack = fillBlockIcon(entry.detail)
-            if (!stack.isEmpty) graphics.item(stack, left + 3, 86 + index * rowStep)
-        }
+        icons.forEachIndexed { index, icon -> icon.render(graphics, left + 3, 86 + index * rowStep) }
         val help = listOf(
             error ?: results.getOrNull(selected)?.detail ?: "No matching blocks",
             if (mode == "replace") "Replace only: ${replaceBlock ?: "Any block"} · Any block clears filter" else fillModeHelp(mode),
