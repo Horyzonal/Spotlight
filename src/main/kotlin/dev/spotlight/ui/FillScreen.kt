@@ -34,7 +34,7 @@ private val axes = listOf(Items.WOODEN_AXE, Items.STONE_AXE, Items.COPPER_AXE, I
 private val shovels = listOf(Items.WOODEN_SHOVEL, Items.STONE_SHOVEL, Items.COPPER_SHOVEL, Items.IRON_SHOVEL, Items.DIAMOND_SHOVEL, Items.NETHERITE_SHOVEL)
 private val hoes = listOf(Items.WOODEN_HOE, Items.STONE_HOE, Items.COPPER_HOE, Items.IRON_HOE, Items.DIAMOND_HOE, Items.NETHERITE_HOE)
 
-private fun blockTool(id: String): ItemStack? {
+internal fun blockTool(id: String): ItemStack? {
     val key = Identifier.tryParse(id) ?: return null
     val state = BuiltInRegistries.BLOCK.getOptional(key).orElse(null)?.defaultBlockState() ?: return null
     val tools = when {
@@ -79,7 +79,7 @@ internal fun fillModeHelp(mode: String): String = when (mode) {
     else -> "Replace all blocks in region."
 }
 
-class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
+class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Screen(catalogText("fill")) {
     private var entries = emptyList<Entry>()
     private var results = emptyList<Entry>()
     private val rows = mutableListOf<Button>()
@@ -87,7 +87,7 @@ class FillScreen(private val parent: Screen?) : Screen(catalogText("fill")) {
     private lateinit var search: EditBox
     private var query = ""
     private var filterTarget = false
-    private var chosenBlock: String? = null
+    private var chosenBlock: String? = initialBlock
     private var replaceBlock: String? = null
     private val queries = arrayOf("", "")
     private val selections = intArrayOf(0, 0)

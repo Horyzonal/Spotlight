@@ -23,7 +23,7 @@ object MacroRuntime {
         val arguments = MacroTemplates.arguments(template).associate {
             it.name to if (it.type == MacroArgumentType.LOCATION) "0 0 0" else "0"
         }
-        
+
         MacroTemplates.expand(template, arguments, object : Map<String, String> by emptyMap() {
             override fun get(key: String): String {
                 referenced += key
@@ -64,6 +64,7 @@ object MacroRuntime {
     }
 
     fun run(macro: Macro) {
+        check(!SafeMode.active) { "Macros are disabled in safe mode" }
         val client = Minecraft.getInstance()
         client.gui.setScreen(MacroRunScreen(client.gui.screen(), macro))
     }

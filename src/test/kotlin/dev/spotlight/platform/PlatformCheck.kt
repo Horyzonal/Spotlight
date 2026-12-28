@@ -144,8 +144,11 @@ internal object PlatformCheck {
         check(creativePlan(listOf(ItemStack.EMPTY, ItemStack.EMPTY), stone, 32) { 16 }.all { it.second.count == 16 })
         registerBuiltIns()
         check(Spotlight.commands.drop(1).map { it.id.removePrefix("spotlight:") } == listOf(
+            "inspector", "registry", "components", "keybinds", "translations", "resources",
+            "performance", "diagnostics", "report", "safe_mode",
+            "death_history", "screenshots", "player_notes", "world_notes", "copy_location_formats",
             "join_server", "shutdown", "clipboard_history", "notifications", "about", "tasks", "look", "fov", "gamma", "find_entities", "find_blocks", "tp", "sync_locations", "add_location", "spawn_location", "copy_item_id",
-            "creative_give", "command_give", "find_inventory", "copy_coordinates", "seed", "uuid", "ping",
+            "creative_give", "command_give", "inventory_search", "find_inventory", "copy_coordinates", "seed", "uuid", "ping",
                         "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "settings", "custom_commands", "minecraft_settings", "extensions_catalog",
             "light_level", "biome", "moon_phase", "local_difficulty", "smelt_time", "chunk_info", "dimension_info", "world_time", "heightmap",
             "facing", "position", "fps", "memory", "player_info", "targeted_block", "targeted_entity", "effects", "connection", "server_plugins",

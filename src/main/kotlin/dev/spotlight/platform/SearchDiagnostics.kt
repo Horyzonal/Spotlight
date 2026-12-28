@@ -12,12 +12,26 @@ internal object SearchDiagnostics {
     private val emitted = BooleanArray(Stage.entries.size)
     private const val INTERVAL_NS = 1_000_000_000L
 
-    fun start(): Long = if (enabled) System.nanoTime() else 0L
+    private val counts = LongArray(Stage.entries.size)
+    private val totals = DoubleArray(Stage.entries.size)
+    private val maximum = DoubleArray(Stage.entries.size)
+
+    fun start(): Long = System.nanoTime()
+
+    @Synchronized fun summary(): String = Stage.entries.filter { counts[it.ordinal] > 0 }.joinToString("\n") {
+        val index = it.ordinal
+        "$it: ${counts[index]} samples; mean %.3f ms; max %.3f ms".format(java.util.Locale.ROOT, totals[index] / counts[index], maximum[index])
+    }.ifEmpty { "Search latency: no samples yet; open/search Spotlight first" }
 
     fun record(stage: Stage, start: Long, length: Int = 0, input: Int = 0, output: Int = 0) {
-        if (!enabled) return
+        if (start == 0L) return
         val now = System.nanoTime()
+        val elapsed = (now - start) / 1_000_000.0
         synchronized(this) {
+            counts[stage.ordinal]++
+            totals[stage.ordinal] += elapsed
+            maximum[stage.ordinal] = maxOf(maximum[stage.ordinal], elapsed)
+            if (!enabled) return
             if (emitted[stage.ordinal] && now - last[stage.ordinal] < INTERVAL_NS) return
             emitted[stage.ordinal] = true
             last[stage.ordinal] = now

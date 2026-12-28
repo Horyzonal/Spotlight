@@ -466,6 +466,17 @@ tasks.check {
 }
 
 mapOf(
+    "regionMaterialsCheck" to "dev.spotlight.core.RegionMaterialsCheck",
+    "miningEstimateCheck" to "dev.spotlight.core.MiningEstimateCheck",
+    "blockDropsCheck" to "dev.spotlight.platform.BlockDropsCheck",
+    "blockPaletteMathCheck" to "dev.spotlight.core.BlockPaletteMathCheck",
+    "blockPaletteCheck" to "dev.spotlight.platform.BlockPaletteCheck",
+    "paletteCalculationsCheck" to "dev.spotlight.core.PaletteCalculationsCheckKt",
+    "noteMarkdownCheck" to "dev.spotlight.core.NoteMarkdownCheck",
+    "developerToolsCheck" to "dev.spotlight.platform.DeveloperToolsCheck",
+    "diagnosticToolsCheck" to "dev.spotlight.platform.DiagnosticToolsCheck",
+    "utilityCalculatorsCheck" to "dev.spotlight.core.UtilityCalculatorsCheckKt",
+    "localNotesCheck" to "dev.spotlight.core.LocalNotesCheck",
     "adaptiveSearchCheck" to "dev.spotlight.core.AdaptiveSearchCheck",
     "chatFontsCheck" to "dev.spotlight.ui.ChatFontsCheckKt",
     "clipboardHistoryCheck" to "dev.spotlight.platform.ClipboardHistoryCheck",
@@ -481,6 +492,9 @@ mapOf(
     "bannerStoreCheck" to "dev.spotlight.platform.BannerStoreCheck",
     "enchantsMenuLayoutCheck" to "dev.spotlight.ui.EnchantsMenuLayoutCheck",
     "itemFactsCheck" to "dev.spotlight.platform.ItemFactsCheck",
+    "inventoryIndexCheck" to "dev.spotlight.core.InventoryIndexCheck",
+    "inventorySearchIndexCheck" to "dev.spotlight.platform.InventorySearchIndexCheck",
+    "inventorySearchScreenCheck" to "dev.spotlight.ui.InventorySearchScreenCheck",
     "accessCheck" to "dev.spotlight.platform.AccessCheck",
     "customCommandsCheck" to "dev.spotlight.platform.CustomCommandsCheck",
     "headDatabaseCheck" to "dev.spotlight.platform.HeadDatabaseCheck",
@@ -495,6 +509,7 @@ mapOf(
         mainClass.set(entrypoint)
         enableAssertions = true
         if (taskName == "remoteHeadsCheck" && project.hasProperty("liveHeads")) args("--live")
+                if (taskName == "utilityCalculatorsCheck") args("--native")
     }
     tasks.check { dependsOn(taskName) }
 }
@@ -514,4 +529,16 @@ tasks.check {
         "musicTracksCheck", "nowPlayingWidgetCheck", "themeLibraryCheck", "bannerPatternGridCheck",
         "serverPluginsCheck", "customCommandsCheck",
     )
+}
+
+// Section 8 compatibility checks
+listOf("animationTimingCheck" to "dev.spotlight.ui.AnimationTimingCheck", "renderingCompatibilityCheck" to "dev.spotlight.ui.RenderingCompatibilityCheck", "screenSmokeCheck" to "dev.spotlight.ui.ScreenSmokeCheck").forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
 }

@@ -109,6 +109,7 @@ object CustomCommands {
     }
 
     private fun send(expanded: String) {
+        check(!SafeMode.active) { "Custom commands are disabled in safe mode" }
         val client = Minecraft.getInstance()
         expanded.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
             if (line.startsWith("/")) Spotlight.executeSlash(line) else client.connection?.sendChat(line)
