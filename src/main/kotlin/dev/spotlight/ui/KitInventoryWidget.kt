@@ -15,7 +15,7 @@ internal class KitInventoryWidget(x: Int, y: Int, private val stack: ItemStack, 
         val mouseX = g.mouseX()
         val mouseY = g.mouseY()
         val client = Minecraft.getInstance()
-        g.blitSprite(GuiPipeline.TEXTURED, Identifier.withDefaultNamespace("container/slot"), x, y, 20, 20)
+        g.blitSprite(GuiPipeline.TEXTURED, Identifier.withDefaultNamespace("container/slot"), x + 1, y + 1, 18, 18)
         if (isHighlighted) g.fill(x + 1, y + 1, right - 1, bottom - 1, 0x40667788)
         if (!stack.isEmpty) {
             g.fakeItem(stack, x + 2, y + 2)

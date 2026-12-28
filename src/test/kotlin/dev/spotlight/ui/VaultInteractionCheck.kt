@@ -11,6 +11,13 @@ object VaultInteractionCheck {
     fun run(encode: (ItemStack) -> CompoundTag, decode: (CompoundTag) -> ItemStack) {
         fun piston(n: Int) = encode(ItemStack(Items.PISTON, n))
         fun draft(items: Map<Int, CompoundTag> = emptyMap(), cursor: CompoundTag? = null) = VaultInteraction(items, cursor, decode)
+        val originalCopy = piston(9)
+        val firstCopy = archiveSelection(originalCopy, false, decode)!!
+        check(decode(firstCopy).count == 9 && firstCopy == originalCopy && firstCopy !== originalCopy)
+        val replacement = archiveSelection(piston(3), true, decode)!!
+        check(decode(replacement).count == 2 && decode(firstCopy).count == 9)
+        check(archiveSelection(null, false, decode) == null)
+        check(originalCopy == piston(9))
         val pick = draft(mapOf(0 to piston(9)))
         pick.click(0, true)
         check(pick.cursor!!.getIntOr("count", 0) == 5 && decode(pick.items.getValue(0)).count == 4)

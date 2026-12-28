@@ -26,7 +26,7 @@ class ArchiveScreen(parent: Screen? = null) : VaultGridScreen(parent, "Item arch
         offset = offset.coerceAtMost(((entries.size - 1).coerceAtLeast(0) / 54) * 54)
         text("${entries.size} observed variants · count and component differences retained")
         text("Archive read-only originals; copied items · page ${offset / 54 + 1}")
-        text("Click: cursor copy · Shift: Creative give · 1–9: EMPTY hotbar copy")
+        text("Click / drag: copy · Esc: cancel · Shift: give · 1–9: empty hotbar")
         val visible = entries.drop(offset).take(54)
         chestGrid(visible.mapIndexed { index, entry -> index to entry.second }.toMap())
         row("Previous", "Next", "Copy to chest page") { when (it) {

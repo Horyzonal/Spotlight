@@ -96,9 +96,11 @@ object CommandSuggestionTreeCheck {
         check(expand("/target me  tail", 11) == "/target @s  tail" to 11)
         check(expand("/target  me ")?.first == "/target  @s ")
         check(expand("/profile me ")?.let { expand(it.first, it.second) } == null)
-        check(CommandSuggestions.executionText("/give 2   ") == "/give 2   ")
-        check(CommandSuggestions.executionText("/say hi\r\n ") == "/say hi\r\n ")
-                check(CommandSuggestions.executionText("/say don't change  spaces ") == "/say don't change  spaces ")
+        check(commandExecutionText(dispatcher, false, "/give  2   ") == "/give 2")
+        check(commandExecutionText(dispatcher, false, "/alias   2 ") == "/alias 2")
+        check(commandExecutionText(aliases, source, "/say don't change  spaces ") == "/say don't change  spaces ")
+        check(commandExecutionText(aliases, source, "/say  A   B  ") == "/say A   B  ")
+        check(commandExecutionText(aliases, source, "/say hi\r\n ") == "/say hi\r\n ")
         for (text in listOf("/target me", "/target @s ", "/target \"me\" ", "/target @e[name=me ",
             "/target {name:me ", "/say me ", "/say hello me ", "/unknown me ", "/locked me ",
             "/target nope me ", "/target me\n ")) {
@@ -118,7 +120,22 @@ object CommandSuggestionTreeCheck {
         completion.register(literal<ParseContext>("mode").then(literal<ParseContext>("creative")))
         completion.register(literal<ParseContext>("bool").then(argument("value", BoolArgumentType.bool())))
         completion.register(literal<ParseContext>("number").then(argument("value", IntegerArgumentType.integer())))
+        completion.register(literal<ParseContext>("tell").then(argument<ParseContext, String>("target", StringArgumentType.word())
+            .then(argument<ParseContext, String>("message", StringArgumentType.greedyString()))))
         completion.register(literal<ParseContext>("locked").requires { it.permissions() === PermissionSet.ALL_PERMISSIONS }.then(argument("who", StringArgumentType.word())))
+        for ((raw, expected) in listOf(
+            "/mode  creative " to "/mode creative",
+            "/number   12  " to "/number 12",
+            "/quote  \"two  words\"   " to "/quote \"two  words\"",
+            "/tell  Alex   A  B  " to "/tell Alex A  B  ",
+            "/message  hello  @s  " to "/message hello  @s  ",
+            "/target   @s  " to "/target @s",
+        )) {
+            val normalized = commandExecutionText(completion, source, raw)
+            check(normalized == expected) { "$raw became $normalized" }
+            val parsed = completion.parse(com.mojang.brigadier.StringReader(normalized).also { it.cursor = 1 }, source)
+            check(!parsed.reader.canRead()) { "Unparsed whitespace: $normalized" }
+        }
         fun complete(text: String, value: String = "Player778", cursor: Int = text.length): Pair<String, Int>? {
             val end = cursor - 1
             val start = commandTokenStart(text.substring(0, end))

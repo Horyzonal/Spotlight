@@ -39,7 +39,7 @@ class ThemesScreen(private val parent: Screen?) : Screen(catalogText("Themes")) 
         search.value = query
         search.setResponder { query = it; offset = 0; refresh() }
         try {
-            entries = SpotlightTheme.library().list().sortedBy { if (it.id == "default") 0 else if (it.id == "current") 1 else if (it.builtin) 2 else 3 }
+            entries = SpotlightTheme.library().orderedThemes()
         } catch (failure: Exception) { entries = emptyList(); error(failure) }
         val cell = ((panelWidth - 20) / 6).coerceAtLeast(1)
         apply = addRenderableWidget(macroButton("Apply", left, height - 48, cell) { applySelected() })

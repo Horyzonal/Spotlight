@@ -3,7 +3,10 @@ package dev.spotlight.ui
 import dev.spotlight.platform.Spotlight
 import dev.spotlight.platform.notifySpotlight
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import net.minecraft.client.gui.components.Button
+
+import net.minecraft.client.gui.components.AbstractWidget
+import net.minecraft.client.input.MouseButtonEvent
+import kotlin.math.roundToInt
 import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.screens.Screen
 
@@ -13,11 +16,11 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
     private var maxScroll = 0
     private var contentTop = 28
     private var contentBottom = 200
-    private val itemButtons = mutableListOf<Button>()
+    private val rows = mutableListOf<AbstractWidget>()
     private val rowStep = 26
 
     override fun init() {
-        itemButtons.clear()
+        rows.clear()
         val w = minOf(360, (width - 20).coerceAtLeast(1))
         val x = (width - w) / 2
         val settings = Spotlight.spotlightSettings
@@ -38,6 +41,10 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
                 "Replace the result list with three columns of rectangular cards. Arrow keys navigate the grid.") to {
                 requireNotNull(settings) { "Spotlight settings unavailable" }.setGridMode(!settings.gridMode)
             },
+            Triple("side_preview", "Side preview: ${if (settings?.sidePreview == true) "ON" else "OFF"}",
+                "Show selected-result details beside Spotlight when the window is wide enough.") to {
+                requireNotNull(settings) { "Spotlight settings unavailable" }.setSidePreview(!settings.sidePreview)
+            },
             Triple("macros", "Run argument-free macros immediately: ${if (settings?.autoRunArgumentFreeMacros == true) "ON" else "OFF"}",
                 "ON runs macros without arguments immediately. OFF previews them and requires Run.") to {
                 requireNotNull(settings) { "Spotlight settings unavailable" }.setAutoRunArgumentFreeMacros(!settings.autoRunArgumentFreeMacros)
@@ -57,7 +64,7 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
                 requireNotNull(settings) { "Spotlight settings unavailable" }.setRecommendations(!settings.recommendations)
             },
         )
-        val totalRows = defs.size + 1
+        val totalRows = defs.size + 3
         val totalHeight = totalRows * rowStep - 6
         val reservedBottom = if (error != null) 42 else 28
         contentTop = maxOf(28, (height - reservedBottom - totalHeight) / 2)
@@ -66,7 +73,7 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
         maxScroll = (totalHeight - viewport).coerceAtLeast(0)
         scroll = scroll.coerceIn(0, maxScroll)
 
-        var focusTarget: Button? = null
+        var focusTarget: AbstractWidget? = null
         defs.forEachIndexed { index, (meta, action) ->
             val (key, label, tooltip) = meta
             val button = addRenderableWidget(catalogButton(label, x, contentTop + index * rowStep - scroll, w) {
@@ -81,18 +88,51 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
             })
             button.active = settings != null
             button.setTooltip(Tooltip.create(catalogText(tooltip)))
-            itemButtons += button
+            rows += button
             if (focusSetting == key) focusTarget = button
         }
-        val back = addRenderableWidget(catalogButton("Back · Esc", x, contentTop + defs.size * rowStep - scroll, w) { onClose() })
-        itemButtons += back
-        val initial = focusTarget ?: itemButtons.first()
-        ensureVisible(itemButtons.indexOf(initial))
+        fun slider(key: String, label: String, initial: Int, save: (Int) -> Unit) {
+            val slider = object : SpotlightSlider(x, contentTop + rows.size * rowStep - scroll, w, 20,
+                catalogText("$label: $initial%"), (initial - 50) / 150.0) {
+                private var saved = initial
+                private val percent get() = 50 + (value * 150).roundToInt()
+                override fun updateMessage() = setMessage(catalogText("$label: $percent%"))
+                override fun applyValue() {}
+                private fun commit() {
+                    if (percent == saved) return
+                    try {
+                        save(percent)
+                        saved = percent
+                        error = null
+                    } catch (failure: Exception) {
+                        value = (saved - 50) / 150.0
+                        updateMessage()
+                        error = "Cannot save Spotlight settings: ${failure.message}"
+                        notifySpotlight(error!!)
+                    }
+                }
+                override fun onRelease(event: MouseButtonEvent) {
+                    super.onRelease(event)
+                    commit()
+                }
+                override fun keyPressed(event: net.minecraft.client.input.KeyEvent): Boolean =
+                    super.keyPressed(event).also { commit() }
+            }
+            slider.active = settings != null
+            rows += addRenderableWidget(slider)
+            if (focusSetting == key) focusTarget = slider
+        }
+        slider("palette_size", "Palette size", settings?.paletteSize ?: 100) { settings?.setPaletteSize(it) }
+        slider("animation_speed", "Animation speed", settings?.animationSpeed ?: 100) { settings?.setAnimationSpeed(it) }
+        val back = addRenderableWidget(catalogButton("Back · Esc", x, contentTop + rows.size * rowStep - scroll, w) { onClose() })
+        rows += back
+        val initial = focusTarget ?: rows.first()
+        ensureVisible(rows.indexOf(initial))
         setInitialFocus(initial)
     }
 
     private fun ensureVisible(index: Int) {
-        if (index !in itemButtons.indices) return
+        if (index !in rows.indices) return
         val top = index * rowStep
         val bottom = top + 20
         val viewport = (contentBottom - contentTop).coerceAtLeast(1)
@@ -108,7 +148,7 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
     }
 
     private fun layoutRows() {
-        itemButtons.forEachIndexed { index, button ->
+        rows.forEachIndexed { index, button ->
             val y = contentTop + index * rowStep - scroll
             button.y = y
             button.isVisible = y + button.height > contentTop && y < contentBottom
@@ -117,6 +157,7 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean {
         if (maxScroll > 0 && vertical != 0.0) {
+            setFocused(null)
             scroll = (scroll - (vertical * rowStep).toInt()).coerceIn(0, maxScroll)
             layoutRows()
             return true
@@ -126,7 +167,7 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
 
     override fun tick() {
         super.tick()
-        val focusedIndex = itemButtons.indexOfFirst { it.isFocused }
+        val focusedIndex = rows.indexOfFirst { it.isFocused }
         if (focusedIndex >= 0) ensureVisible(focusedIndex)
     }
 
@@ -142,7 +183,7 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
         graphics.disableScissor()
         if (maxScroll > 0) {
             val track = (contentBottom - contentTop).coerceAtLeast(1)
-            val totalHeight = itemButtons.size * rowStep - 6
+            val totalHeight = rows.size * rowStep - 6
             val thumb = (track * track / totalHeight).coerceAtLeast(8).coerceAtMost(track)
             val thumbY = contentTop + (track - thumb) * scroll / maxScroll
             val barX = minOf(width - 6, (width + minOf(360, (width - 20).coerceAtLeast(1))) / 2 + 4)
@@ -150,7 +191,7 @@ class SpotlightSettingsScreen(private val parent: Screen?, private val focusSett
             graphics.fill(barX, thumbY, barX + 2, thumbY + thumb, SpotlightTheme.color(0xFF81B8FF))
         }
         error?.let { graphics.themeText(font, catalogClip(font, it, (width - 20).coerceAtLeast(0)), 10, height - 30, SpotlightTheme.color(0xFFFFB4A9)) }
-        catalogHints(graphics, font, width, height, "Tab / ↑↓ Navigate · Enter Toggle · Esc Back")
+        catalogHints(graphics, font, width, height, "Tab / ↑↓ Navigate · Enter Select · ←→ Adjust · Esc Back")
         menuEnd(graphics)
     }
 }
