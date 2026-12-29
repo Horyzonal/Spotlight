@@ -2,8 +2,27 @@ package dev.spotlight.ui
 
 import com.mojang.blaze3d.platform.InputConstants
 
+internal data class PaletteViewport(val scale: Float, val width: Int, val height: Int)
+
+internal fun paletteViewport(guiWidth: Int, guiHeight: Int, guiScale: Int, screenWidth: Int, framebufferWidth: Int, sizePercent: Int = 100): PaletteViewport {
+    val density = (framebufferWidth.toDouble() / screenWidth.coerceAtLeast(1)).coerceIn(1.0, 4.0)
+    val base = (density / guiScale.coerceAtLeast(1)).toFloat()
+    val automatic = minOf(base * 2, guiWidth / 576f, guiHeight / 360f).coerceAtLeast(base)
+    val scale = minOf(automatic * sizePercent / 100f, guiWidth / 360f, guiHeight / 240f)
+    return PaletteViewport(scale, (guiWidth / scale).toInt().coerceAtLeast(1), (guiHeight / scale).toInt().coerceAtLeast(1))
+}
+
+internal fun paletteActionLayout(height: Int, footer: Int, rowHeight: Int, resultRows: Int, preferredFacts: Int): Pair<Int, Int> {
+    val available = (height - 96 - footer).coerceAtLeast(rowHeight)
+    val rows = resultRows.coerceAtLeast(1).coerceAtMost(((available - minOf(preferredFacts, 40)).coerceAtLeast(rowHeight) / rowHeight).coerceAtLeast(1))
+    return rows to (available - rows * rowHeight).coerceIn(0, preferredFacts)
+}
+
 internal fun paletteHistoryFocused(columns: Int, inputFocused: Boolean, rowFocused: Boolean): Boolean =
     inputFocused || (columns == 1 && rowFocused)
+
+internal fun paletteListRows(height: Int, footer: Int, rowHeight: Int) =
+    ((height - 90 - footer) / rowHeight).coerceIn(1, 9)
 
 internal fun paletteGridRows(listHeight: Int, listRowHeight: Int): Int {
     val previousRows = (listHeight / maxOf(72, listRowHeight)).coerceAtLeast(1)

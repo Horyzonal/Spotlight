@@ -1,6 +1,18 @@
 package dev.spotlight.platform
 
+import dev.spotlight.core.MiningEstimate
+import net.minecraft.client.Minecraft
+import net.minecraft.tags.BlockTags
+import net.minecraft.tags.FluidTags
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.FireBlock
+import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.core.BlockPos
 import net.minecraft.core.component.DataComponents
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.resources.ResourceLocation
+import net.minecraft.world.level.EmptyBlockGetter
+import net.minecraft.world.level.block.Block
 import net.minecraft.network.chat.Component
 import net.minecraft.world.effect.MobEffectInstance
 import net.minecraft.world.effect.MobEffects
@@ -9,6 +21,97 @@ import net.minecraft.world.item.Items
 import java.util.Locale
 
 object ItemFacts {
+    data class BlockInfo(
+        val block: Block, val hardness: Float, val blastResistance: Float, val light: Int, val piston: String,
+        val burnOdds: Int? = null, val igniteOdds: Int? = null,
+    )
+
+    // Only accessors are cached; never cache player, inventory, tags or fire values.
+    private val fireAccessors by lazy {
+        listOf("getBurnOdds", "getIgniteOdds").map { name ->
+            runCatching { FireBlock::class.java.getDeclaredMethod(name, BlockState::class.java).also { it.trySetAccessible() } }.getOrNull()
+        }
+    }
+
+    private fun fireOdds(state: BlockState): List<Int?> = fireAccessors.map { method ->
+        runCatching { method?.invoke(Blocks.FIRE, state) as? Int }.getOrNull()
+    }
+
+    private val miningTags = listOf(
+        BlockTags.MINEABLE_WITH_PICKAXE to "pickaxe", BlockTags.MINEABLE_WITH_AXE to "axe",
+        BlockTags.MINEABLE_WITH_SHOVEL to "shovel", BlockTags.MINEABLE_WITH_HOE to "hoe",
+    )
+
+    private fun minimumTier(state: BlockState): String? = when {
+        !state.requiresCorrectToolForDrops() -> null
+        state.`is`(BlockTags.NEEDS_DIAMOND_TOOL) -> "diamond"
+        state.`is`(BlockTags.NEEDS_IRON_TOOL) -> "iron"
+        state.`is`(BlockTags.NEEDS_STONE_TOOL) -> "stone"
+        else -> null
+    }
+
+    /** Default-state facts; invoke each refresh so held item and player modifiers stay live. */
+    fun contextFacts(blockId: String): List<Component> {
+        val info = block(blockId) ?: return emptyList()
+        val state = info.block.defaultBlockState()
+        return buildList {
+            fun fact(text: String) { add(Component.literal(text)) }
+            fact("Harvest: " + if (state.requiresCorrectToolForDrops()) "correct tool required" else "no tool required")
+            val tags = info.block.builtInRegistryHolder().tags().map { it.location().toString() }
+                .filter { it.contains(":mineable/") || it.substringAfter(':').startsWith("needs_") || it.substringAfter(':').startsWith("incorrect_for_") }.toList()
+            tags.forEach { fact("Tool tag: #$it") }
+            fact("Fire (default): burn ${info.burnOdds ?: "unknown"} · ignite ${info.igniteOdds ?: "unknown"}")
+            fact("Fire odds are scores, not %")
+            val player = Minecraft.getInstance()?.player
+            if (player == null) {
+                fact("Mining: join a world for held-tool estimate")
+                return@buildList
+            }
+            val held = player.mainHandItem
+            add(Component.literal("Held: ").append(if (held.isEmpty) Component.literal("empty hand") else held.hoverName))
+            val qualifies = player.hasCorrectToolForDrops(state)
+            fact("Held harvest: ${if (qualifies) "qualifies" else "does not qualify"} (tool check only)")
+            val ticks = MiningEstimate.ticks(info.hardness, player.getDestroySpeed(state), qualifies)
+            fact("Mining (default, survival): " + when {
+                info.hardness < 0f -> "unbreakable"
+                ticks == null -> "no finite estimate"
+                else -> "${number(ticks / 20.0)}s · $ticks ticks"
+            })
+            fact("Current held/enchantments/effects/attributes")
+            fact("On ground: ${player.onGround()} · underwater: ${player.isEyeInFluid(FluidTags.WATER)}")
+            fact("20 TPS · no repeat delay; not target state")
+        }
+    }
+
+    fun block(id: String): BlockInfo? {
+        val key = ResourceLocation.tryParse(id) ?: return null
+        val block = BuiltInRegistries.BLOCK.getOptional(key).orElse(null) ?: return null
+        val state = block.defaultBlockState()
+        val odds = fireOdds(state)
+        return BlockInfo(block, state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
+            block.explosionResistance, state.lightEmission, state.pistonPushReaction.name, odds[0], odds[1])
+    }
+    fun searchMetadata(stack: ItemStack): List<String> = buildList {
+        add("stack:${stack.maxStackSize}")
+        if (stack.maxDamage > 0) add("durability:${stack.maxDamage}")
+        if (stack.has(DataComponents.FOOD)) add("is:food")
+        if (!stack.getOrDefault(DataComponents.ENCHANTMENTS, net.minecraft.world.item.enchantment.ItemEnchantments.EMPTY).isEmpty) add("is:enchanted")
+    }
+
+    fun searchMetadata(id: String, block: Block): List<String> {
+        val state = block.defaultBlockState()
+        val tools = miningTags.filter { state.`is`(it.first) }.map { "tool:${it.second}" }
+        val tier = minimumTier(state)
+        return listOfNotNull(
+            "light:${state.lightEmission}",
+            *tools.toTypedArray(),
+            tier?.let { "tier:$it" },
+            "stack:${ItemStack(block.asItem()).maxStackSize}",
+
+            if (state.`is`(net.minecraft.tags.BlockTags.LOGS)) "tag:logs" else null,
+        )
+    }
+
     fun summary(stack: ItemStack): String? {
         if (stack.isEmpty) return null
         stack.get(DataComponents.FOOD)?.let {
@@ -75,7 +178,8 @@ object ItemFacts {
     private fun song(stack: ItemStack): net.minecraft.world.item.JukeboxSong? {
         val song = stack.get(DataComponents.JUKEBOX_PLAYABLE)?.song() ?: return null
         val lookup = net.minecraft.client.Minecraft.getInstance()?.level?.registryAccess()
-        return if (lookup != null) song.unwrap(lookup).orElse(null)?.value() else song.unwrap(net.minecraft.data.registries.VanillaRegistries.createLookup()).orElse(null)?.value()
+            ?: net.minecraft.data.registries.VanillaRegistries.createLookup()
+        return song.unwrap(lookup).orElse(null)?.value()
     }
 
     private fun consumeEffects(stack: ItemStack): List<String> {

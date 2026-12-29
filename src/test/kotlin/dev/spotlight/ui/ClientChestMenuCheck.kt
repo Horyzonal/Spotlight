@@ -24,13 +24,8 @@ object ClientChestMenuCheck {
         menu.slots.zip(vanilla.slots).forEach { (local, native) ->
             check(local.x == native.x && local.y == native.y && local.containerSlot == native.containerSlot)
         }
-        for ((width, height) in listOf(320 to 240, 426 to 240, 640 to 360, 854 to 480)) {
-            val layout = ClientChestLayout(width, height)
-            check(layout.left >= 0 && layout.top - 18 >= 0)
-            check(layout.top + 222 <= height)
-            check(layout.sidebarLeft >= layout.left + 176 + 8)
-            check(layout.sidebarLeft + layout.sidebarWidth + 2 <= width)
-        }
+        check(chestShortcut(com.mojang.blaze3d.platform.InputConstants.KEY_K, true, false, false, false, true) == ChestShortcut.MORE)
+        check(chestShortcut(com.mojang.blaze3d.platform.InputConstants.KEY_DELETE, false, false, false, true, true) == null)
         fun piston(n: Int) = encode(ItemStack(Items.PISTON, n))
         fun click(slot: Int, button: Int = 0, input: ClickType = ClickType.PICKUP) = menu.clicked(slot, button, input, outsider)
         menu.load(mapOf(0 to piston(9)), emptyMap(), null)

@@ -4,13 +4,14 @@ import net.neoforged.neoforge.client.event.ScreenEvent
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.client.gui.screens.inventory.InventoryScreen
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen
+import net.minecraft.world.level.GameType
 
 object InventoryStorageButtons {
 
     fun attach(event: ScreenEvent.Init.Post) {
         val screen = event.screen
-        if (screen !is InventoryScreen) return
+        if (screen !is CreativeModeInventoryScreen || Minecraft.getInstance().gameMode?.playerMode != GameType.CREATIVE) return
         val buttons = event.listenersList.filterIsInstance<Button>()
         val labels = listOf("Client chest", "Saved kits", "Item archive")
         if (buttons.any { it.message.string == labels.first() }) return

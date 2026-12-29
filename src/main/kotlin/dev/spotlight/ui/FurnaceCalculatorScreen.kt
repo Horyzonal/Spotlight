@@ -32,7 +32,7 @@ class FurnaceCalculatorScreen(private val parent: Screen?) : Screen(Component.li
         val x = layout.left
         val y = layout.top
         val w = layout.controlWidth
-        amount = addRenderableWidget(SpotlightEditBox(font, x, y + 28, w, 20, Component.literal("Quantity"))).also { it.value = "1" }
+        amount = addRenderableWidget(SpotlightEditBox(font, x, y + 28, w, 20, Component.literal("Quantity"))).also { it.setMaxLength(16); it.value = "1" }
         addRenderableWidget(catalogButton("Smelt with: ${furnace.label}", x, y + 54, w) {
             furnace = Smelter.entries[(furnace.ordinal + 1) % Smelter.entries.size]
             rebuildWidgets()

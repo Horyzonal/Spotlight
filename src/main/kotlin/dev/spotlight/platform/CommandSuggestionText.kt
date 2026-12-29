@@ -52,6 +52,40 @@ internal fun collapseCommandSpaces(text: String): String {
     return sb.toString()
 }
 
+internal fun commandExecutionText(text: String, greedyStart: (String) -> Int? = { null }): String {
+    if (!validCommandText(text)) return text
+    val normalized = StringBuilder(text.length)
+    val positions = ArrayList<Int>(text.length)
+    val brackets = ArrayDeque<Char>()
+    var quote: Char? = null
+    var escaped = false
+    var tokenStart = true
+    text.forEachIndexed { index, c ->
+        if (quote == null && brackets.isEmpty() && c == ' ' &&
+            (normalized.lastOrNull() == ' ' || (normalized.length == 1 && normalized[0] == '/'))) return@forEachIndexed
+        normalized.append(c)
+        positions += index
+        if (quote != null) {
+            when {
+                escaped -> escaped = false
+                c == '\\' -> escaped = true
+                c == quote -> quote = null
+            }
+        } else when {
+            (c == '"' || c == '\'') && (tokenStart || brackets.isNotEmpty()) -> quote = c
+            c in "[{(" -> brackets.addLast(c)
+            c in "]})" && brackets.lastOrNull() == when (c) { ']' -> '['; '}' -> '{'; else -> '(' } -> brackets.removeLast()
+        }
+        tokenStart = c == ' ' || (index == 0 && c == '/')
+    }
+    val collapsed = normalized.toString()
+    val start = greedyStart(collapsed)
+    if (start != null && start in positions.indices) {
+        return collapsed.substring(0, start) + text.substring(positions[start])
+    }
+    return if (quote == null && brackets.isEmpty()) collapsed.trimEnd(' ') else collapsed
+}
+
 internal fun validCommandText(text: String): Boolean =
     text.startsWith('/') && text.length in 2..32768 && text.none { it.isISOControl() }
 

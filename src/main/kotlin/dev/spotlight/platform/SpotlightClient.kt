@@ -16,7 +16,7 @@ import net.neoforged.neoforge.common.NeoForge
 @Mod(value = "spotlight", dist = [Dist.CLIENT])
 class SpotlightClient(modEventBus: IEventBus) {
     companion object {
-        private var openKeyMapping: KeyMapping? = null
+        internal var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
         fun matchesOpenKey(keyCode: Int, scanCode: Int): Boolean = openKeyMapping?.matches(keyCode, scanCode) == true
@@ -40,6 +40,8 @@ class SpotlightClient(modEventBus: IEventBus) {
                 openKeyMapping?.matches(event.keyCode, event.scanCode) == true) {
                 Spotlight.open(openedByKey = true)
                 event.isCanceled = true
+            } else if (!CommandHotkeys.onScreenKeyPress(dev.spotlight.ui.KeyEvent(event.keyCode, event.scanCode, event.modifiers))) {
+                event.isCanceled = true
             }
         }
         NeoForge.EVENT_BUS.addListener { event: net.neoforged.neoforge.client.event.RenderGuiEvent.Post ->
@@ -58,6 +60,7 @@ class SpotlightClient(modEventBus: IEventBus) {
             "ExtendedOptions" to { ExtendedOptions.initialize() },
             "BlockHitActions" to { BlockHitActions.initialize() },
             "ChatHistory" to { ChatHistory.initialize() },
+            "InventorySearchIndex" to { InventorySearchIndex.initialize() },
             "BuiltInCommands" to { registerBuiltIns() },
             "SpotlightSettings" to { Spotlight.initializeSpotlightSettings() },
             "Settings" to { Spotlight.settings() },
@@ -78,7 +81,9 @@ class SpotlightClient(modEventBus: IEventBus) {
         RegionSelection.tick()
         CommandHotkeys.tick()
         ClientItemStorage.tick()
+        InventorySearchIndex.tick()
         CustomCommands.tick()
+        LocalUtilities.tick()
         while (key.consumeClick()) {
             if (client.screen !is SpotlightScreen) Spotlight.open(openedByKey = true)
         }

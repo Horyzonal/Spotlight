@@ -16,7 +16,6 @@ internal class MenuEntrance {
         if (entrance.alpha >= 1f && entrance.offsetY == 0f) return
         pushed = true
         SpotlightTheme.setEntranceAlpha(entrance.alpha)
-        // ponytail: fade only; restore slide when scissor coordinates follow the pose.
     }
 
     fun end(g: GuiGraphics) {
