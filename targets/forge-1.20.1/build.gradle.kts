@@ -659,3 +659,5 @@ tasks.named("check") { dependsOn("adaptiveSearchCheck", "plaintextReconnectGuard
 
 // Identical loader-independent code is compiled from one source tree.
 kotlin.sourceSets.named("main") { kotlin.srcDir("../../core/src/main/kotlin") }
+
+apply(from = "../../gradle/publishing.gradle")

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Prepare or upload one target's locally staged production JAR to Modrinth."""
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+API = "https://api.modrinth.com/v2"
+PROJECT = "hOhXtc7h"
+DEPENDENCIES = {"fabric": ["P7dR8mSH", "Ha28R6CL"], "forge": ["ordsPcFz"], "neoforge": ["ordsPcFz"]}
+
+
+def metadata(target_id, tag, channel, changelog, create_tag=False):
+    targets = json.loads((ROOT / "targets/manifest.json").read_text())
+    target = next((t for t in targets if t["id"] == target_id), None)
+    if target is None:
+        raise ValueError("Unknown target")
+    directory = ROOT / target["directory"]
+    properties = dict(line.split("=", 1) for line in (directory / "gradle.properties").read_text().splitlines()
+                      if "=" in line and not line.startswith("#"))
+    version = properties["version"]
+    if tag not in (version, "v" + version) or not re.fullmatch(r"v?[0-9][A-Za-z0-9.+_-]*", tag):
+        raise ValueError("Release tag must match " + version + " or v" + version)
+    exists = subprocess.run(["git", "show-ref", "--verify", "--quiet", "refs/tags/" + tag], cwd=ROOT).returncode
+    if exists == 1 and create_tag:
+        subprocess.run(["git", "tag", tag, "HEAD"], cwd=ROOT, check=True)
+    elif exists:
+        raise ValueError("Release tag does not exist; use prepare --create-tag to create it")
+    tagged = subprocess.check_output(["git", "rev-parse", "refs/tags/" + tag + "^{commit}"], cwd=ROOT, text=True).strip()
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if tagged != head:
+        raise ValueError("Existing release tag points to another commit; it will not be moved")
+    loader = target_id.split("-", 1)[0]
+    if loader not in DEPENDENCIES:
+        raise ValueError("Unsupported loader")
+    return target, {
+        "project_id": PROJECT,
+        "name": f"Spotlight {version} · {target_id}",
+        "version_number": f"{version}+{target_id}",
+        "changelog": changelog,
+        "version_type": channel,
+        "game_versions": [properties["minecraft_version"]],
+        "loaders": [loader],
+        "environment": "client_only",
+        "dependencies": [{"project_id": p, "dependency_type": "required"} for p in DEPENDENCIES[loader]],
+        "featured": False,
+        "status": "listed",
+        "file_parts": ["file"],
+        "primary_file": "file",
+    }, version
+
+
+def artifact(target, version):
+    name = "spotlight-" + target["id"]
+    group = "zone/hory/spotlight"
+    path = ROOT / target["directory"] / "build/maven-verification" / group / name / version / f"{name}-{version}.jar"
+    if not path.is_file() or path.stat().st_size > 100 * 1024 * 1024:
+        raise ValueError("Missing or oversized staged JAR: " + str(path))
+    with zipfile.ZipFile(path) as jar:
+        if not any(n.startswith("zone/hory/spotlight/") and n.endswith(".class") for n in jar.namelist()):
+            raise ValueError("Staged JAR has no Spotlight classes")
+    return path
+
+
+def multipart(data, path, boundary):
+    filename = path.name
+    if not re.fullmatch(r"[A-Za-z0-9.+_-]+\.jar", filename):
+        raise ValueError("Unsafe artifact filename")
+    start = f"--{boundary}\r\n"
+    return (start + 'Content-Disposition: form-data; name="data"\r\nContent-Type: application/json\r\n\r\n' +
+            json.dumps(data) + "\r\n" + start +
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n' +
+            "Content-Type: application/java-archive\r\n\r\n").encode() + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+
+
+def request(route, token, body=None, content_type=None):
+    headers = {"User-Agent": "horyzon/Spotlight (https://codeberg.org/horyzon/Spotlight)", "Authorization": token}
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(API + route, data=body, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=90) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        detail = error.read(4096).decode(errors="replace").replace(token, "[redacted]")
+        raise RuntimeError(f"Modrinth HTTP {error.code}: {detail}") from None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["prepare", "push-tag", "modrinth"])
+    parser.add_argument("--target", required=True)
+    parser.add_argument("--tag", required=True)
+    parser.add_argument("--channel", choices=["release", "beta", "alpha"], default="release")
+    parser.add_argument("--changelog", default="")
+    parser.add_argument("--create-tag", action="store_true", help="Create a missing local tag during prepare only")
+    args = parser.parse_args()
+    if args.create_tag and args.command != "prepare":
+        parser.error("--create-tag requires prepare")
+    target, data, version = metadata(args.target, args.tag, args.channel, args.changelog, args.create_tag)
+    if args.command == "prepare":
+        print(json.dumps(data, indent=2))
+        return
+    path = artifact(target, version)
+    if args.command == "push-tag":
+        token = os.environ.get("CODEBERG_TOKEN", "")
+        if not token:
+            raise ValueError("Set CODEBERG_TOKEN with write:repository permission to push the release tag")
+        # Keep credentials out of Git configuration, command arguments and remote URLs.
+        auth = base64.b64encode(("horyzon:" + token).encode()).decode()
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="1",
+                   GIT_CONFIG_KEY_0="http.https://codeberg.org/.extraheader",
+                   GIT_CONFIG_VALUE_0="Authorization: Basic " + auth)
+        result = subprocess.run(["git", "push", "https://codeberg.org/horyzon/Spotlight.git",
+                                 "refs/tags/" + args.tag + ":refs/tags/" + args.tag],
+                                cwd=ROOT, env=env, capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError("Tag push failed; check write:repository permission and whether the remote tag already exists at a different commit")
+        print("Release tag pushed:", args.tag)
+        return
+    token = os.environ.get("MODRINTH_TOKEN", "")
+    if not token:
+        raise ValueError("Set MODRINTH_TOKEN with VERSION_CREATE permission")
+    query = urllib.parse.urlencode({"loaders": json.dumps(data["loaders"]), "game_versions": json.dumps(data["game_versions"])})
+    existing = request(f"/project/{PROJECT}/version?{query}", token)
+    digest = hashlib.sha512(path.read_bytes()).hexdigest()
+    for release in existing:
+        if release["version_number"] != data["version_number"]:
+            continue
+        if any(f.get("hashes", {}).get("sha512") == digest for f in release.get("files", [])):
+            print("Identical version already uploaded:", release["id"])
+            return
+        raise ValueError("Modrinth version already exists with different contents; use a new version")
+    boundary = "spotlight-" + uuid.uuid4().hex
+    result = request("/version", token, multipart(data, path, boundary), "multipart/form-data; boundary=" + boundary)
+    print("Published Modrinth version:", result["id"])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, RuntimeError, subprocess.CalledProcessError, OSError, zipfile.BadZipFile) as error:
+        raise SystemExit(str(error))

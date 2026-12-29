@@ -1,0 +1,124 @@
+name: Release one target
+
+on:
+  workflow_dispatch:
+    inputs:
+
+      target:
+        description: Minecraft and loader target
+        required: true
+        type: choice
+        default: fabric-26.4
+        options:
+          - fabric-26.4
+          - fabric-26.3
+          - fabric-26.2
+          - fabric-26.1
+          - fabric-1.21.11
+          - fabric-1.21.4
+          - fabric-1.21.1
+          - fabric-1.20.1
+          - forge-1.20.1
+          - neoforge-1.21.1
+
+
+jobs:
+  release:
+    if: forgejo.ref == 'refs/heads/main'
+    runs-on: ${{ vars.RELEASE_RUNNER || 'codeberg-medium' }}
+    timeout-minutes: 10
+    env:
+      RELEASE_TARGET: ${{ inputs.target }}
+      RELEASE_TAG: ${{ vars.RELEASE_TAG }}
+      RELEASE_CHANNEL: ${{ vars.RELEASE_CHANNEL || 'release' }}
+      RELEASE_CHANGELOG: ${{ vars.RELEASE_NOTES }}
+      RELEASE_DESTINATION: ${{ vars.RELEASE_DESTINATION || 'both' }}
+      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2
+    steps:
+      - name: Checkout selected main commit
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ forgejo.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$RELEASE_TAG" ]; then
+            echo 'Set repository Actions variable RELEASE_TAG to the release version.' >&2
+            exit 1
+          fi
+          case "$RELEASE_CHANNEL" in
+            release|beta|alpha) ;;
+            *) echo 'RELEASE_CHANNEL must be release, beta or alpha.' >&2; exit 1 ;;
+          esac
+          case "$RELEASE_DESTINATION" in
+            both|codeberg|modrinth) ;;
+            *) echo 'RELEASE_DESTINATION must be both, codeberg or modrinth.' >&2; exit 1 ;;
+          esac
+
+      - name: Java 17 (Forge only)
+        if: inputs.target == 'forge-1.20.1'
+        id: java17
+        uses: https://github.com/actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Java 21 (NeoForge toolchain only)
+        if: inputs.target == 'neoforge-1.21.1'
+        id: java21
+        uses: https://github.com/actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Java 25 (Gradle and Fabric toolchains)
+        if: inputs.target != 'forge-1.20.1'
+        id: java25
+        uses: https://github.com/actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Validate and assemble production artifact
+        env:
+          JAVA17_HOME: ${{ steps.java17.outputs.path }}
+          JAVA21_HOME: ${{ steps.java21.outputs.path }}
+          JAVA25_HOME: ${{ steps.java25.outputs.path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release prepare --create-tag --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL" --changelog="$RELEASE_CHANGELOG"
+          scripts/dev --check
+          timeout 420 scripts/dev --target "$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificationRepository --no-daemon --max-workers=2 --console=plain
+
+      - name: Push release tag
+        env:
+          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release push-tag --target="$RELEASE_TARGET" --tag="$RELEASE_TAG"
+
+      - name: Publish Codeberg Maven package
+        if: env.RELEASE_DESTINATION == 'both' || env.RELEASE_DESTINATION == 'codeberg'
+        env:
+          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+          JAVA17_HOME: ${{ steps.java17.outputs.path }}
+          JAVA21_HOME: ${{ steps.java21.outputs.path }}
+          JAVA25_HOME: ${{ steps.java25.outputs.path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CODEBERG_TOKEN"
+          scripts/dev --target "$RELEASE_TARGET" publishSpotlightPublicationToCodebergRepository --no-daemon --max-workers=2 --console=plain
+
+      - name: Publish Modrinth version
+        if: env.RELEASE_DESTINATION == 'both' || env.RELEASE_DESTINATION == 'modrinth'
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release modrinth --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL" --changelog="$RELEASE_CHANGELOG"

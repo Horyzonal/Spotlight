@@ -1,0 +1,62 @@
+import org.gradle.api.publish.maven.tasks.PublishToMavenRepository
+
+apply plugin: 'maven-publish'
+
+def settings = new Properties()
+def sharedSettings = projectDir.parentFile.name == 'targets' ? file('../../gradle.properties') : file('gradle.properties')
+sharedSettings.withInputStream { settings.load(it) }
+def registryUrl = providers.gradleProperty('codebergMavenUrl').orElse(settings.getProperty('codebergMavenUrl'))
+def registryUser = providers.gradleProperty('codebergUsername').orElse(settings.getProperty('codebergUsername'))
+def isFabric = plugins.hasPlugin('net.fabricmc.fabric-loom') || plugins.hasPlugin('net.fabricmc.fabric-loom-remap')
+def loaderName = isFabric ? 'fabric' : (plugins.hasPlugin('net.neoforged.moddev.legacyforge') ? 'forge' : 'neoforge')
+def minecraftVersion = property('minecraft_version').toString()
+def artifactName = "spotlight-${loaderName}-${minecraftVersion}"
+def artifactTask = tasks.named(loaderName == 'forge' ? 'reobfJar' : tasks.findByName('remapJar') != null ? 'remapJar' : 'jar')
+
+publishing {
+    publications {
+        spotlight(MavenPublication) {
+            groupId = project.group.toString()
+            artifactId = artifactName
+            version = project.version.toString()
+            artifact(artifactTask)
+            pom {
+                name = "Spotlight ${loaderName} ${minecraftVersion}"
+                description = 'Client-side Minecraft command palette and utilities.'
+                url = 'https://codeberg.org/horyzon/Spotlight'
+                licenses {
+                    license { name = 'MIT'; url = 'https://opensource.org/license/mit' }
+                }
+                developers { developer { id = 'horyzon'; name = 'Horyzon'; url = 'https://hory.zone' } }
+                scm {
+                    url = 'https://codeberg.org/horyzon/Spotlight'
+                    connection = 'scm:git:https://codeberg.org/horyzon/Spotlight.git'
+                }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = 'Codeberg'
+            url = uri(registryUrl.get())
+            credentials(PasswordCredentials) {
+                username = registryUser.get()
+                password = providers.environmentVariable('CODEBERG_TOKEN').orNull
+            }
+        }
+        maven {
+            name = 'LocalVerification'
+            url = layout.buildDirectory.dir('maven-verification')
+        }
+    }
+}
+
+tasks.withType(PublishToMavenRepository).configureEach {
+    if (repository.name == 'Codeberg') {
+        doFirst {
+            if (!providers.environmentVariable('CODEBERG_TOKEN').isPresent()) {
+                throw new GradleException('Set CODEBERG_TOKEN to a Codeberg access token with write:package permission.')
+            }
+        }
+    }
+}
