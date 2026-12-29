@@ -20,6 +20,29 @@ PROJECT = "hOhXtc7h"
 DEPENDENCIES = {"fabric": ["P7dR8mSH", "Ha28R6CL"], "forge": ["ordsPcFz"], "neoforge": ["ordsPcFz"]}
 
 
+def release_plan(event, ref, selected="all", tag=""):
+    if event == "push":
+        match = re.fullmatch(r"refs/tags/(1\.[0-9]+\.[0-9]+)", ref)
+        if not match:
+            return {"enabled": "false", "matrix": {"target": []}, "tag": ""}
+        tag = match[1]
+        selected = "all"
+    elif event != "workflow_dispatch" or ref != "refs/heads/main":
+        raise ValueError("Manual releases must run from main")
+    if not re.fullmatch(r"1\.[0-9]+\.[0-9]+", tag):
+        raise ValueError("Release tag must match 1.<digits>.<digits>, for example 1.99.99")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"], cwd=ROOT).returncode:
+        raise ValueError("Release commit must be on main's history")
+    targets = json.loads((ROOT / "targets/manifest.json").read_text())
+    chosen = [t for t in targets if selected == "all" or t["id"] == selected]
+    if not chosen:
+        raise ValueError("Unknown release target")
+    # Check every selected version before any matrix build or upload starts.
+    for target in chosen:
+        metadata(target["id"], tag, "release", "")
+    return {"enabled": "true", "matrix": {"target": [t["id"] for t in chosen]}, "tag": tag}
+
+
 def metadata(target_id, tag, channel, changelog, create_tag=False):
     targets = json.loads((ROOT / "targets/manifest.json").read_text())
     target = next((t for t in targets if t["id"] == target_id), None)
@@ -98,13 +121,18 @@ def request(route, token, body=None, content_type=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["prepare", "push-tag", "modrinth"])
-    parser.add_argument("--target", required=True)
-    parser.add_argument("--tag", required=True)
+    parser.add_argument("command", choices=["plan", "prepare", "push-tag", "modrinth"])
+    parser.add_argument("--target", default="all")
+    parser.add_argument("--tag", default="")
     parser.add_argument("--channel", choices=["release", "beta", "alpha"], default="release")
     parser.add_argument("--changelog", default="")
     parser.add_argument("--create-tag", action="store_true", help="Create a missing local tag during prepare only")
     args = parser.parse_args()
+    if args.command == "plan":
+        plan = release_plan(os.environ.get("RELEASE_EVENT", ""), os.environ.get("RELEASE_REF", ""), args.target, args.tag)
+        for key, value in plan.items():
+            print(key + "=" + (json.dumps(value, separators=(",", ":")) if isinstance(value, dict) else value))
+        return
     if args.create_tag and args.command != "prepare":
         parser.error("--create-tag requires prepare")
     target, data, version = metadata(args.target, args.tag, args.channel, args.changelog, args.create_tag)

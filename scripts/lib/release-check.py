@@ -38,6 +38,21 @@ with tempfile.TemporaryDirectory() as temp:
         release.metadata("fabric-26.4", "1.5.0", "release", "", create_tag=True)
         release.metadata("fabric-26.4", "1.5.0", "release", "", create_tag=True)
         release.metadata("fabric-26.4", "v1.5.0", "release", "", create_tag=True)
+        subprocess.run(["git", "-C", str(base), "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        plan = release.release_plan("push", "refs/tags/1.5.0")
+        assert plan["enabled"] == "true" and plan["matrix"]["target"] == [t["id"] for t in targets]
+        assert release.release_plan("workflow_dispatch", "refs/heads/main", "forge-1.20.1", "1.5.0")["matrix"]["target"] == ["forge-1.20.1"]
+        for ref in ("refs/heads/main", "refs/tags/2.0.0", "refs/tags/1.x.0", "refs/tags/1.5.0-beta", "refs/tags/1.2.3.4"):
+            assert release.release_plan("push", ref)["enabled"] == "false", ref
+        with patch.object(release, "metadata") as validate:
+            assert release.release_plan("push", "refs/tags/1.99.999")["tag"] == "1.99.999"
+            assert validate.call_count == len(targets)
+        try:
+            release.release_plan("workflow_dispatch", "refs/heads/other", "all", "1.5.0")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Manual release accepted outside main")
         for target in targets:
             _, data, version = release.metadata(target["id"], "v1.5.0", "beta", "Changes\n雪")
             assert data["project_id"] == "hOhXtc7h" and data["environment"] == "client_only"
@@ -84,9 +99,12 @@ assert '"$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificatio
 assert '"$RELEASE_TARGET" build ' not in workflow
 publishing = next(line for line in workflow.splitlines() if 'scripts/dev ' in line and 'publishSpotlightPublicationToCodebergRepository' in line)
 assert '--offline' not in publishing, 'Remote Maven publishing requires network access'
-for java, condition in (("17", "inputs.target == 'forge-1.20.1'"),
-                        ("21", "inputs.target == 'neoforge-1.21.1'"),
-                        ("25", "inputs.target != 'forge-1.20.1'")):
+assert "tags:\n      - '1.*.*'" in workflow
+assert "matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}" in workflow
+assert "max-parallel: 1" in workflow and "push-tag" not in workflow and "--create-tag" not in workflow
+for java, condition in (("17", "matrix.target == 'forge-1.20.1'"),
+                        ("21", "matrix.target == 'neoforge-1.21.1'"),
+                        ("25", "matrix.target != 'forge-1.20.1'")):
     step = next(s for s in workflow.split("      - name:") if "id: java" + java + "\n" in s)
     assert "if: " + condition in step, java
 for block in re.findall(r"        run: \|\n((?:          .*\n|\n)+)", workflow):
