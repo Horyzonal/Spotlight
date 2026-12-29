@@ -122,6 +122,16 @@ jobs:
           scripts/dev --check
           timeout 420 scripts/dev --target "$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificationRepository --no-daemon --max-workers=2 --console=plain
 
+      # CODEBERG_TOKEN needs write:repository for releases plus write:package for Maven.
+      - name: Publish Codeberg repository release
+        if: env.RELEASE_DESTINATION == 'both' || env.RELEASE_DESTINATION == 'codeberg'
+        env:
+          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release codeberg-release --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL"
+
       - name: Publish Codeberg Maven package
         if: env.RELEASE_DESTINATION == 'both' || env.RELEASE_DESTINATION == 'codeberg'
         env:
@@ -134,6 +144,7 @@ jobs:
           set -euo pipefail
           test -n "$CODEBERG_TOKEN"
           scripts/dev --target "$RELEASE_TARGET" publishSpotlightPublicationToCodebergRepository --no-daemon --max-workers=2 --console=plain
+          python3 scripts/release link-codeberg --target="$RELEASE_TARGET"
 
       - name: Publish Modrinth version
         if: env.RELEASE_DESTINATION == 'both' || env.RELEASE_DESTINATION == 'modrinth'
@@ -143,3 +154,27 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release modrinth --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL"
+
+  checksums:
+    needs: [plan, release]
+    if: >-
+      always() && !cancelled() && needs.plan.outputs.enabled == 'true' &&
+      needs.release.result != 'skipped' &&
+      (vars.RELEASE_DESTINATION == '' || vars.RELEASE_DESTINATION == 'both' || vars.RELEASE_DESTINATION == 'codeberg')
+    runs-on: ${{ vars.RELEASE_RUNNER || 'codeberg-medium' }}
+    timeout-minutes: 5
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - name: Checkout release tag
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/${{ needs.plan.outputs.tag }}
+          persist-credentials: false
+      - name: Publish combined SHA-256 list
+        env:
+          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release codeberg-checksums --tag="$RELEASE_TAG"

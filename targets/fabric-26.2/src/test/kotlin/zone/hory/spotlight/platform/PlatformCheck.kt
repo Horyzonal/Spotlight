@@ -97,6 +97,9 @@ internal object PlatformCheck {
             "KP_SUBTRACT" to org.lwjgl.glfw.GLFW.GLFW_KEY_KP_SUBTRACT,
             "KP_DECIMAL" to org.lwjgl.glfw.GLFW.GLFW_KEY_KP_DECIMAL,
         ))
+        check(CommandHotkeys.modifiers.getValue("SUPER").map {
+            com.mojang.blaze3d.platform.InputConstants::class.java.getField("KEY_$it").getInt(null)
+        }.toSet() == setOf(org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT_SUPER, org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT_SUPER))
         check(hotkeyCode("UNSUPPORTED") == null)
         zone.hory.spotlight.core.SpotlightSettingsCheck.main(emptyArray())
         check(Spotlight.requestedQuery == null)

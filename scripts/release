@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare or upload one target's locally staged production JAR to Modrinth."""
+"""Prepare releases, publish Codeberg releases/packages or upload JARs to Modrinth."""
 import argparse
 import base64
 import hashlib
@@ -123,9 +123,126 @@ def request(route, token, body=None, content_type=None):
         raise RuntimeError(f"Modrinth HTTP {error.code}: {detail}") from None
 
 
+def link_codeberg(target_id, token):
+    targets = json.loads((ROOT / "targets/manifest.json").read_text())
+    if target_id not in {target["id"] for target in targets}:
+        raise ValueError("Unknown target")
+    if not token:
+        raise ValueError("Set CODEBERG_TOKEN with write:package permission")
+    name = "zone.hory.spotlight:spotlight-" + target_id
+    route = "/packages/horyzon/maven/" + urllib.parse.quote(name, safe="") + "/-/link/Spotlight"
+    req = urllib.request.Request("https://codeberg.org/api/v1" + route, data=b"", method="POST",
+                                 headers={"User-Agent": "horyzon/Spotlight", "Authorization": "token " + token})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            if response.status != 201:
+                raise RuntimeError(f"Codeberg package link HTTP {response.status}")
+    except urllib.error.HTTPError as error:
+        detail = error.read(4096).decode(errors="replace").replace(token, "[redacted]")
+        raise RuntimeError(f"Codeberg package link HTTP {error.code}: {detail}") from None
+    print("Linked Codeberg package:", name, "to horyzon/Spotlight (all versions)")
+
+
+def codeberg_request(route, token, body=None, content_type="application/json", missing_ok=False, method=None):
+    req = urllib.request.Request("https://codeberg.org/api/v1/repos/horyzon/Spotlight" + route, data=body, method=method,
+                                 headers={"User-Agent": "horyzon/Spotlight", "Authorization": "token " + token,
+                                          "Content-Type": content_type})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as response:
+            return None if response.status == 204 else json.load(response)
+    except urllib.error.HTTPError as error:
+        if missing_ok and error.code == 404:
+            return None
+        detail = error.read(4096).decode(errors="replace").replace(token, "[redacted]")
+        raise RuntimeError(f"Codeberg release HTTP {error.code}: {detail}") from None
+
+
+def codeberg_asset_digest(asset):
+    url = urllib.parse.urlsplit(asset["browser_download_url"])
+    if (url.scheme != "https" or url.netloc != "codeberg.org" or
+            not url.path.startswith("/horyzon/Spotlight/releases/download/") or
+            not isinstance(asset.get("size"), int) or not 0 <= asset["size"] <= 100 * 1024 * 1024):
+        raise ValueError("Unexpected or oversized Codeberg attachment: " + asset["name"])
+    # Public downloads need no token; never forward credentials through download redirects.
+    req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": "horyzon/Spotlight"})
+    digest = hashlib.sha256()
+    size = 0
+    with urllib.request.urlopen(req, timeout=90) as response:
+        while chunk := response.read(65536):
+            size += len(chunk)
+            if size > asset["size"]:
+                raise ValueError("Oversized Codeberg attachment: " + asset["name"])
+            digest.update(chunk)
+    if size != asset["size"]:
+        raise ValueError("Incomplete Codeberg attachment: " + asset["name"])
+    return digest.hexdigest()
+
+
+def verify_codeberg_asset(asset, content):
+    if codeberg_asset_digest(asset) != hashlib.sha256(content).hexdigest():
+        raise ValueError("Codeberg attachment differs; use a new version: " + asset["name"])
+
+
+def publish_codeberg_release(path, tag, version, data, token):
+    if not token:
+        raise ValueError("Set CODEBERG_TOKEN with write:repository permission")
+    route = "/releases/tags/" + urllib.parse.quote(tag, safe="")
+    release = codeberg_request(route, token, missing_ok=True)
+    if release is None:
+        payload = {"tag_name": tag, "name": "Spotlight " + version, "body": data["changelog"],
+                   "draft": False, "prerelease": data["version_type"] != "release"}
+        release = codeberg_request("/releases", token, json.dumps(payload).encode())
+    if release.get("draft") or release.get("prerelease") != (data["version_type"] != "release"):
+        raise ValueError("Existing Codeberg release draft/channel differs; review its settings before retrying")
+    assets_route = "/releases/" + str(release["id"]) + "/assets"
+    assets = codeberg_request(assets_route, token)
+    content = path.read_bytes()
+    for name, body in ((path.name, content),):
+        matches = [asset for asset in assets if asset["name"] == name]
+        if len(matches) > 1:
+            raise ValueError("Duplicate Codeberg attachments; review before retrying: " + name)
+        if matches:
+            verify_codeberg_asset(matches[0], body)
+            print("Identical Codeberg attachment already uploaded:", name)
+            continue
+        codeberg_request(assets_route + "?" + urllib.parse.urlencode({"name": name}), token,
+                         body, "application/octet-stream")
+        print("Published Codeberg attachment:", name)
+
+
+def publish_codeberg_checksums(tag, token):
+    if not re.fullmatch(r"1\.[0-9]+\.[0-9]+", tag):
+        raise ValueError("Invalid release tag")
+    if not token:
+        raise ValueError("Set CODEBERG_TOKEN with write:repository permission")
+    release = codeberg_request("/releases/tags/" + urllib.parse.quote(tag, safe=""), token)
+    route = "/releases/" + str(release["id"]) + "/assets"
+    assets = codeberg_request(route, token)
+    jars = sorted((asset for asset in assets if asset["name"].endswith(".jar")), key=lambda a: a["name"])
+    if not jars or len(jars) > 100 or len({a["name"] for a in jars}) != len(jars):
+        raise ValueError("Missing, duplicate or excessive release JARs")
+    lines = []
+    for asset in jars:
+        if not re.fullmatch(r"[A-Za-z0-9.+_-]+\.jar", asset["name"]):
+            raise ValueError("Unsafe attachment filename")
+        lines.append(codeberg_asset_digest(asset) + "  " + asset["name"] + "\n")
+    content = "".join(lines).encode()
+    existing = [asset for asset in assets if asset["name"] == "sha256.txt"]
+    if len(existing) > 1:
+        raise ValueError("Duplicate sha256.txt attachments; review before retrying")
+    if existing:
+        if codeberg_asset_digest(existing[0]) == hashlib.sha256(content).hexdigest():
+            print("Identical sha256.txt already uploaded")
+            return
+        # Regenerable summary only; never replace production JARs.
+        codeberg_request(route + "/" + str(existing[0]["id"]), token, method="DELETE")
+    codeberg_request(route + "?name=sha256.txt", token, content, "application/octet-stream")
+    print("Published sha256.txt:", len(jars), "JARs")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["plan", "prepare", "push-tag", "modrinth"])
+    parser.add_argument("command", choices=["plan", "prepare", "push-tag", "modrinth", "link-codeberg", "codeberg-release", "codeberg-checksums"])
     parser.add_argument("--target", default="all")
     parser.add_argument("--tag", default="")
     parser.add_argument("--channel", choices=["release", "beta", "alpha"], default="release")
@@ -139,11 +256,20 @@ def main():
         return
     if args.create_tag and args.command != "prepare":
         parser.error("--create-tag requires prepare")
+    if args.command == "codeberg-checksums":
+        publish_codeberg_checksums(args.tag, os.environ.get("CODEBERG_TOKEN", ""))
+        return
+    if args.command == "link-codeberg":
+        link_codeberg(args.target, os.environ.get("CODEBERG_TOKEN", ""))
+        return
     target, data, version = metadata(args.target, args.tag, args.channel, args.changelog, args.create_tag)
     if args.command == "prepare":
         print(json.dumps(data, indent=2))
         return
     path = artifact(target, version)
+    if args.command == "codeberg-release":
+        publish_codeberg_release(path, args.tag, version, data, os.environ.get("CODEBERG_TOKEN", ""))
+        return
     if args.command == "push-tag":
         token = os.environ.get("CODEBERG_TOKEN", "")
         if not token:

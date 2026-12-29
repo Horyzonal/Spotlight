@@ -9,7 +9,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from unittest.mock import patch
+import io
+import urllib.error
+from unittest.mock import MagicMock, patch
 import zipfile
 
 sys.dont_write_bytecode = True
@@ -36,6 +38,33 @@ with tempfile.TemporaryDirectory() as temp:
     commit_notes = "Release 1.5.0\n\n- Improved palette\n- Unicode 雪; literal ${{ secrets.NOT_A_SECRET }}"
     subprocess.run(["git", "-C", str(base), "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", commit_notes], env=git_env, check=True)
     with patch.object(release, "ROOT", base):
+        response = MagicMock()
+        response.__enter__.return_value.status = 201
+        with patch.object(release.urllib.request, "urlopen", return_value=response) as send:
+            for target in targets:
+                release.link_codeberg(target["id"], "test-token")
+                req = send.call_args.args[0]
+                assert req.full_url == "https://codeberg.org/api/v1/packages/horyzon/maven/zone.hory.spotlight%3Aspotlight-" + target["id"] + "/-/link/Spotlight"
+                assert req.get_method() == "POST" and req.data == b""
+                assert req.get_header("Authorization") == "token test-token"
+            release.link_codeberg(targets[0]["id"], "test-token")
+            assert send.call_count == len(targets) + 1
+            for target, token in (("unknown", "test-token"), (targets[0]["id"], "")):
+                try:
+                    release.link_codeberg(target, token)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("Invalid package link accepted")
+            assert send.call_count == len(targets) + 1
+        error = urllib.error.HTTPError("https://codeberg.org", 403, "Forbidden", {}, io.BytesIO(b"test-token denied"))
+        with patch.object(release.urllib.request, "urlopen", side_effect=error):
+            try:
+                release.link_codeberg(targets[0]["id"], "test-token")
+            except RuntimeError as failure:
+                assert "403" in str(failure) and "test-token" not in str(failure)
+            else:
+                raise AssertionError("Package linking failure ignored")
         release.metadata("fabric-26.4", "1.5.0", "release", "", create_tag=True)
         release.metadata("fabric-26.4", "1.5.0", "release", "", create_tag=True)
         release.metadata("fabric-26.4", "v1.5.0", "release", "", create_tag=True)
@@ -93,6 +122,128 @@ with tempfile.TemporaryDirectory() as temp:
             assert "will not be moved" in str(error)
         else:
             raise AssertionError("Existing release tag moved")
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "spotlight-fabric-26.4-1.5.0.jar"
+    path.write_bytes(b"release fixture")
+    for channel in ("release", "beta", "alpha"):
+        data = {"changelog": "Commit notes\n雪", "version_type": channel}
+        uploaded = []
+        def api(route, token, body=None, content_type="application/json", missing_ok=False):
+            assert token == "test-token"
+            if route == "/releases/tags/1.5.0":
+                assert missing_ok
+                return None
+            if route == "/releases":
+                payload = json.loads(body)
+                assert payload == {"tag_name": "1.5.0", "name": "Spotlight 1.5.0", "body": data["changelog"],
+                                   "draft": False, "prerelease": channel != "release"}
+                return {"id": 123, "draft": False, "prerelease": payload["prerelease"]}
+            if route == "/releases/123/assets":
+                return []
+            assert route.startswith("/releases/123/assets?name=")
+            assert content_type == "application/octet-stream"
+            uploaded.append((release.urllib.parse.parse_qs(release.urllib.parse.urlsplit(route).query)["name"][0], body))
+            return {}
+        with patch.object(release, "codeberg_request", side_effect=api):
+            release.publish_codeberg_release(path, "1.5.0", "1.5.0", data, "test-token")
+        assert uploaded == [(path.name, path.read_bytes())]
+    data = {"changelog": "Notes", "version_type": "release"}
+    asset = {"name": path.name, "size": path.stat().st_size,
+             "browser_download_url": "https://codeberg.org/horyzon/Spotlight/releases/download/1.5.0/" + path.name}
+    with patch.object(release, "codeberg_request", side_effect=[{"id": 123, "draft": False, "prerelease": False}, [asset]]) as api, \
+            patch.object(release, "verify_codeberg_asset") as verify:
+        release.publish_codeberg_release(path, "1.5.0", "1.5.0", data, "test-token")
+        verify.assert_called_once_with(asset, path.read_bytes())
+        assert api.call_count == 2  # Complete retry makes no writes.
+    other = dict(asset, name="another.jar")
+    checksum = ("a" * 64 + "  another.jar\n" + "b" * 64 + "  " + path.name + "\n").encode()
+    summary = {"id": 456, "name": "sha256.txt"}
+    for existing, digest, calls in (([], None, 3), ([summary], "old", 4),
+                                    ([summary], release.hashlib.sha256(checksum).hexdigest(), 2)):
+        results = [{"id": 123}, [asset, other] + existing]
+        if calls == 4:
+            results.append(None)
+        if calls > 2:
+            results.append({})
+        with patch.object(release, "codeberg_request", side_effect=results) as api, \
+                patch.object(release, "codeberg_asset_digest", side_effect=["a" * 64, "b" * 64] + ([digest] if existing else [])):
+            release.publish_codeberg_checksums("1.5.0", "test-token")
+            assert api.call_count == calls
+            if calls > 2:
+                assert api.call_args.args == ("/releases/123/assets?name=sha256.txt", "test-token", checksum, "application/octet-stream")
+            if calls == 4:
+                assert api.call_args_list[2].kwargs == {"method": "DELETE"}
+                assert api.call_args_list[2].args[0] == "/releases/123/assets/456"
+    for assets in ([], [asset, asset], [dict(asset, name="unsafe\n.jar")], [asset, summary, summary]):
+        with patch.object(release, "codeberg_request", side_effect=[{"id": 123}, assets]) as api, \
+                patch.object(release, "codeberg_asset_digest", return_value="a" * 64):
+            try:
+                release.publish_codeberg_checksums("1.5.0", "test-token")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Invalid checksum manifest accepted")
+            assert api.call_count == 2
+    with patch.object(release, "codeberg_request", side_effect=[{"id": 123}, [asset, summary]]) as api, \
+            patch.object(release, "codeberg_asset_digest", side_effect=OSError("Download failed")):
+        try:
+            release.publish_codeberg_checksums("1.5.0", "test-token")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("Failed download ignored")
+        assert api.call_count == 2  # Preserve previous summary if hashing fails.
+    with patch.object(release, "codeberg_request", side_effect=[{"id": 123, "draft": False, "prerelease": False}, [asset, asset]]) as api:
+        try:
+            release.publish_codeberg_release(path, "1.5.0", "1.5.0", data, "test-token")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Duplicate attachments accepted")
+        assert api.call_count == 2
+    for contents, succeeds in ((path.read_bytes(), True), (b"x" * path.stat().st_size, False), (b"too short", False), (b"x" * 100, False)):
+        with patch.object(release.urllib.request, "urlopen", return_value=io.BytesIO(contents)) as download:
+            try:
+                release.verify_codeberg_asset(asset, path.read_bytes())
+            except ValueError:
+                assert not succeeds
+            else:
+                assert succeeds
+            assert download.call_args.args[0].get_header("Authorization") is None
+    with patch.object(release.urllib.request, "urlopen") as download:
+        try:
+            release.verify_codeberg_asset(dict(asset, browser_download_url="https://example.invalid/file.jar"), path.read_bytes())
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Untrusted asset URL accepted")
+        download.assert_not_called()
+    for existing in ({"id": 123, "draft": True, "prerelease": False}, {"id": 123, "draft": False, "prerelease": True}):
+        with patch.object(release, "codeberg_request", return_value=existing) as api:
+            try:
+                release.publish_codeberg_release(path, "1.5.0", "1.5.0", data, "test-token")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Existing release channel/draft overwritten")
+            assert api.call_count == 1
+    with patch.object(release, "codeberg_request") as api:
+        try:
+            release.publish_codeberg_release(path, "1.5.0", "1.5.0", data, "")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Missing Codeberg token accepted")
+        api.assert_not_called()
+    for code in (403, 404, 500):
+        error = urllib.error.HTTPError("https://codeberg.org", code, "Error", {}, io.BytesIO(b"test-token denied"))
+        with patch.object(release.urllib.request, "urlopen", side_effect=error):
+            try:
+                release.codeberg_request("/releases/tags/1.5.0", "test-token", missing_ok=True)
+            except RuntimeError as failure:
+                assert code != 404 and "test-token" not in str(failure)
+            else:
+                assert code == 404
 workflow = (root / ".forgejo/workflows/release.yml").read_text()
 inputs = workflow.split("    inputs:\n", 1)[1].split("\njobs:", 1)[0]
 assert re.findall(r"^      (\w+):", inputs, re.MULTILINE) == ["target"]
@@ -104,6 +255,14 @@ assert '"$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificatio
 assert '"$RELEASE_TARGET" build ' not in workflow
 publishing = next(line for line in workflow.splitlines() if 'scripts/dev ' in line and 'publishSpotlightPublicationToCodebergRepository' in line)
 assert '--offline' not in publishing, 'Remote Maven publishing requires network access'
+assert workflow.index('python3 scripts/release link-codeberg --target="$RELEASE_TARGET"') > workflow.index(publishing)
+release_step = next(step for step in workflow.split("      - name:") if step.startswith(" Publish Codeberg repository release\n"))
+assert "if: env.RELEASE_DESTINATION == 'both' || env.RELEASE_DESTINATION == 'codeberg'" in release_step
+assert 'python3 scripts/release codeberg-release --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL"' in release_step
+assert "secrets.CODEBERG_TOKEN" in release_step
+assert 'needs: [plan, release]' in workflow
+assert 'always() && !cancelled()' in workflow
+assert 'python3 scripts/release codeberg-checksums --tag="$RELEASE_TAG"' in workflow
 assert "tags:\n      - '1.*.*'" in workflow
 assert "matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}" in workflow
 assert "max-parallel: 1" in workflow and "push-tag" not in workflow and "--create-tag" not in workflow
@@ -114,4 +273,4 @@ for java, condition in (("17", "matrix.target == 'forge-1.20.1'"),
     assert "if: " + condition in step, java
 for block in re.findall(r"        run: \|\n((?:          .*\n|\n)+)", workflow):
     subprocess.run(["bash", "-n"], input=block, text=True, check=True)
-print("Release checks passed: metadata, dependencies, tags, staged JAR, multipart payload and workflow variables")
+print("Release checks passed: metadata, dependencies, tags, staged JAR, multipart payload, Codeberg package linking, repository releases/retries/checksums and workflow variables")

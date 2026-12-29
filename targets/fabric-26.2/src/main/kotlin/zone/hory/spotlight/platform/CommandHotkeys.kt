@@ -42,11 +42,11 @@ internal object CommandHotkeys {
         listOfNotNull(codes["NUMLOCK"], codes["CAPSLOCK"], codes["SCROLLLOCK"]).toSet()
     }
     private val warned = mutableSetOf<String>()
-    private val modifiers = mapOf(
+    internal val modifiers = mapOf(
         "CTRL" to listOf("LCONTROL", "RCONTROL"),
         "ALT" to listOf("LALT", "RALT"),
         "SHIFT" to listOf("LSHIFT", "RSHIFT"),
-        "SUPER" to listOf("LGUI", "RGUI"),
+        "SUPER" to listOf("LSUPER", "RSUPER"),
     )
     private val modifierCodeSet by lazy { modifiers.values.flatten().mapNotNull { codes[it] }.toSet() }
     private val kpRegex = Regex("^KP_([0-9])$")

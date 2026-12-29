@@ -64,7 +64,8 @@ def batch_build(selected, tasks, args):
         try:
             env = environment(target)
         except ValueError as error:
-            parser.error(str(error))
+            failures.append(target["id"] + ": " + str(error))
+            continue
         directory = ROOT / target["directory"]
         log = directory / "build/target-build.log"
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -120,6 +121,22 @@ def self_check(targets):
             if target["directory"] != ".":
                 delegated = subprocess.run([str(ROOT / target["directory"] / "scripts/dev"), "--dry-run"], cwd=directory, check=True, capture_output=True, text=True)
                 assert json.loads(delegated.stdout)["target"] == target["id"]
+    from unittest.mock import patch
+    from types import SimpleNamespace
+    with tempfile.TemporaryDirectory() as temporary:
+        fixtures = [{"id": "missing-jdk", "directory": temporary}, {"id": "valid-jdk", "directory": temporary}]
+        def fixture_environment(target):
+            if target["id"] == "missing-jdk":
+                raise ValueError("Missing fixture JDK")
+            return {}
+        with patch.dict(batch_build.__globals__, environment=fixture_environment), patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+            try:
+                batch_build(fixtures, ["help"], SimpleNamespace(timeout=10))
+            except SystemExit as error:
+                assert "missing-jdk" in str(error)
+            else:
+                raise AssertionError("Missing JDK not reported")
+            assert run.call_count == 1
     print(f"Passed: {len(targets)} targets; {len(shared)} shared core files; routing and shared source checks")
 
 
