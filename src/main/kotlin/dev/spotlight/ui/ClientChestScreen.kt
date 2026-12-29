@@ -1,315 +1,526 @@
 package dev.spotlight.ui
 
+import com.mojang.blaze3d.platform.InputConstants
+import dev.spotlight.core.Entry
+import dev.spotlight.core.Fuzzy
+import dev.spotlight.platform.ChestTemplate
+import dev.spotlight.platform.ClientChestLibrary
 import dev.spotlight.platform.ClientItemStorage
+import dev.spotlight.platform.SpotlightClipboard
 import dev.spotlight.platform.notifySpotlight
-import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.client.gui.components.AbstractContainerWidget
+import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.components.Button
-import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.components.Tooltip
-import net.minecraft.client.renderer.RenderPipelines
-import net.minecraft.resources.Identifier
+import net.minecraft.client.gui.components.events.GuiEventListener
+import net.minecraft.client.gui.narration.NarrationElementOutput
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
-import net.minecraft.nbt.CompoundTag
-import net.minecraft.world.entity.player.Player
-import net.minecraft.world.inventory.ContainerInput
-import net.minecraft.world.level.GameType
-import com.mojang.blaze3d.platform.InputConstants
-import net.minecraft.client.gui.components.AbstractWidget
-import net.minecraft.client.gui.narration.NarrationElementOutput
 import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.network.chat.Component
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.level.GameType
 
-class ClientChestScreen private constructor(private val parent: Screen?, private val local: ClientChestMenu) :
-    dev.spotlight.LocalContainerScreen(local, catalogText("Client chest · LOCAL")) {
-    constructor(parent: Screen? = null) : this(parent, createMenu())
-    private var page = 1
-    private var query = ""
-    private var offset = 0
-    private var notice = "Real inventory unchanged · cursor saved on close"
-    private var matches = emptyList<Pair<String, CompoundTag>>()
-    private var loadedRevision = -1L
-    private lateinit var search: EditBox
-    private lateinit var rename: Button
-    private lateinit var layout: ClientChestLayout
-    companion object {
-        private fun createMenu(): ClientChestMenu {
-            val client = Minecraft.getInstance()
-            val actor = object : Player(requireNotNull(client.level) { "Join a world first" }, requireNotNull(client.player).gameProfile) {
-                override fun gameMode() = GameType.SURVIVAL
-            }
-            return ClientChestMenu(actor, ClientItemStorage::decode, ClientItemStorage::encode) { _, _, _ -> error("Screen not initialized") }
-        }
+internal data class TemplateGridLayout(val width: Int) {
+    val columns = ((width - 8).coerceAtLeast(1) / 160).coerceIn(1, 4)
+    val cellWidth = ((width - 8).coerceAtLeast(1) / columns).coerceAtLeast(1)
+    val cardHeight = 60
+    val step = 66
+    fun x(index: Int) = 4 + index % columns * cellWidth
+    fun y(index: Int) = index / columns * step
+    fun contentHeight(count: Int) = if (count == 0) 0 else ((count + columns - 1) / columns) * step - 6
+}
+
+internal fun inventoryCopyPosition(slot: Int): Pair<Int, Int> {
+    require(slot in 0..40)
+    return when {
+        slot < 9 -> slot * 18 to 76
+        slot < 36 -> (slot - 9) % 9 * 18 to 18 + (slot - 9) / 9 * 18
+        else -> (slot - 36) * 18 to 114
     }
-    private fun attempt(action: () -> Unit) {
-        try { action() } catch (e: Exception) { notice = e.message ?: e.javaClass.simpleName; triggerImmediateNarration(true) }
+}
+
+internal enum class ChestShortcut { SEARCH, SAVE_HELD, INVENTORY, NEW_COLLECTION, MORE, REMOVE }
+
+internal fun chestShortcut(key: Int, primary: Boolean, shift: Boolean, alt: Boolean, editing: Boolean, selected: Boolean): ChestShortcut? {
+    if (alt || shift) return null
+    if (!primary) return if (key == InputConstants.KEY_DELETE && !editing && selected) ChestShortcut.REMOVE else null
+    return when (key) {
+        InputConstants.KEY_F -> ChestShortcut.SEARCH
+        InputConstants.KEY_S -> ChestShortcut.SAVE_HELD
+        InputConstants.KEY_I -> ChestShortcut.INVENTORY
+        InputConstants.KEY_N -> ChestShortcut.NEW_COLLECTION
+        InputConstants.KEY_K -> if (selected) ChestShortcut.MORE else null
+        else -> null
+    }
+}
+
+/** Templates only. Real items change exclusively through the explicit Creative obtain action. */
+class ClientChestScreen(private val parent: Screen? = null) : Screen(catalogText("Client chest · Item library")) {
+    private data class Template(val saved: ChestTemplate, val stack: ItemStack, val error: String?) {
+        val id: String get() = saved.raw.getStringOr("id", "Unknown item")
+        val name: String get() = if (stack.isEmpty) id else stack.hoverName.string
+        val searchEntry by lazy { Entry(saved.key, name, "${saved.collection} $id ${saved.raw}") }
+    }
+    private var collection: Int? = null
+    private var saveCollection: Int? = null
+    private lateinit var collectionButton: Button
+    private lateinit var saveHeldButton: Button
+    private var query = ""
+    private var notice = "Templates are copies. Saving never removes real items."
+    private var error = false
+    private var loadedRevision = -1L
+    private var selectedKey: String? = null
+    private var savedScroll = 0.0
+    private var restoreGridFocus = false
+    private var ticks = 0
+    private var collections = emptyList<Pair<Int, String>>()
+    private var templates = emptyList<Template>()
+    private var matches = emptyList<Template>()
+    private var left = 0
+    private var panelWidth = 1
+    private lateinit var search: SpotlightEditBox
+    private lateinit var grid: TemplateGrid
+
+    override fun isPauseScreen() = false
+    override fun onClose() {
+        val container = parent as? net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>
+        minecraft.gui.setScreen(if (container == null || container.menu === minecraft.player?.containerMenu) parent else null)
+    }
+    override fun setInitialFocus() {
+        if (restoreGridFocus && ::grid.isInitialized) { setFocused(grid); grid.selected?.let { grid.setFocused(it) } }
+        else if (::search.isInitialized) setFocused(search) else super.setInitialFocus()
+    }
+    private fun rememberGrid() {
+        if (!::grid.isInitialized) return
+        selectedKey = grid.selected?.template?.saved?.key
+        savedScroll = grid.scrollAmount()
+        restoreGridFocus = focused === grid
+    }
+    override fun removed() {
+        rememberGrid()
+        super.removed()
+    }
+    override fun repositionElements() {
+        rememberGrid()
+        rebuildWidgets()
     }
     override fun init() {
-        super.init()
-        layout = ClientChestLayout(width, height)
-        leftPos = layout.left
-        topPos = layout.top
-        search = addRenderableWidget(EditBox(font, leftPos, topPos - 18, imageWidth, 16, catalogText("Search all saved pages")))
-        search.setHint(catalogText("Search all saved pages"))
-        search.setTooltip(Tooltip.create(catalogText("Live search across saved pages · results open source page")))
+        panelWidth = minOf(720, (width - 16).coerceAtLeast(1))
+        left = (width - panelWidth) / 2
+        search = addRenderableWidget(SpotlightEditBox(font, left, 36, panelWidth, 20, catalogText("Search templates")))
         search.setMaxLength(200)
+        search.setHint(catalogText("Search names, IDs, collections, components"))
+        search.setTooltip(Tooltip.create(catalogText("Search names, IDs, collections, components · $primaryModifierLabel+F")))
         search.value = query
-        search.setResponder(searchResponder)
-        fun button(label: String, row: Int, action: () -> Unit): Button {
-            val paired = row <= 1 || row >= 10
-            val buttonWidth = if (paired) (layout.sidebarWidth - 2) / 2 else layout.sidebarWidth
-            val x = layout.sidebarLeft + if (row == 1 || row == 11) buttonWidth + 2 else 0
-            val y = topPos + (if (row <= 1) 0 else if (row >= 10) 9 else row - 1) * 18
-            val caption = when (row) { 0 -> "Prev"; 1 -> "Next"; 8 -> "Copy held"; 9 -> "Obtain cursor"; 10 -> "Clear"; else -> label }
-            return addRenderableWidget(Button.builder(catalogText(caption)) { attempt(action) }
-                .bounds(x, y, buttonWidth, 18).tooltip(Tooltip.create(catalogText(label))).build())
+        search.setResponder { query = it; filter() }
+        val quarter = panelWidth / 4
+        listOf<Pair<String, () -> Unit>>(
+            "Collections…" to { chooseCollection() },
+            "Save held" to { save(requireNotNull(minecraft.player) { "Join a world first" }.mainHandItem) },
+            "From inventory…" to { minecraft.gui.setScreen(SaveInventoryScreen()) },
+            "Library…" to { libraryMenu() },
+        ).forEachIndexed { index, (label, action) ->
+            val button = addRenderableWidget(catalogButton(label, left + index * quarter, 60,
+                (if (index == 3) panelWidth - index * quarter else quarter - 2).coerceAtLeast(1)) { attempt { action() } })
+            if (index == 0) collectionButton = button
+            if (index == 1) saveHeldButton = button
+            if (index == 2) button.setTooltip(Tooltip.create(catalogText("$primaryModifierLabel+I · Pick an inventory item to save a copy; real item unchanged")))
+            if (index == 3) button.setTooltip(Tooltip.create(catalogText("Manage the library · $primaryModifierLabel+N New collection")))
         }
-        button("Previous", 0) { if (query.isBlank()) { if (page > 1) page-- } else offset = (offset - 54).coerceAtLeast(0); reload() }
-        button("Next", 1) { if (query.isBlank()) { if (page < Int.MAX_VALUE) page++ } else if (offset + 54 < matches.size) offset += 54; reload() }
-        button("Go to page", 2) { prompt("Go to page", page.toString()) { page = it.toInt().also { n -> require(n > 0) }; query = "" } }
-        button("Find page", 3) { prompt("Search page names") { value ->
-            val pages = ClientItemStorage.pages(value)
-            require(pages.isNotEmpty()) { "No saved page matches" }
-            minecraft.gui.setScreen(PageMatchesScreen(this, pages) { page = it; query = "" })
-        } }
-        rename = button("Rename", 4) { requirePage(); prompt("Page name", ClientItemStorage.page(page).getStringOr("Name", ""), onResultFocus = { setFocused(rename) }) { ClientItemStorage.renamePage(page, it); notifySpotlight("Page renamed") } }
-        button("Export .nbt", 5) { requirePage(); prompt("Export vanilla chest NBT", "page-$page.nbt", "Local exports folder · never overwrites") { ClientItemStorage.exportPage(page, it); notifySpotlight("Page exported") } }
-        button("Import .nbt", 6) { requirePage(); prompt("Import vanilla chest NBT", "page-$page.nbt", "Local exports folder · empty page required") { ClientItemStorage.importPage(page, it); notifySpotlight("Page imported") } }
-        button("Revisions", 7) { minecraft.gui.setScreen(RevisionScreen(this)) }
-        button("Copy held (real → local)", 8) { if (loadedRevision != ClientItemStorage.revision()) reload(); local.copySource(requireNotNull(minecraft.player).mainHandItem); notice = "Held item copied; real inventory unchanged"; notifySpotlight(notice) }
-        button("Obtain cursor (Creative)", 9) {
-            val raw = requireNotNull(ClientItemStorage.cursor()) { "Pick up a local item first" }
-            ClientItemStorage.give(listOf(raw))
-            notice = "Creative copy requested; local cursor retained"
-            notifySpotlight(notice)
-        }
-        button("Clear search", 10) { search.setResponder(java.util.function.Consumer<String> { }); search.value = ""; query = ""; offset = 0; search.setResponder(searchResponder); reload() }
-        button("Close", 11) { onClose() }
+        grid = addRenderableWidget(TemplateGrid((height - 126).coerceAtLeast(1), 86))
         attempt { reload() }
+        grid.setScrollAmount(savedScroll)
     }
-    private fun requirePage() = check(query.isBlank()) { "Clear search to edit a page" }
-    private fun prompt(title: String, value: String = "", hint: String = "", onResultFocus: () -> Unit = {}, action: (String) -> Unit) {
-        minecraft.gui.setScreen(PromptScreen(this, title, value, hint, action, onResultFocus))
+    private fun attempt(action: () -> Unit) {
+        try { action() } catch (failure: Exception) {
+            val message = failure.message ?: failure.javaClass.simpleName
+            val announce = !error || notice != message
+            notice = message
+            error = true
+            if (announce) triggerImmediateNarration(true)
+        }
     }
-    private val searchResponder = java.util.function.Consumer<String> { value -> attempt { query = value; offset = 0; reload() } }
-
+    private fun changed(message: String, action: () -> Unit) {
+        action()
+        notice = message
+        error = false
+        reload()
+    }
     private fun reload() {
-        local.persist = { items, inventory, cursor ->
-            ClientItemStorage.atomicReplacePageItems(page, items, cursor, null, inventory)
-            loadedRevision = ClientItemStorage.revision()
+        val revision = ClientChestLibrary.revision()
+        collections = ClientChestLibrary.collections()
+        if (collections.none { it.first == collection }) collection = null
+        if (loadedRevision != revision) {
+            templates = ClientChestLibrary.entries().map { saved ->
+                try { Template(saved, ClientItemStorage.decode(saved.raw.copy()), null) }
+                catch (failure: Exception) { Template(saved, ItemStack.EMPTY, failure.message ?: "Unavailable item") }
+            }
+            loadedRevision = revision
         }
-        local.readOnly = true
-        val items = if (query.isNotBlank()) {
-            matches = searchVaultItems(query, ClientItemStorage.pages().flatMap { (number, name) ->
-                ClientItemStorage.items(ClientItemStorage.page(number)).map { (slot, raw) -> "$number:$slot $name" to raw }
-            }) { runCatching { ClientItemStorage.decode(it).hoverName.string }.getOrDefault("") }
-            offset = offset.coerceAtMost(((matches.size - 1).coerceAtLeast(0) / 54) * 54)
-            matches.drop(offset).take(54).mapIndexed { index, entry -> index to entry.second }.toMap()
-        } else ClientItemStorage.items(ClientItemStorage.page(page))
-        local.load(items, ClientItemStorage.localInventory(), ClientItemStorage.cursor())
-        local.readOnly = query.isNotBlank()
-        isQuickCrafting = false
-        quickCraftSlots.clear()
-        loadedRevision = ClientItemStorage.revision()
+        filter()
+        updateSaveButtons()
     }
-    override fun localSlotClicked(slotId: Int, button: Int, input: ContainerInput) {
-        attempt {
-            if (local.readOnly) {
-                if (slotId in 0..53 && input == ContainerInput.PICKUP) {
-                    val target = matches.getOrNull(offset + slotId) ?: return@attempt
-                    val address = target.first.substringBefore(' ').split(':')
-                    page = address[0].toInt()
-                    search.setResponder(java.util.function.Consumer<String> { }); search.value = ""; query = ""; offset = 0; search.setResponder(searchResponder); reload()
-                    notice = "Opened source page $page · slot ${address[1].toInt() + 1}; no item moved"
+    private fun updateSaveButtons() {
+        val target = collections.firstOrNull { it.first == (collection ?: saveCollection) } ?: collections.firstOrNull()
+        val destination = target?.second ?: "Saved items (created automatically)"
+        saveHeldButton.active = minecraft.player?.mainHandItem?.isEmpty == false
+        saveHeldButton.setTooltip(Tooltip.create(catalogText("$primaryModifierLabel+S · Save held copy to $destination · real item unchanged")))
+        collectionButton.message = catalogText("${collections.firstOrNull { it.first == collection }?.second ?: "All collections"} ▾")
+        collectionButton.setTooltip(Tooltip.create(catalogText("Choose a collection to browse and save into · $primaryModifierLabel+N New collection")))
+    }
+    private fun filter() {
+        val scoped = templates.filter { collection == null || it.saved.page == collection }
+        val indexed = scoped.associateBy { it.saved.key }
+        matches = if (query.isBlank()) scoped else Fuzzy.search(query, scoped.map { it.searchEntry }, limit = scoped.size)
+            .map { indexed.getValue(it.id) }
+        if (::grid.isInitialized) grid.show(matches)
+    }
+    private fun menu(actions: List<PaletteMenuAction>, heading: String) { minecraft.gui.setScreen(CommandMenuScreen(this, actions, heading)) }
+    private fun chooseCollection() {
+        menu(listOf(PaletteMenuAction("All collections · ${templates.size} templates") { collection = null; filter(); updateSaveButtons() }) +
+            collections.map { (page, name) ->
+                PaletteMenuAction("$name · ${templates.count { it.saved.page == page }}/54") { collection = page; filter(); updateSaveButtons() }
+            } + PaletteMenuAction("New collection…") { newCollection() }, "Collections")
+    }
+    private fun newCollection() {
+        minecraft.gui.setScreen(PromptScreen(this, "New collection", "", "1–128 characters") { name ->
+            changed("Collection created") { collection = ClientChestLibrary.create(name) }
+        })
+    }
+    private fun save(stack: ItemStack) {
+        if (loadedRevision != ClientChestLibrary.revision()) reload()
+        require(!stack.isEmpty) { "Choose a non-empty item" }
+        val copy = stack.copy()
+        val target = collections.firstOrNull { it.first == (collection ?: saveCollection) } ?: collections.firstOrNull()
+        val destination = target?.second ?: "Saved items"
+        changed("Saved ${copy.hoverName.string} to $destination; real item unchanged") {
+            saveCollection = if (target == null) ClientChestLibrary.create(destination, copy)
+                else target.first.also { ClientChestLibrary.save(it, copy) }
+        }
+    }
+    private inner class SaveInventoryScreen : StorageScreen(this@ClientChestScreen, "Save from inventory") {
+        override fun build() {
+            val target = collections.firstOrNull { it.first == (collection ?: saveCollection) } ?: collections.firstOrNull()
+            text("Click to save into ${target?.second ?: "Saved items"}. Real items unchanged.")
+            val inventory = requireNotNull(minecraft.player) { "Join a world first" }.inventory
+            val top = cursorY
+            text("Inventory")
+
+            cursorY = top + 100
+            text("Armor / Offhand")
+            for (slot in 0 until inventory.containerSize) {
+                val stack = inventory.getItem(slot).copy()
+                val (x, y) = inventoryCopyPosition(slot)
+                addRenderableWidget(CopySlot(left + x, top + y, stack,
+                    "Save slot $slot", !stack.isEmpty, size = 18) {
+                    attempt {
+                        this@ClientChestScreen.save(stack)
+                        minecraft.gui.setScreen(this@ClientChestScreen)
+                    }
+                })
+            }
+            cursorY = top + 140
+            row("Back") { onClose() }
+        }
+    }
+    private fun libraryMenu() {
+        val selected = collections.firstOrNull { it.first == collection }
+        val page = selected?.first
+        val name = selected?.second.orEmpty()
+        menu(listOf(
+            PaletteMenuAction("New collection…", group = "Library") { newCollection() },
+            PaletteMenuAction("Import collection…", group = "Library") {
+                minecraft.gui.setScreen(PromptScreen(this, "Import collection", "collection.nbt", "Local exports folder · creates a new collection") { filename ->
+                    changed("Collection imported; existing collections unchanged") { collection = ClientChestLibrary.importCollection(filename) }
+                })
+            },
+            PaletteMenuAction("Recover legacy cursor / inventory", ClientChestLibrary.hasLegacy(), group = "Library") {
+                attempt { changed("Legacy copies recovered; original metadata preserved") { ClientChestLibrary.recoverLegacy() } }
+            },
+            PaletteMenuAction("Revision history…", group = "Library") { minecraft.gui.setScreen(RevisionScreen(this)) },
+            PaletteMenuAction("Rename $name…", page != null, group = "Selected collection") {
+                minecraft.gui.setScreen(PromptScreen(this, "Rename collection", name, "1–128 characters") { value ->
+                    changed("Collection renamed") { ClientChestLibrary.rename(requireNotNull(page), value) }
+                })
+            },
+            PaletteMenuAction("Export $name…", page != null, group = "Selected collection") {
+                minecraft.gui.setScreen(PromptScreen(this, "Export collection", "collection-$page.nbt", "Local exports folder · never overwrites") { filename ->
+                    changed("Collection exported") { ClientChestLibrary.export(requireNotNull(page), filename) }
+                })
+            },
+            PaletteMenuAction("Delete empty collection…", page != null && templates.none { it.saved.page == page }, group = "Selected collection") {
+                minecraft.gui.setScreen(ConfirmSpotlightScreen(this, "Delete $name?", "Only an empty collection can be deleted. Recovery backups are protected.") {
+                    attempt { changed("Collection deleted") { ClientChestLibrary.removeCollection(requireNotNull(page)) } }
+                })
+            },
+            PaletteMenuAction("Back", group = "Library") { },
+        ), "Library")
+    }
+    private fun actions(template: Template) {
+        val saved = template.saved
+        menu(listOf(
+            PaletteMenuAction("Inspect ${template.name}", group = saved.collection) {
+                inspect(template)
+            },
+
+            PaletteMenuAction("Copy item ID", group = "Template") { attempt { SpotlightClipboard.copy(template.id) } },
+            PaletteMenuAction("Copy item data", group = "Template") { attempt { SpotlightClipboard.copy(saved.raw.toString()) } },
+            PaletteMenuAction("Move to collection…", group = "Template") { attempt { transfer(saved, true) } },
+            PaletteMenuAction("Duplicate to collection…", group = "Template") { attempt { transfer(saved, false) } },
+            PaletteMenuAction("Remove template…", group = "Template") { confirmRemoval(template) },
+        ), template.name)
+    }
+    private fun confirmRemoval(template: Template) {
+        minecraft.gui.setScreen(ConfirmSpotlightScreen(this, "Remove ${template.name}?", "Removes this saved template only. Real items stay unchanged; revision history retains prior copies.") {
+            attempt { changed("Template removed") { ClientChestLibrary.remove(template.saved) } }
+        })
+    }
+    private fun inspect(template: Template) { minecraft.gui.setScreen(TemplateDetailsScreen(template)) }
+    private inner class TemplateDetailsScreen(private val template: Template) : Screen(catalogText(if (template.stack.isEmpty) Component.literal(template.name) else template.stack.styledHoverName)) {
+        private var quantity = template.stack.count.coerceAtLeast(1).toString()
+        private var status = ""
+        override fun isPauseScreen() = false
+        override fun onClose() { minecraft.gui.setScreen(this@ClientChestScreen) }
+        override fun init() {
+            val panelWidth = minOf(560, (width - 16).coerceAtLeast(1))
+            val left = (width - panelWidth) / 2
+            val detail = "Saved in ${template.saved.collection}\n${template.error.orEmpty()}"
+            val text = paletteDetailsText(template.searchEntry, template.stack, detail,
+                minecraft.player?.inventory, minecraft.connection?.registryAccess())
+            addRenderableWidget(catalogDetails(left, 28, panelWidth, (height - 116).coerceAtLeast(1), catalogText(text), font))
+            val count = addRenderableWidget(SpotlightEditBox(font, left, height - 80, minOf(76, panelWidth), 20, catalogText("Quantity")))
+            count.setMaxLength(3)
+            count.value = quantity
+            count.setResponder { quantity = it }
+            count.setTooltip(Tooltip.create(catalogText("Quantity: 1–${template.stack.maxStackSize}")))
+            val quarter = panelWidth / 4
+            val obtain = addRenderableWidget(catalogButton("Obtain", left, height - 28, (quarter - 2).coerceAtLeast(1)) {
+                try {
+                    val number = quantity.trim().toIntOrNull() ?: throw IllegalArgumentException("Enter a whole number")
+                    ClientChestLibrary.obtain(template.saved, number)
+                    status = "Requested $number × ${template.name}; template unchanged"
+                    notifySpotlight(status)
+                } catch (failure: Exception) {
+                    status = failure.message ?: failure.javaClass.simpleName
+                    notifySpotlight("Could not obtain item: $status")
+                    triggerImmediateNarration(true)
                 }
-            } else {
-                            if (loadedRevision != ClientItemStorage.revision()) { reload(); notice = "Storage changed; click again"; return@attempt }
-                            local.clicked(slotId, button, input, local.actor)
-                        }
+            })
+            obtain.active = !template.stack.isEmpty && minecraft.gameMode?.playerMode == GameType.CREATIVE && minecraft.player?.abilities?.instabuild == true
+            obtain.setTooltip(Tooltip.create(catalogText("Creative only · adds a copy to real inventory · server may reject")))
+            addRenderableWidget(catalogButton("Copy ID", left + quarter, height - 28, (quarter - 2).coerceAtLeast(1)) {
+                SpotlightClipboard.copy(template.id)
+                status = "Item ID copied"
+            })
+            addRenderableWidget(catalogButton("More…", left + quarter * 2, height - 28, (quarter - 2).coerceAtLeast(1)) {
+                this@ClientChestScreen.attempt { actions(template) }
+            })
+            addRenderableWidget(catalogButton("Back", left + quarter * 3, height - 28, (panelWidth - quarter * 3).coerceAtLeast(1)) { onClose() })
+        }
+        override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+            g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+            menuBegin(g)
+            super.extractRenderState(g, mouseX, mouseY, delta)
+            val panelWidth = minOf(560, (width - 16).coerceAtLeast(1))
+            val left = (width - panelWidth) / 2
+            val inset = if (template.stack.isEmpty) 0 else 24
+            if (!template.stack.isEmpty) {
+                g.item(template.stack, left, 4)
+                g.itemDecorations(font, template.stack, left, 4)
+                if (mouseX in left until left + 20 && mouseY in 2..22)
+                    g.setTooltipForNextFrame(font, template.stack, mouseX, mouseY)
+            }
+            g.themeText(font, catalogClip(font, title, (panelWidth - inset).coerceAtLeast(0)), left + inset, 10, SpotlightTheme.color(0xFFF2F5FC))
+            g.themeText(font, catalogClip(font, "Quantity · Creative only", (panelWidth - 84).coerceAtLeast(0)), left + 84, height - 74, SpotlightTheme.color(0xFF9DADC3))
+            g.themeText(font, catalogClip(font, status, panelWidth), left, height - 48, SpotlightTheme.color(0xFF9DADC3))
+            menuEnd(g)
         }
     }
-    // Never call vanilla packet paths: neither this menu nor its actor is installed on real player.
-    override fun handleSlotStateChanged(slotId: Int, containerId: Int, newState: Boolean) {}
-    override fun mouseScrolled(x: Double, y: Double, horizontal: Double, vertical: Double) = false
+    private fun transfer(saved: ChestTemplate, move: Boolean) {
+        val destinations = collections.filter { !move || it.first != saved.page }
+        require(destinations.isNotEmpty()) { "Create another collection first" }
+        menu(destinations.map { (page, name) -> PaletteMenuAction("${if (move) "Move" else "Duplicate"} to $name") {
+            attempt { changed(if (move) "Template moved" else "Template duplicated") {
+                if (move) ClientChestLibrary.move(saved, page) else ClientChestLibrary.duplicate(saved, page)
+            } }
+        } }, if (move) "Move template" else "Duplicate template")
+    }
+    override fun tick() {
+        super.tick()
+        saveHeldButton.active = minecraft.player?.mainHandItem?.isEmpty == false
+        if (!error || ++ticks % 20 == 0) attempt { if (loadedRevision != ClientChestLibrary.revision()) reload() }
+    }
     override fun keyPressed(event: KeyEvent): Boolean {
-        if (search.isFocused) {
-            if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE) { onClose(); return true }
-            return search.keyPressed(event)
+        val selected = grid.selected?.template
+        val shortcut = chestShortcut(event.key(), primaryModifier(event), event.hasShiftDown(), event.hasAltDown(),
+            focused is net.minecraft.client.gui.components.EditBox, selected != null)
+        if (shortcut != null) {
+            attempt {
+                when (shortcut) {
+                    ChestShortcut.SEARCH -> setFocused(search)
+                    ChestShortcut.SAVE_HELD -> if (saveHeldButton.active) save(requireNotNull(minecraft.player).mainHandItem)
+                    ChestShortcut.INVENTORY -> minecraft.gui.setScreen(SaveInventoryScreen())
+                    ChestShortcut.NEW_COLLECTION -> newCollection()
+                    ChestShortcut.MORE -> actions(requireNotNull(selected))
+                    ChestShortcut.REMOVE -> confirmRemoval(requireNotNull(selected))
+                }
+            }
+            return true
+        }
+        if ((search.isFocused || focused === grid) && !primaryModifier(event) && !event.hasAltDown()) {
+            val delta = when {
+                event.isUp -> -grid.columns
+                event.isDown -> grid.columns
+                focused === grid && event.key() == InputConstants.KEY_LEFT -> -1
+                focused === grid && event.key() == InputConstants.KEY_RIGHT -> 1
+                event.key() == InputConstants.KEY_PAGEUP -> -grid.columns * (grid.height / 66).coerceAtLeast(1)
+                event.key() == InputConstants.KEY_PAGEDOWN -> grid.columns * (grid.height / 66).coerceAtLeast(1)
+                else -> 0
+            }
+            if (delta != 0) {
+                val navigating = focused === grid
+                setFocused(grid)
+                if (navigating) grid.move(delta) else grid.selected?.let { grid.setFocused(it) }
+                return true
+            }
+            if (event.isConfirmation && (focused === grid || event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER)) {
+                grid.selected?.let { inspect(it.template) }
+                return true
+            }
         }
         return super.keyPressed(event)
     }
-    override fun containerTick() { attempt { if (loadedRevision != ClientItemStorage.revision()) reload() } }
-    override fun removed() { local.removed(local.actor) }
-    override fun onClose() { minecraft.gui.setScreen(parent) }
-    override fun extractLabels(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int) {
-        g.text(font, title, titleLabelX, titleLabelY, 0xFF404040.toInt(), false)
-        g.text(font, catalogText("Local inventory"), inventoryLabelX, inventoryLabelY, 0xFF404040.toInt(), false)
-    }
-    override fun extractBackground(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-        val texture = Identifier.withDefaultNamespace("textures/gui/container/generic_54.png")
-        g.blit(RenderPipelines.GUI_TEXTURED, texture, leftPos, topPos, 0f, 0f, imageWidth, 125, 256, 256)
-        g.blit(RenderPipelines.GUI_TEXTURED, texture, leftPos, topPos + 125, 0f, 126f, imageWidth, 96, 256, 256)
-        g.fill(layout.sidebarLeft - 2, topPos - 2, layout.sidebarLeft + layout.sidebarWidth + 2, topPos + imageHeight, 0xB0101010.toInt())
-        local.unavailable.filter { it in local.slots.indices }.forEach { index ->
-            val slot = local.slots[index]
-            val x = leftPos + slot.x; val y = topPos + slot.y
-            g.fill(x, y, x + 16, y + 16, 0x99893C46.toInt())
-            g.text(font, "?", x + 5, y + 4, 0xFFFFFFFF.toInt(), false)
-        }
-    }
-    override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-        menuBegin(g)
-        super.extractRenderState(g, mouseX, mouseY, delta)
-        val label = if (query.isBlank()) "Page $page · ${runCatching { ClientItemStorage.page(page).getStringOr("Name", "") }.getOrDefault("")}" else "${matches.size} matches · ${offset / 54 + 1} · click opens source"
-        g.text(font, catalogClip(font, label, layout.sidebarWidth), layout.sidebarLeft, topPos - 13, 0xFFFFFFFF.toInt(), false)
-        g.text(font, catalogClip(font, notice, layout.sidebarWidth), layout.sidebarLeft, topPos + 184, 0xFFFFCC99.toInt(), false)
-        g.text(font, "LOCAL only", layout.sidebarLeft, topPos + 198, 0xFFCCCCCC.toInt(), false)
-        g.text(font, catalogClip(font, "Cursor saved on close", layout.sidebarWidth), layout.sidebarLeft, topPos + 210, 0xFFCCCCCC.toInt(), false)
-        if (mouseX >= layout.sidebarLeft && mouseX < layout.sidebarLeft + layout.sidebarWidth) {
-            if (mouseY in topPos - 18 until topPos) g.setTooltipForNextFrame(catalogText(label), mouseX, mouseY)
-            if (mouseY in topPos + 182 until topPos + imageHeight) g.setTooltipForNextFrame(catalogText("$notice · Real inventory unchanged · cursor saved on close"), mouseX, mouseY)
-        }
-        hoveredSlot?.takeIf { it.index in local.unavailable }?.let { g.setTooltipForNextFrame(catalogText("Unavailable item · raw NBT preserved · slot locked"), mouseX, mouseY) }
-        menuEnd(g)
-    }
-}
-
-internal class ClientChestLayout(width: Int, height: Int) {
-    val sidebarWidth = minOf(144, (width - 190).coerceAtLeast(40))
-    val left = ((width - 176 - 8 - sidebarWidth) / 2).coerceAtLeast(0)
-    val top = maxOf(18, (height - 222) / 2)
-    val sidebarLeft = left + 176 + 8
-}
-
-abstract class StorageScreen(private val parent: Screen?, title: String) : Screen(catalogText(title)) {
-    protected var cursorY = 30
-    protected var left = 0
-    protected var notice = ""
-    private var gridTop: Int? = null
-    private var scrollOffset = 0
-    private var contentBottom = 0
-    protected abstract fun build()
-    override fun isPauseScreen() = false
-    override fun onClose() { minecraft.gui.setScreen(parent) }
-    override fun init() {
-        left = maxOf(4, (width - 360) / 2)
-        val savedScroll = scrollOffset
-        scrollOffset = 0
-        cursorY = 30
-        gridTop = null
-        attempt { build() }
-        if (children().isEmpty()) row("Close") { onClose() }
-        contentBottom = cursorY
-        scrollBy(savedScroll)
-    }
-    protected fun contentContains(x: Double, y: Double) = storageContentContains(width, height, x, y)
-    override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean =
-        contentContains(event.x(), event.y()) && super.mouseClicked(event, doubleClick)
-    override fun mouseReleased(event: MouseButtonEvent): Boolean {
-        if (!contentContains(event.x(), event.y())) { isDragging = false; return false }
-        return super.mouseReleased(event)
-    }
-    override fun mouseDragged(event: MouseButtonEvent, dx: Double, dy: Double): Boolean =
-        contentContains(event.x(), event.y()) && super.mouseDragged(event, dx, dy)
-    override fun mouseMoved(x: Double, y: Double) { if (contentContains(x, y)) super.mouseMoved(x, y) }
-    private fun scrollBy(amount: Int) {
-        val next = (scrollOffset + amount).coerceIn(0, (contentBottom - height + 24).coerceAtLeast(0))
-        val delta = next - scrollOffset
-        children().filterIsInstance<AbstractWidget>().forEach { it.y -= delta }
-        gridTop = gridTop?.minus(delta)
-        scrollOffset = next
-    }
-    override fun mouseScrolled(x: Double, y: Double, horizontal: Double, vertical: Double): Boolean {
-            if (!contentContains(x, y)) return false
-            scrollBy((-vertical * 24).toInt()); return true
-        }
-    override fun keyPressed(event: KeyEvent): Boolean {
-        val handled = super.keyPressed(event)
-        (focused as? AbstractWidget)?.let { if (it.y < 26) scrollBy(it.y - 26) else if (it.bottom > height - 20) scrollBy(it.bottom - height + 20) }
-        return handled
-    }
-    protected fun rebuild() { rebuildWidgets() }
-    protected fun attempt(action: () -> Unit) { try { action() } catch (e: Exception) { notice = e.message ?: e.javaClass.simpleName; triggerImmediateNarration(true) } }
-    protected fun prompt(title: String, value: String = "", hint: String = "", action: (String) -> Unit) { minecraft.gui.setScreen(PromptScreen(this, title, value, hint, action)) }
-    protected fun text(value: String) {
-        val y = cursorY
-        addRenderableOnly(net.minecraft.client.gui.components.Renderable { g, _, _, _ -> g.themeText(font, catalogClip(font, value, 360), left, y - scrollOffset, SpotlightTheme.color(0xFFF2F5FC)) })
-        cursorY += 14
-    }
-    protected fun row(vararg labels: String, action: (Int) -> Unit) {
-        val w = 360 / labels.size
-        labels.forEachIndexed { index, label -> addRenderableWidget(catalogButton(label, left + index * w, cursorY, w - 2) { attempt { action(index) } }) }
-        cursorY += 24
-    }
-    protected fun grid(stacks: Map<Int, CompoundTag>, choose: ((Int) -> Unit)? = null) {
-        gridTop = cursorY
-        repeat(54) { slot ->
-            val raw = stacks[slot]
-            var error: String? = null
-            val stack = if (raw == null) ItemStack.EMPTY else try { ClientItemStorage.decode(raw) } catch (e: Exception) { error = e.message; ItemStack.EMPTY }
-            addRenderableWidget(CopySlot(left + slot % 9 * 20, cursorY + slot / 9 * 20, stack, error ?: "Saved slot ${slot + 1}", choose != null) { attempt { choose?.invoke(slot) } })
-        }
-        cursorY += 124
-    }
-    protected fun removalSlot(event: MouseButtonEvent): Int? = storageRemovalSlot(width, height, left, gridTop, event)
-        protected fun gridSlot(x: Double, y: Double): Int? = storageGridSlot(width, height, left, gridTop, x, y)
+    override fun getNarrationMessage(): Component = catalogText("Client chest item library. ${matches.size} templates. $notice")
     override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(g)
-        g.enableScissor(0, 26, width, maxOf(26, height - 20))
-        super.extractRenderState(g, if (contentContains(mouseX.toDouble(), mouseY.toDouble())) mouseX else -1, if (contentContains(mouseX.toDouble(), mouseY.toDouble())) mouseY else -1, delta)
-        g.disableScissor()
-        g.themeText(font, title, left, 10, SpotlightTheme.color(0xFFF2F5FC))
-        g.themeText(font, catalogClip(font, notice, (width - 20).coerceAtLeast(1)), 10, height - 12, SpotlightTheme.color(0xFFFFB4A9))
+        super.extractRenderState(g, mouseX, mouseY, delta)
+        fun line(text: String, y: Int, color: Long = 0xFF9DADC3, tooltip: String = text) {
+            g.themeText(font, catalogClip(font, text, panelWidth), left, y, SpotlightTheme.color(color))
+            if (mouseX in left until left + panelWidth && mouseY in y until y + font.lineHeight)
+                g.setTooltipForNextFrame(catalogText(tooltip), mouseX, mouseY)
+        }
+        line("Client chest · Item library", 8, 0xFFF2F5FC)
+        line("${collections.firstOrNull { it.first == collection }?.second ?: "All collections"} · ${matches.size} templates · copies, not storage", 22)
+        if (matches.isEmpty()) {
+            g.enableScissor(left, grid.y, left + panelWidth, grid.bottom)
+            line(if (templates.isEmpty()) "Save a held or inventory item to start your library." else "No matching templates. Try another collection or search.", grid.y + 12)
+            g.disableScissor()
+        }
+        line(notice, height - 30, if (error) 0xFFFFB4A9 else 0xFF9DADC3)
+        val hints = "Click / Enter Details · Right-click / $primaryModifierLabel+K More · Delete Remove (confirmation; outside text fields) · Arrows Navigate · $primaryModifierLabel+F Search · $primaryModifierLabel+S Save held · $primaryModifierLabel+I Inventory · $primaryModifierLabel+N New collection · Esc Back"
+        val footer = listOf(
+            "Enter Details · $primaryModifierLabel+K More · Del Remove… · $primaryModifierLabel+F Search · Hover for all shortcuts",
+            "$primaryModifierLabel+F Search · $primaryModifierLabel+K More · Hover for shortcuts",
+            "Hover for shortcuts",
+        ).firstOrNull { font.width(it) <= panelWidth } ?: "Shortcuts"
+        line(footer, height - 16, tooltip = hints)
         menuEnd(g)
     }
-}
 
-internal fun storageContentContains(width: Int, height: Int, x: Double, y: Double) =
-    x >= 0 && x < width && y >= 26 && y < height - 20
-
-internal fun storageGridSlot(width: Int, height: Int, left: Int, top: Int?, x: Double, y: Double): Int? =
-    if (storageContentContains(width, height, x, y) && top != null && x >= left && x < left + 180 && y >= top && y < top + 120)
-        ((y - top).toInt() / 20) * 9 + (x - left).toInt() / 20 else null
-
-internal fun storageRemovalSlot(width: Int, height: Int, left: Int, top: Int?, event: MouseButtonEvent): Int? =
-    if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) storageGridSlot(width, height, left, top, event.x(), event.y()) else null
-
-internal class CopySlot(x: Int, y: Int, private val stack: ItemStack, label: String, private val interactive: Boolean = true, private val choose: () -> Unit) : AbstractWidget(x, y, 20, 20, catalogText(if (stack.isEmpty) label else "$label: ${stack.hoverName.string} ×${stack.count}")) {
-    override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
-        val client = net.minecraft.client.Minecraft.getInstance()
-        g.blitSprite(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, net.minecraft.resources.Identifier.withDefaultNamespace("container/slot"), x, y, 20, 20)
-        if (isHoveredOrFocused) g.fill(x + 1, y + 1, right - 1, bottom - 1, 0x40667788)
-        if (!stack.isEmpty) { g.fakeItem(stack, x + 2, y + 2); g.itemDecorations(client.font, stack, x + 2, y + 2) }
-        if (isHoveredOrFocused) {
-            if (stack.isEmpty) g.setTooltipForNextFrame(message, mouseX, mouseY)
-            else g.setTooltipForNextFrame(client.font, stack, mouseX, mouseY)
+    private inner class TemplateGrid(height: Int, top: Int) : AbstractContainerWidget(
+        left, top, panelWidth, height, catalogText("Templates; arrows navigate, Enter opens details"), defaultSettings(6)) {
+        private val cards = mutableListOf<Card>()
+        private val layout get() = TemplateGridLayout(width)
+        val columns get() = layout.columns
+        var selected: Card? = null
+            private set
+        override fun children(): List<AbstractWidget> = cards
+        override fun contentHeight() = layout.contentHeight(cards.size)
+        override fun scrollRate() = layout.step.toDouble()
+        fun show(entries: List<Template>) {
+            val key = selected?.template?.saved?.key ?: selectedKey
+            val scroll = scrollAmount()
+            val hadFocus = focused != null
+            super.setFocused(null as GuiEventListener?)
+            cards.clear()
+            cards += entries.map { Card(it) }
+            val surviving = cards.firstOrNull { it.template.saved.key == key }
+            selected = surviving ?: cards.firstOrNull()
+            selectedKey = selected?.template?.saved?.key
+            setScrollAmount(if (surviving == null) 0.0 else scroll)
+            if (hadFocus && selected != null) setFocused(selected)
         }
-    }
-    override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (interactive && active && visible && event.button() == InputConstants.MOUSE_BUTTON_LEFT && isMouseOver(event.x(), event.y())) { choose(); return true }
-        return false
-    }
-    override fun keyPressed(event: KeyEvent): Boolean {
-            if (interactive && active && visible && isFocused && (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER || event.key() == InputConstants.KEY_SPACE)) { choose(); return true }
-            return false
+        private fun layoutCards() {
+            val grid = layout
+            cards.forEachIndexed { index, card ->
+                card.setRectangle((grid.cellWidth - 6).coerceAtLeast(1), grid.cardHeight,
+                    x + grid.x(index), y + grid.y(index) - scrollAmount().toInt())
+            }
         }
-    override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
-}
-
-internal class PageMatchesScreen(parent: Screen, private val matches: List<Pair<Int, String>>, private val choose: (Int) -> Unit) : StorageScreen(parent, "Matching pages") {
-    private var offset = 0
-    override fun build() {
-        matches.drop(offset).take(8).forEach { (page, name) -> row("$page · $name") { choose(page); onClose() } }
-        row("Previous", "Next", "Back") { when (it) { 0 -> offset = (offset - 8).coerceAtLeast(0); 1 -> if (offset + 8 < matches.size) offset += 8; 2 -> onClose() }; rebuild() }
-    }
-}
-internal class RevisionScreen(parent: Screen) : StorageScreen(parent, "Vault revisions · restore saved copies only") {
-    private var offset = 0
-    override fun build() {
-        val history = ClientItemStorage.history().reversed()
-        history.drop(offset).take(8).forEach { name -> row(name) { minecraft.gui.setScreen(StorageConfirmationScreen(this) { attempt { ClientItemStorage.restoreRevision(name); notifySpotlight("Revision restored"); rebuild() } }) } }
-        row("Previous", "Next", "Back") { when (it) { 0 -> offset = (offset - 8).coerceAtLeast(0); 1 -> if (offset + 8 < history.size) offset += 8; 2 -> onClose() }; rebuild() }
+        override fun setScrollAmount(amount: Double) { super.setScrollAmount(amount); layoutCards() }
+        override fun setFocused(listener: GuiEventListener?) {
+            super.setFocused(listener)
+            val index = cards.indexOf(listener)
+            if (index < 0) return
+            selected = cards[index]
+            val top = layout.y(index)
+            if (top < scrollAmount()) setScrollAmount(top.toDouble())
+            else if (top + layout.cardHeight > scrollAmount() + height) setScrollAmount((top + layout.cardHeight - height).toDouble())
+        }
+        fun move(delta: Int) {
+            if (cards.isEmpty()) return
+            val index = cards.indexOf(selected)
+            setFocused(cards[if (index < 0) 0 else (index + delta).coerceIn(0, cards.lastIndex)])
+        }
+        override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
+            layoutCards()
+            return isMouseOver(event.x(), event.y()) && super.mouseClicked(event, doubleClick)
+        }
+        override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean =
+            isMouseOver(mouseX, mouseY) && super.mouseScrolled(mouseX, mouseY, horizontal, vertical)
+        override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+            layoutCards()
+            g.enableScissor(x, y, right, bottom)
+            val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
+            cards.filter { it.bottom > y && it.y < bottom }.forEach { card ->
+                card.extractRenderState(g, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
+            }
+            g.disableScissor()
+            extractScrollbar(g, mouseX, mouseY)
+        }
+        override fun updateWidgetNarration(output: NarrationElementOutput) { selected?.updateNarration(output) }
+        inner class Card(val template: Template) : AbstractWidget(0, 0, 1, 60, catalogText(template.name)) {
+            init {
+                message = catalogText("${template.name} ×${template.saved.raw.getIntOr("count", 0)} · ${template.id} · ${template.saved.collection}. ${template.error.orEmpty()}. Enter opens details; right-click / $primaryModifierLabel+K more options; Delete asks to remove outside text fields")
+                if (template.stack.isEmpty) setTooltip(Tooltip.create(message))
+            }
+            override fun isValidClickButton(button: net.minecraft.client.input.MouseButtonInfo): Boolean =
+                button.button() == InputConstants.MOUSE_BUTTON_LEFT || button.button() == InputConstants.MOUSE_BUTTON_RIGHT
+            override fun onClick(event: MouseButtonEvent, doubleClick: Boolean) {
+                selected = this
+                if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) attempt { actions(template) } else inspect(template)
+            }
+            override fun keyPressed(event: KeyEvent): Boolean {
+                if (!event.isConfirmation) return false
+                selected = this
+                inspect(template)
+                return true
+            }
+            override fun extractWidgetRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
+                g.fill(x, y, right, bottom, SpotlightTheme.color(if ((isHovered || isFocused)) 0xFF293F5B else 0xFF161D29))
+                g.outline(x, y, width, height, SpotlightTheme.color(if (selected === this || isFocused) 0xFF81B8FF else 0xFF415877))
+                g.enableScissor(x + 3, y + 2, right - 3, bottom - 2)
+                if (template.stack.isEmpty) g.themeText(font, "?", x + 10, y + 10, SpotlightTheme.color(0xFFFFB4A9))
+                else { g.item(template.stack, x + 6, y + 8); g.itemDecorations(font, template.stack, x + 6, y + 8) }
+                fun line(text: String, dx: Int, dy: Int, color: Long = 0xFF9DADC3) {
+                    g.themeText(font, catalogClip(font, text, (width - dx - 6).coerceAtLeast(0)), x + dx, y + dy, SpotlightTheme.color(color))
+                }
+                val name = if (template.stack.isEmpty) Component.literal(template.name) else template.stack.styledHoverName
+                g.themeText(font, catalogClip(font, name, (width - 34).coerceAtLeast(0)), x + 28, y + 8, SpotlightTheme.color(0xFFF2F5FC))
+                line(template.id, 28, 20)
+                line(template.saved.collection, 6, 36)
+                if (template.error != null) line("Unavailable · original data preserved", 6, 48, 0xFFFFB4A9)
+                g.disableScissor()
+                if ((isHovered || isFocused) && !template.stack.isEmpty) {
+                    val tooltipX = if (isHovered) mouseX else right
+                    val tooltipY = if (isHovered) mouseY else y
+                    g.setTooltipForNextFrame(font, template.stack, tooltipX, tooltipY)
+                }
+            }
+            override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
+        }
     }
 }

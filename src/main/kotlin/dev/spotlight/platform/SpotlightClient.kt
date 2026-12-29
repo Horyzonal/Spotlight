@@ -34,7 +34,9 @@ class SpotlightClient : ClientModInitializer {
                     openKeyMapping?.matches(event) == true) {
                     Spotlight.open(openedByKey = true)
                     false
-                } else true
+                } else {
+                    CommandHotkeys.onScreenKeyPress(event)
+                }
             }
         }
 
@@ -50,7 +52,9 @@ class SpotlightClient : ClientModInitializer {
             RegionSelection.tick()
             CommandHotkeys.tick()
             ClientItemStorage.tick()
+            InventorySearchIndex.tick()
             CustomCommands.tick()
+            LocalUtilities.tick()
 
             while (key.consumeClick()) {
                 if (client.gui.screen() !is SpotlightScreen) Spotlight.open(openedByKey = true)
@@ -62,6 +66,7 @@ class SpotlightClient : ClientModInitializer {
             "ExtendedOptions" to { ExtendedOptions.initialize() },
             "BlockHitActions" to { BlockHitActions.initialize() },
             "ChatHistory" to { ChatHistory.initialize() },
+            "InventorySearchIndex" to { InventorySearchIndex.initialize() },
             "BuiltInCommands" to { registerBuiltIns() },
             "SpotlightSettings" to { Spotlight.initializeSpotlightSettings() },
             "Settings" to { Spotlight.settings() },
