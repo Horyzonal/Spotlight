@@ -34,6 +34,10 @@ object EnchantsMenuLayoutCheck {
         check(!shouldFocusEnchantmentLevel(pending = true, catalogOpen = false, validSelection = true))
         check(!shouldFocusEnchantmentLevel(pending = true, catalogOpen = true, validSelection = false))
         check(!shouldFocusEnchantmentLevel(pending = false, catalogOpen = true, validSelection = true))
+        check(enchantmentAddShortcut(com.mojang.blaze3d.platform.InputConstants.KEY_SPACE, editing = false, modified = false))
+        check(!enchantmentAddShortcut(com.mojang.blaze3d.platform.InputConstants.KEY_SPACE, editing = true, modified = false))
+        check(!enchantmentAddShortcut(com.mojang.blaze3d.platform.InputConstants.KEY_SPACE, editing = false, modified = true))
+        check(!enchantmentAddShortcut(com.mojang.blaze3d.platform.InputConstants.KEY_DELETE, editing = false, modified = false))
         net.minecraft.SharedConstants.tryDetectVersion()
         net.minecraft.server.Bootstrap.bootStrap()
         HeadlessInputClient().use {
@@ -51,6 +55,40 @@ object EnchantsMenuLayoutCheck {
             }
             val font = net.minecraft.client.gui.Font({ source }, false)
             net.minecraft.client.Minecraft::class.java.getDeclaredField("font").apply { isAccessible = true }.set(client, font)
+            val named = net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE)
+            named.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Colored preview").withStyle { it.withColor(0x12AB34).withItalic(true) })
+            val colors = mutableListOf<Int?>()
+            val clipped = StringBuilder()
+            catalogClip(font, named.hoverName, 30).accept { _, style, codepoint ->
+                colors += style.color?.value
+                check(style.isItalic)
+                clipped.appendCodePoint(codepoint)
+                true
+            }
+            check(clipped.isNotEmpty() && clipped.length < named.hoverName.string.length)
+            check(colors.isNotEmpty() && colors.all { it == 0x12AB34 })
+            val facts = ItemFactsPanel(font, 0, 0, 200, 60)
+            facts.select(net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE))
+            check(facts.message.string.contains("Hardness: 1.5"))
+            facts.setScrollAmount(100.0)
+            facts.select(net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STICK))
+            check(facts.message.string.contains("Max stack:") && !facts.message.string.contains("Hardness:"))
+            check(facts.scrollAmount() == 0.0)
+            val actionMenu = CommandMenuScreen(SpotlightScreen(null), listOf(
+                PaletteMenuAction("Copy item ID", group = "Selected result") {},
+                PaletteMenuAction("Find in inventory", group = "Selected result") {},
+            ))
+            actionMenu.init(client, 400, 300)
+            val actionSearch = CommandMenuScreen::class.java.getDeclaredField("search").apply { isAccessible = true }
+                .get(actionMenu) as net.minecraft.client.gui.components.EditBox
+            check(actionMenu.focused === actionSearch && actionSearch.isFocused)
+            actionSearch.value = "inventory"
+            check(actionMenu.children().filterIsInstance<net.minecraft.client.gui.components.Button>().size == 1)
+            actionSearch.value = "no match"
+            check(actionMenu.children().filterIsInstance<net.minecraft.client.gui.components.Button>().isEmpty())
+            actionMenu.keyPressed(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0)
+            check(actionSearch.value.isEmpty() && actionMenu.focused === actionSearch)
+            check(actionMenu.children().filterIsInstance<net.minecraft.client.gui.components.Button>().size == 2)
             val parent = object : net.minecraft.client.gui.screens.Screen(net.minecraft.network.chat.Component.literal("parent")) {}
             val screen = EnchantsMenuScreen(parent)
             screen.init(client, 400, 300)
@@ -69,6 +107,23 @@ object EnchantsMenuLayoutCheck {
             check(screen.focused === list && list.focused == null && oldRow !in rows())
             check(key(com.mojang.blaze3d.platform.InputConstants.KEY_DOWN))
             check(list.focused in rows())
+            check(key(com.mojang.blaze3d.platform.InputConstants.KEY_SPACE))
+            val search = EnchantsMenuScreen::class.java.getDeclaredField("search").apply { isAccessible = true }
+                .get(screen) as SpotlightEditBox
+            check(screen.focused === search && search.isFocused)
+            search.value = "unbreaking"
+            // Headless client has no connection-backed enchantment catalog.
+            @Suppress("UNCHECKED_CAST")
+            val navigationRows = rowsField.get(screen) as MutableList<net.minecraft.client.gui.components.Button>
+            repeat(3) { navigationRows += spotlightButton("Enchantment $it", 0, 0, 100) {} }
+            check(key(com.mojang.blaze3d.platform.InputConstants.KEY_DOWN))
+            check(screen.focused === list && list.focused in rows())
+            check(key(com.mojang.blaze3d.platform.InputConstants.KEY_HOME))
+            check(list.focused === rows().firstOrNull())
+            check(key(com.mojang.blaze3d.platform.InputConstants.KEY_END))
+            check(list.focused === rows().lastOrNull())
+            check(key(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE))
+            check(screen.focused === list)
         }
         println("Enchants menu: geometry, scrolling, queued focus and keyboard return passed")
     }

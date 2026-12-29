@@ -11,7 +11,7 @@ import net.minecraft.client.KeyMapping
 
 class SpotlightClient : ClientModInitializer {
     companion object {
-        private var openKeyMapping: KeyMapping? = null
+        internal var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
         internal fun matchesOpenKey(event: dev.spotlight.ui.KeyEvent): Boolean = openKeyMapping?.matches(event.key(), event.scancode()) == true
@@ -27,14 +27,16 @@ class SpotlightClient : ClientModInitializer {
             net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterRender(screen).register { s, graphics, _, _, _ ->
                 dev.spotlight.ui.ToastManager.render(graphics, net.minecraft.client.Minecraft.getInstance().font, s.width, s.height)
             }
-            net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.allowKeyPress(screen).register { s, key, scancode, _ ->
+            net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.allowKeyPress(screen).register { s, key, scancode, modifiers ->
                 val client = net.minecraft.client.Minecraft.getInstance()
                 if (client.player == null && s !is SpotlightScreen &&
                     s.focused !is net.minecraft.client.gui.components.EditBox &&
                     openKeyMapping?.matches(key, scancode) == true) {
                     Spotlight.open(openedByKey = true)
                     false
-                } else true
+                } else {
+                    CommandHotkeys.onScreenKeyPress(dev.spotlight.ui.KeyEvent(key, scancode, modifiers))
+                }
             }
         }
 
@@ -50,7 +52,9 @@ class SpotlightClient : ClientModInitializer {
             RegionSelection.tick()
             CommandHotkeys.tick()
             ClientItemStorage.tick()
+            InventorySearchIndex.tick()
             CustomCommands.tick()
+            LocalUtilities.tick()
 
             while (key.consumeClick()) {
                 if (client.screen !is SpotlightScreen) Spotlight.open(openedByKey = true)
@@ -62,6 +66,7 @@ class SpotlightClient : ClientModInitializer {
             "ExtendedOptions" to { ExtendedOptions.initialize() },
             "BlockHitActions" to { BlockHitActions.initialize() },
             "ChatHistory" to { ChatHistory.initialize() },
+            "InventorySearchIndex" to { InventorySearchIndex.initialize() },
             "BuiltInCommands" to { registerBuiltIns() },
             "SpotlightSettings" to { Spotlight.initializeSpotlightSettings() },
             "Settings" to { Spotlight.settings() },

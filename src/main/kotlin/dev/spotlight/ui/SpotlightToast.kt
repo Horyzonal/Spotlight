@@ -19,8 +19,8 @@ internal data class SpotlightToast(
     val age get() = System.currentTimeMillis() - createdMs
     val remaining get() = (1f - age.toFloat() / durationMs).coerceIn(0f, 1f)
     val expired get() = age >= durationMs
-    val entranceT get() = (age / 250f).coerceIn(0f, 1f)
-    val exitT get() = ((age - (durationMs - 300f)) / 300f).coerceIn(0f, 1f)
+    val entranceT get() = (age * animationSpeed / 250f).coerceIn(0f, 1f)
+    val exitT get() = (1f - (durationMs - age) * animationSpeed / 300f).coerceIn(0f, 1f)
     val alpha get() = if (!animationsEnabled) 1f else Anim.easeOutCubic(entranceT) * (1f - Anim.easeInCubic(exitT))
     val slideX get() = if (!animationsEnabled) 0f else Anim.lerp(20f, 0f, Anim.easeOutBack(entranceT)) + Anim.lerp(0f, 20f, Anim.easeInCubic(exitT))
 }

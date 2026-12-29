@@ -1,5 +1,7 @@
 package dev.spotlight.ui
 
+import com.mojang.blaze3d.platform.InputConstants
+
 import com.mojang.authlib.GameProfile
 import dev.spotlight.core.Entry
 import dev.spotlight.core.Fuzzy
@@ -10,7 +12,6 @@ import dev.spotlight.platform.ChatMode
 import dev.spotlight.platform.EncryptedChat
 import dev.spotlight.platform.chatTimestampNeeded
 import dev.spotlight.platform.formatChatTime
-import com.mojang.blaze3d.platform.InputConstants
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
@@ -72,6 +73,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     private var supportTicks = 0
     private val tabButtons = mutableListOf<Button>()
     private val emojiCells = mutableListOf<Button>()
+    private val avatars = mutableMapOf<UUID, java.util.function.Supplier<net.minecraft.client.resources.PlayerSkin>>()
     private var emojiOpen = false
     private var emojiQuery = ""
     private var emojiSelected = 0
@@ -107,7 +109,9 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         addRenderableWidget(catalogButton("Public", left + 10, top + 12, sidebarWidth - 20, 32) { select(null) })
         addRenderableWidget(catalogButton("+ Create chat", left + 10, top + 52, sidebarWidth - 20) { createChat() })
         addRenderableWidget(catalogButton("×", left + panelWidth - 34, top + 12, 24) { onClose() })
-        encryptButton = addRenderableWidget(catalogButton("Encrypted", left + panelWidth - 160, top + 14, 118) {
+        val encryptWidth = minOf(118, (contentWidth - 52).coerceAtLeast(1))
+        val encryptX = maxOf(contentLeft + 12, left + panelWidth - 42 - encryptWidth)
+        encryptButton = addRenderableWidget(catalogButton("Encrypted", encryptX, top + 14, encryptWidth) {
             val player = selected ?: return@catalogButton
             ChatHistory.cycleEncryption(player)
             updateEncryptionButton()
@@ -171,6 +175,8 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         updateInputHint()
         updateEncryptionButton()
         setFocused(input)
+        input.isFocused = true
+        input.setCursorPosition(input.value.length)
     }
 
     private fun createChat() {
@@ -319,7 +325,19 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
             val x = emojiPopupLeft + 12 + index % emojiColumns * emojiCellWidth
             val y = emojiPopupTop + 38 + index / emojiColumns * 42
             val name = (if (emojiOffset + index == emojiSelected) "• " else "") + entry.title
-            emojiCells += addRenderableWidget(catalogButton("$name ${entry.detail}", x, y, emojiCellWidth - 4, 36) { insertEmoji(entry.id) })
+            emojiCells += addRenderableWidget(object : Button(x, y, emojiCellWidth - 4, 36,
+                catalogText("${entry.title} ${entry.detail}"), OnPress { insertEmoji(entry.id) }, CreateNarration { it.get() }) {
+                override fun renderWidget(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+                    val pose = graphics.pose()
+                    pose.pushPose()
+                    pose.translate(x + this.width / 2f, y + 3f, 0f)
+                    pose.scale(1.5f, 1.5f, 1f)
+                    graphics.themeCenteredText(font, Component.literal(entry.detail), 0, 0, SpotlightTheme.color(0xFFF2F5FC))
+                    pose.popPose()
+                    graphics.themeCenteredText(font, catalogClip(font, name, this.width - 6), x + this.width / 2, y + 24,
+                        SpotlightTheme.color(if (isHovered || isFocused) 0xFF81B8FF else 0xFF9DADC3))
+                }
+            })
         }
         emojiSearch.message = catalogText("${results.size} emoji · ${results.getOrNull(emojiSelected)?.title ?: "No matches"}")
     }
@@ -430,8 +448,9 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         val bubbleX = if (own) left + panelWidth - 46 - bubbleWidth else contentLeft + 46
         val headX = if (own) left + panelWidth - 40 else contentLeft + 12
         val online = minecraft!!.connection?.getPlayerInfo(profile.id)
-        val skin = online?.skin ?: minecraft!!.skinManager.getInsecureSkin(profile)
-        PlayerFaceRenderer.draw(graphics, skin, headX, messageY, 28)
+        if (online != null) PlayerFaceRenderer.draw(graphics, online.skin, headX, messageY, 28)
+        else PlayerFaceRenderer.draw(graphics,
+            avatars.getOrPut(profile.id) { minecraft!!.skinManager.lookupInsecure(profile) }.get(), headX, messageY, 28)
         val sender = message.sender?.string ?: profile.name
         graphics.themeText(font, catalogClip(font, sender, contentWidth - 64), bubbleX + 2, messageY,
             SpotlightTheme.color(if (own) 0xFF9DCCFF else 0xFF9DADC3))
@@ -472,25 +491,24 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     }
 
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
+        val event = KeyEvent(keyCode, scanCode, modifiers)
         if (emojiOpen) {
-            if (keyCode == InputConstants.KEY_ESCAPE) { closeEmojiPopup(); return true }
-            if ((keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER)) {
+            if (event.isEscape) { closeEmojiPopup(); return true }
+            if (event.isConfirmation && !event.hasAltDown()) {
                 val results = emojiResults()
                 insertEmoji(results.getOrNull(emojiSelected)?.id)
                 return true
             }
-            val altDown = modifiers and 4 != 0
-            val shiftDown = modifiers and 1 != 0
-            if (!altDown) {
-                if (keyCode == InputConstants.KEY_DOWN || keyCode == InputConstants.KEY_UP) { moveEmoji(if (keyCode == InputConstants.KEY_DOWN) emojiColumns else -emojiColumns); return true }
-                if (keyCode == InputConstants.KEY_RIGHT || keyCode == InputConstants.KEY_LEFT) { moveEmoji(if (keyCode == InputConstants.KEY_RIGHT) 1 else -1); return true }
-                if (keyCode == InputConstants.KEY_TAB) { moveEmoji(if (shiftDown) -1 else 1, cycle = true); return true }
+            if (!primaryModifier(event) && !event.hasAltDown()) {
+                if (event.isDown || event.isUp) { moveEmoji(if (event.isDown) emojiColumns else -emojiColumns); return true }
+                if (event.isLeft || event.isRight) { moveEmoji(if (event.isRight) 1 else -1); return true }
+                if (event.key() == InputConstants.KEY_TAB) { moveEmoji(if (event.hasShiftDown()) -1 else 1, cycle = true); return true }
             }
-            return super.keyPressed(keyCode, scanCode, modifiers)
+            return super.keyPressed(event.key(), event.scancode(), event.modifiers())
         }
-        if ((keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) && input.isFocused) { send(); return true }
-        if (keyCode == InputConstants.KEY_ESCAPE) { onClose(); return true }
-        return super.keyPressed(keyCode, scanCode, modifiers)
+        if (event.isConfirmation && input.isFocused) { send(); return true }
+        if (event.isEscape) { onClose(); return true }
+        return super.keyPressed(event.key(), event.scancode(), event.modifiers())
     }
 }
 
@@ -537,7 +555,7 @@ private class CreateChatScreen(
         rows.forEach(::removeWidget)
         rows.clear()
         val matches = matches()
-        page = page.coerceIn(0, ((matches.size - 1) / count).coerceAtLeast(0))
+        page = clampedPage(page, matches.size, count)
         matches.drop(page * count).take(count).forEachIndexed { index, player ->
             val self = player.equals(minecraft!!.player?.name?.string, ignoreCase = true)
             rows += addRenderableWidget(catalogButton(if (self) "• $player · YOU" else player,
@@ -551,11 +569,12 @@ private class CreateChatScreen(
     }
 
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
-        if (keyCode == InputConstants.KEY_ESCAPE) { onClose(); return true }
-        if ((keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) && search.isFocused) {
+        val event = KeyEvent(keyCode, scanCode, modifiers)
+        if (event.isEscape) { onClose(); return true }
+        if (event.isConfirmation && search.isFocused) {
             matches().firstOrNull()?.let { choose(it); return true }
         }
-        return super.keyPressed(keyCode, scanCode, modifiers)
+        return super.keyPressed(event.key(), event.scancode(), event.modifiers())
     }
 
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {

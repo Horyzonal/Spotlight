@@ -118,6 +118,7 @@ internal class SpotlightMultiLineEditBox(
         if (focused) focusedAt = Util.getMillis()
     }
 
+    public override fun setScrollAmount(amount: Double) = super.setScrollAmount(amount)
     public override fun scrollAmount() = super.scrollAmount()
     public override fun getMaxScrollAmount() = super.getMaxScrollAmount()
 
