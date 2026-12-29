@@ -3,8 +3,8 @@ import json
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-screen = (root / 'src/main/kotlin/dev/spotlight/ui/SpotlightScreen.kt').read_text()
-mixin = (root / 'src/main/java/dev/spotlight/mixin/SpotlightInputMixin.java').read_text()
+screen = (root / 'src/main/kotlin/zone/hory/spotlight/ui/SpotlightScreen.kt').read_text()
+mixin = (root / 'src/main/java/zone/hory/spotlight/mixin/SpotlightInputMixin.java').read_text()
 config = json.loads((root / 'src/main/resources/spotlight.mixins.json').read_text())
 checks = {
     'input handoff mixin registered': 'SpotlightInputMixin' in config['client'],

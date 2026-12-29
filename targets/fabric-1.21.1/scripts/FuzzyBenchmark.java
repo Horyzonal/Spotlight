@@ -1,6 +1,6 @@
-import dev.spotlight.core.Entry;
-import dev.spotlight.core.Fuzzy;
-import dev.spotlight.core.FuzzyIndex;
+import zone.hory.spotlight.core.Entry;
+import zone.hory.spotlight.core.Fuzzy;
+import zone.hory.spotlight.core.FuzzyIndex;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;

@@ -12,10 +12,10 @@ home = Path(os.environ.get("JAVA_HOME", str(Path.home() / "Library/Application S
 java, javac = str(home / "bin/java"), str(home / "bin/javac")
 with tempfile.TemporaryDirectory(dir=root / "build") as directory:
     work = Path(directory)
-    package = work / "dev/spotlight"
+    package = work / "zone/hory/spotlight"
     package.mkdir(parents=True)
     source = package / "Probe.java"
-    template = '''package dev.spotlight;
+    template = '''package zone.hory.spotlight;
 public class Probe {
     EXTRA
     static int value() { return VALUE; }
@@ -45,16 +45,16 @@ public class Probe {
 
     compile_probe(1)
     unloaded = package / "Unloaded.java"
-    unloaded.write_text("package dev.spotlight; public class Unloaded {}")
+    unloaded.write_text("package zone.hory.spotlight; public class Unloaded {}")
     subprocess.run([javac, "-d", str(work), str(unloaded)], check=True, timeout=20)
     with (work / "target.log").open("w") as log:
-        target = subprocess.Popen([java, "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005", "-cp", str(work), "dev.spotlight.Probe"], stdout=log, stderr=log)
+        target = subprocess.Popen([java, "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005", "-cp", str(work), "zone.hory.spotlight.Probe"], stdout=log, stderr=log)
         try:
             await_output("value=1")
             compile_probe(2)
             result = swap()
             assert result.returncode == 0, result.stdout + result.stderr
-            assert "Skip not loaded: dev.spotlight.Unloaded" in result.stdout, result.stdout
+            assert "Skip not loaded: zone.hory.spotlight.Unloaded" in result.stdout, result.stdout
             await_output("value=2")
             compile_probe(3, "static int newField;")
             result = swap()

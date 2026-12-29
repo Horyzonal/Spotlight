@@ -1,0 +1,91 @@
+package zone.hory.spotlight.platform
+
+import com.mojang.blaze3d.platform.InputConstants
+import zone.hory.spotlight.ui.SpotlightScreen
+import net.minecraft.client.KeyMapping
+import net.minecraft.client.Minecraft
+import net.neoforged.api.distmarker.Dist
+import net.neoforged.bus.api.IEventBus
+import net.neoforged.fml.common.Mod
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent
+import net.neoforged.neoforge.client.event.ScreenEvent
+import net.neoforged.neoforge.client.event.ClientTickEvent
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent
+import net.neoforged.neoforge.common.NeoForge
+
+@Mod(value = "spotlight", dist = [Dist.CLIENT])
+class SpotlightClient(modEventBus: IEventBus) {
+    companion object {
+        internal var openKeyMapping: KeyMapping? = null
+        @JvmStatic
+        fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        fun matchesOpenKey(keyCode: Int, scanCode: Int): Boolean = openKeyMapping?.matches(keyCode, scanCode) == true
+    }
+    private val key by lazy {
+        KeyMapping("key.spotlight.open", InputConstants.Type.KEYSYM, InputConstants.KEY_GRAVE,
+            "key.category.spotlight.controls")
+    }
+
+    init {
+        // Open-path hooks/keybinds/ticks register FIRST so a bad config in initialize() cannot leave the mod half-armed.
+        modEventBus.addListener { event: RegisterKeyMappingsEvent -> openKeyMapping = key; event.register(key) }
+        modEventBus.addListener { event: FMLClientSetupEvent -> event.enqueueWork { initialize() } }
+        NeoForge.EVENT_BUS.addListener { _: ClientTickEvent.Post -> tick() }
+        NeoForge.EVENT_BUS.addListener { event: ScreenEvent.Init.Post -> zone.hory.spotlight.ui.InventoryStorageButtons.attach(event) }
+        // NeoForge has no Fabric ScreenKeyboardEvents; KeyPressed.Pre is the equivalent cancelable menu-open hook.
+        NeoForge.EVENT_BUS.addListener { event: ScreenEvent.KeyPressed.Pre ->
+            val client = Minecraft.getInstance()
+            if (client.player == null && event.screen !is SpotlightScreen &&
+                event.screen.focused !is net.minecraft.client.gui.components.EditBox &&
+                openKeyMapping?.matches(event.keyCode, event.scanCode) == true) {
+                Spotlight.open(openedByKey = true)
+                event.isCanceled = true
+            } else if (!CommandHotkeys.onScreenKeyPress(zone.hory.spotlight.ui.KeyEvent(event.keyCode, event.scanCode, event.modifiers))) {
+                event.isCanceled = true
+            }
+        }
+        NeoForge.EVENT_BUS.addListener { event: net.neoforged.neoforge.client.event.RenderGuiEvent.Post ->
+            val client = Minecraft.getInstance()
+            if (client.screen == null)
+                zone.hory.spotlight.ui.ToastManager.render(event.guiGraphics, client.font, client.window.guiScaledWidth, client.window.guiScaledHeight)
+        }
+        NeoForge.EVENT_BUS.addListener { event: ScreenEvent.Render.Post ->
+            zone.hory.spotlight.ui.ToastManager.render(event.guiGraphics, Minecraft.getInstance().font, event.screen.width, event.screen.height)
+        }
+    }
+
+    private fun initialize() {
+        val log = org.slf4j.LoggerFactory.getLogger("spotlight")
+        listOf<Pair<String, () -> Unit>>(
+            "ExtendedOptions" to { ExtendedOptions.initialize() },
+            "BlockHitActions" to { BlockHitActions.initialize() },
+            "ChatHistory" to { ChatHistory.initialize() },
+            "InventorySearchIndex" to { InventorySearchIndex.initialize() },
+            "BuiltInCommands" to { registerBuiltIns() },
+            "SpotlightSettings" to { Spotlight.initializeSpotlightSettings() },
+            "Settings" to { Spotlight.settings() },
+            "Locations" to { Spotlight.locations() },
+            "FindTargets" to { FindTargets.initialize() },
+            "RegionSelection" to { RegionSelection.initialize() },
+            "Extensions" to { Spotlight.loadExtensions() },
+        ).forEach { (name, init) ->
+            runCatching(init).onFailure { log.error("Spotlight init step {} failed; remaining steps continue", name, it) }
+        }
+    }
+
+    private fun tick() {
+        val client = Minecraft.getInstance()
+        LocationActions.tick()
+        FindTargets.tick()
+        BackgroundTasks.tick()
+        RegionSelection.tick()
+        CommandHotkeys.tick()
+        ClientItemStorage.tick()
+        InventorySearchIndex.tick()
+        CustomCommands.tick()
+        LocalUtilities.tick()
+        while (key.consumeClick()) {
+            if (client.screen !is SpotlightScreen) Spotlight.open(openedByKey = true)
+        }
+    }
+}

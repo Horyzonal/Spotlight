@@ -8,7 +8,7 @@ compiler=$(find .gradle-user-home/wrapper/dists -path '*/gradle-9.9.0/lib/kotlin
 if [ -z "$compiler" ]; then echo 'Gradle 9.9.0 Kotlin compiler missing; run ./gradlew first.' >&2; exit 1; fi
 lib="$root/$(dirname "$compiler")"
 stdlib="$lib/kotlin-stdlib-2.4.21.jar"
-core=core/src/main/kotlin/dev/spotlight/core
+core=core/src/main/kotlin/zone/hory/spotlight/core
 java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$stdlib" -d "$tmp" "$core/Core.kt" "$core/FuzzyIndex.kt" "$core/SearchOperators.kt"
 # Adapt the standalone Java harness to the current Kotlin signatures without changing it.
 sed -e 's/new Entry(id, title, "", id)/new Entry(id, title, "", id, List.of())/' \

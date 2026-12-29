@@ -90,6 +90,13 @@ def self_check(targets):
     assert len({target["id"] for target in targets}) == len(targets)
     shared = list((ROOT / "core/src/main/kotlin").rglob("*.kt"))
     assert shared
+    for base in [ROOT / "core", ROOT / "shared", *(ROOT / t["directory"] / "src" for t in targets)]:
+        for source in base.rglob("*"):
+            if source.suffix not in (".kt", ".java"):
+                continue
+            package = re.search(r"^package\s+([\w.]+)", source.read_text(), re.MULTILINE)
+            assert package and package[1].startswith("zone.hory.spotlight"), source
+            assert source.parent.as_posix().endswith(package[1].replace(".", "/")), source
     for target in targets:
         directory = (ROOT / target["directory"]).resolve()
         assert directory.is_relative_to(ROOT)

@@ -19,7 +19,7 @@ def methods(jar, name=SCREEN):
 
 
 def audit(root, render, background, late_background, jar):
-    ui = root / "src/main/kotlin/dev/spotlight/ui"
+    ui = root / "src/main/kotlin/zone/hory/spotlight/ui"
     count = 0
     for path in sorted(ui.rglob("*.kt")):
         source = path.read_text()
@@ -63,7 +63,7 @@ def audit(root, render, background, late_background, jar):
 
 jar = CACHE / "neoformruntime/intermediate_results/sourcesAndCompiledWithNeoForge_c4b5d68e4e3827477a0359123b246ea5f545de04_output.jar"
 audit(ROOT, "render", "renderBackground", True, jar)
-look = (ROOT / "src/main/kotlin/dev/spotlight/ui/LookScreen.kt").read_text()
+look = (ROOT / "src/main/kotlin/zone/hory/spotlight/ui/LookScreen.kt").read_text()
 assert look.count(": StorageScreen(") == 3
 assert "override fun render(" not in look
 assert "override fun renderBackground(" not in look

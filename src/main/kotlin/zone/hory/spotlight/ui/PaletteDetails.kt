@@ -1,0 +1,108 @@
+package zone.hory.spotlight.ui
+
+import zone.hory.spotlight.core.Entry
+import zone.hory.spotlight.platform.ItemFacts
+import zone.hory.spotlight.platform.Spotlight
+import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.client.gui.components.FittingMultiLineTextWidget
+import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.input.KeyEvent
+import net.minecraft.core.HolderLookup
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.nbt.NbtOps
+import net.minecraft.world.Container
+import net.minecraft.world.entity.player.Inventory
+import net.minecraft.world.item.BlockItem
+import net.minecraft.world.item.ItemStack
+import org.lwjgl.sdl.SDLKeycode
+
+internal fun itemRecipes(parent: Screen, id: String): Screen = RecipeScreen(parent, Spotlight.stack(id))
+internal fun itemEnchantments(parent: Screen, id: String): Screen = EnchantmentCompatibilityScreen(parent, Spotlight.stack(id))
+
+internal fun paletteDetailsText(entry: Entry, stack: ItemStack?, detail: String, inventory: Container?, registries: HolderLookup.Provider?) = buildString {
+    val item = stack?.takeUnless { it.isEmpty }
+    val blockId = if (entry.id.startsWith("block:")) entry.id.removePrefix("block:") else
+        (item?.item as? BlockItem)?.let { BuiltInRegistries.BLOCK.getKey(it.block).toString() }
+    val block = blockId?.let(ItemFacts::block)
+    if (blockId != null) ItemFacts.contextFacts(blockId).forEach { appendLine(it.string) }
+    if (item == null) {
+        appendLine("${entry.title} · ${entry.id}")
+        listOf(detail, entry.detail).distinct().filter { it.isNotBlank() }.forEach { appendLine(it) }
+        if (entry.searchMetadata.isNotEmpty()) appendLine(entry.searchMetadata.joinToString(" · "))
+        if (block != null) append("\nBlock facts · default state\n${itemFactsText(ItemStack.EMPTY, block, null).string}")
+        return@buildString
+    }
+
+    val id = BuiltInRegistries.ITEM.getKey(item.item).toString()
+    appendLine("${item.hoverName.string} ×${item.count} · $id")
+    if (detail.isNotBlank() && detail != id) appendLine(detail)
+    appendLine(if (block == null) "\nFacts" else "\nFacts · default block state")
+    appendLine(itemFactsText(item, block, null).string)
+
+    appendLine("\nInventory · same item ID")
+    if (inventory == null) appendLine("Join a world to check inventory") else {
+        var total = 0
+        for (slot in 0 until inventory.containerSize) {
+            val found = inventory.getItem(slot)
+            if (found.isEmpty || found.item != item.item) continue
+            val label = when {
+                slot < Inventory.SELECTION_SIZE -> "Hotbar ${slot + 1}"
+                slot < Inventory.INVENTORY_SIZE -> "Inventory ${slot - Inventory.SELECTION_SIZE + 1}"
+                else -> Inventory.EQUIPMENT_SLOT_MAPPING[slot]?.serializedName ?: "Equipment"
+            }
+            appendLine("$label (slot $slot) ×${found.count}")
+            total += found.count
+        }
+        appendLine(if (total == 0) "No matches" else "Total: $total")
+    }
+
+    appendLine("\nComponents")
+    val ops = registries?.createSerializationContext(NbtOps.INSTANCE) ?: NbtOps.INSTANCE
+    val components = item.components.map { component ->
+        val key = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(component.type())
+        val value = try {
+            component.encodeValue(ops).result().orElse(null)?.toString() ?: component.value().toString()
+        } catch (_: Exception) { "<unavailable>" }
+        "$key = $value"
+    }
+    append(components.sorted().joinToString("\n").ifEmpty { "None" })
+}
+
+internal class PaletteDetails(
+    private val parent: Screen, private val entry: Entry, stack: ItemStack?, private val detail: String,
+) : Screen(catalogText("Quick Look · ${entry.title}")) {
+    private val stack = stack?.takeUnless { it.isEmpty }?.copy()
+    private lateinit var body: FittingMultiLineTextWidget
+
+    override fun isPauseScreen() = false
+    override fun onClose() { minecraft.gui.setScreen(parent) }
+
+    override fun init() {
+        val panelWidth = minOf(560, (width - 16).coerceAtLeast(1))
+        val left = (width - panelWidth) / 2
+        val text = paletteDetailsText(entry, stack, detail, minecraft.player?.inventory, minecraft.connection?.registryAccess())
+        body = addRenderableWidget(catalogDetails(left, 28, panelWidth, (height - 60).coerceAtLeast(1), catalogText(text), font))
+        addRenderableWidget(catalogButton("Back (Space / Esc)", left, height - 26, panelWidth) { onClose() })
+        setInitialFocus(body)
+    }
+
+    override fun keyPressed(event: KeyEvent): Boolean {
+        when (event.key()) {
+            SDLKeycode.SDLK_SPACE -> onClose()
+            SDLKeycode.SDLK_PAGEUP -> body.setScrollAmount(body.scrollAmount() - body.height)
+            SDLKeycode.SDLK_PAGEDOWN -> body.setScrollAmount(body.scrollAmount() + body.height)
+            else -> return super.keyPressed(event)
+        }
+        return true
+    }
+
+    override fun extractRenderState(g: GuiGraphicsExtractor) {
+        g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
+        menuBegin(g)
+        val inset = if (stack == null) 0 else 22
+        if (stack != null) g.item(stack, body.x, 6)
+        g.themeText(font, catalogClip(font, title.string, body.width - inset), body.x + inset, 10, SpotlightTheme.color(0xFFF2F5FC))
+        super.extractRenderState(g)
+        menuEnd(g)
+    }
+}

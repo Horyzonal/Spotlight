@@ -6,7 +6,7 @@ import subprocess
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".gradle-user-home/caches"
 SCREEN = "net.minecraft.client.gui.screens.Screen"
-SOURCE = "src/main/kotlin/dev/spotlight/ui/AboutScreen.kt"
+SOURCE = "src/main/kotlin/zone/hory/spotlight/ui/AboutScreen.kt"
 
 
 def methods(jar, name=SCREEN):
@@ -21,7 +21,7 @@ def methods(jar, name=SCREEN):
 
 
 def audit(root, render, background, late_background, jar):
-    ui = root / "src/main/kotlin/dev/spotlight/ui"
+    ui = root / "src/main/kotlin/zone/hory/spotlight/ui"
     count = 0
     for path in sorted(ui.rglob("*.kt")):
         source = path.read_text()

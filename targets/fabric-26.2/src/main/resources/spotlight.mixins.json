@@ -1,6 +1,6 @@
 {
   "required": true,
-  "package": "dev.spotlight.mixin",
+  "package": "zone.hory.spotlight.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": ["GuiGraphicsViewportMixin", "SpotlightInputMixin", "OptionInstanceMixin", "OptionSliderMixin", "LightmapMixin", "RegionSelectionMouseMixin", "RegionSelectionAttackMixin", "SoundManagerAccessor", "SoundEngineAccessor", "MusicManagerMixin", "VisualPingTestingMixin"],
   "injectors": { "defaultRequire": 1 }

@@ -65,7 +65,7 @@ tasks.register<JavaExec>("furnaceCalculatorCheck") {
     group = "verification"
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.FurnaceCalculatorCheckKt")
+    mainClass.set("zone.hory.spotlight.core.FurnaceCalculatorCheckKt")
     enableAssertions = true
 }
 
@@ -73,7 +73,7 @@ tasks.register<JavaExec>("fuelDiscoveryCheck") {
     group = "verification"
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.FuelDiscoveryCheckKt")
+    mainClass.set("zone.hory.spotlight.core.FuelDiscoveryCheckKt")
     enableAssertions = true
 }
 
@@ -82,7 +82,7 @@ tasks.register<JavaExec>("coreCheck") {
     description = "Run Kotlin core assertions without a test framework."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.CoreCheckKt")
+    mainClass.set("zone.hory.spotlight.core.CoreCheckKt")
     enableAssertions = true
 }
 
@@ -91,7 +91,7 @@ tasks.register<JavaExec>("platformCheck") {
     description = "Run Minecraft platform assertions."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.PlatformCheck")
+    mainClass.set("zone.hory.spotlight.platform.PlatformCheck")
     enableAssertions = true
 }
 
@@ -100,7 +100,7 @@ tasks.register<JavaExec>("paletteCheck") {
     description = "Run palette flow assertions."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.ui.PaletteFlowKt")
+    mainClass.set("zone.hory.spotlight.ui.PaletteFlowKt")
     enableAssertions = true
 }
 
@@ -109,7 +109,7 @@ tasks.register<JavaExec>("requestedCoreCheck") {
     description = "Check calculator, bindings, locations and sync reconciliation."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.RequestedCoreCheck")
+    mainClass.set("zone.hory.spotlight.core.RequestedCoreCheck")
     enableAssertions = true
 }
 
@@ -118,7 +118,7 @@ tasks.register<JavaExec>("commandSuggestionCheck") {
     description = "Check typed command spans, registry metadata and Brigadier contexts."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.CommandSuggestionTreeCheck")
+    mainClass.set("zone.hory.spotlight.platform.CommandSuggestionTreeCheck")
     enableAssertions = true
 }
 
@@ -127,7 +127,7 @@ tasks.register<JavaExec>("paletteShortcutCheck") {
     description = "Check keyboard routes and preserve text-editing shortcuts."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.ui.PaletteShortcutsCheck")
+    mainClass.set("zone.hory.spotlight.ui.PaletteShortcutsCheck")
     enableAssertions = true
 }
 
@@ -136,7 +136,7 @@ tasks.register<JavaExec>("macroCheck") {
     description = "Check macro parsing, typed expansion, persistence and injection boundaries."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.MacroCheck")
+    mainClass.set("zone.hory.spotlight.core.MacroCheck")
     enableAssertions = true
 }
 
@@ -145,7 +145,7 @@ tasks.register<JavaExec>("macroRuntimeCheck") {
     description = "Check macro variable discovery and stable command descriptors."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.MacroRuntimeCheck")
+    mainClass.set("zone.hory.spotlight.platform.MacroRuntimeCheck")
     enableAssertions = true
 }
 
@@ -154,7 +154,7 @@ tasks.register<JavaExec>("themeCheck") {
     description = "Check original theme defaults, config validation and safe loading."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.ThemeCheck")
+    mainClass.set("zone.hory.spotlight.core.ThemeCheck")
     enableAssertions = true
 }
 
@@ -163,7 +163,7 @@ tasks.register<JavaExec>("menuLayoutCheck") {
     description = "Check grouped shortcut headings and keyboard scrolling."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.ui.MenuLayoutCheck")
+    mainClass.set("zone.hory.spotlight.ui.MenuLayoutCheck")
     enableAssertions = true
 }
 
@@ -172,7 +172,7 @@ tasks.register<JavaExec>("macroCompletionCheck") {
     description = "Check placeholder autocomplete filtering and safe replacement spans."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.MacroCompletionCheck")
+    mainClass.set("zone.hory.spotlight.core.MacroCompletionCheck")
     enableAssertions = true
 }
 
@@ -181,7 +181,7 @@ tasks.register<JavaExec>("addLocationCheck") {
     description = "Check strict clipboard coordinate parsing."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.ui.AddLocationCheck")
+    mainClass.set("zone.hory.spotlight.ui.AddLocationCheck")
     enableAssertions = true
 }
 
@@ -190,7 +190,7 @@ tasks.register<JavaExec>("furnaceCalculatorLayoutCheck") {
     description = "Check furnace calculator layout reflow and dimensions."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.ui.FurnaceCalculatorLayoutCheckKt")
+    mainClass.set("zone.hory.spotlight.ui.FurnaceCalculatorLayoutCheckKt")
     enableAssertions = true
 }
 
@@ -199,7 +199,7 @@ tasks.register<JavaExec>("nearestBlockSearchCheck") {
     description = "Check nearest-first block search against brute-force results."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.NearestBlockSearchCheck")
+    mainClass.set("zone.hory.spotlight.platform.NearestBlockSearchCheck")
     enableAssertions = true
 }
 
@@ -208,7 +208,7 @@ tasks.register<JavaExec>("blockHitActionsCheck") {
     description = "Check bounded hit actions and stale-world rejection."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.BlockHitActionsCheck")
+    mainClass.set("zone.hory.spotlight.platform.BlockHitActionsCheck")
     enableAssertions = true
 }
 
@@ -217,7 +217,7 @@ tasks.register<JavaExec>("paletteClickCheck") {
     description = "Check result click routing and centered menus."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.ui.PaletteClickCheck")
+    mainClass.set("zone.hory.spotlight.ui.PaletteClickCheck")
     enableAssertions = true
 }
 
@@ -226,7 +226,7 @@ tasks.register<JavaExec>("extendedOptionsCheck") {
     description = "Check full integer-bound FOV/gamma parsing and atomic persistence."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.ExtendedOptionsCheck")
+    mainClass.set("zone.hory.spotlight.platform.ExtendedOptionsCheck")
     enableAssertions = true
 }
 
@@ -235,7 +235,7 @@ tasks.register<JavaExec>("runnerGamesCheck") {
     description = "Check Snake and Dino gameplay."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.games.RunnerGamesCheck")
+    mainClass.set("zone.hory.spotlight.core.games.RunnerGamesCheck")
     enableAssertions = true
 }
 
@@ -244,7 +244,7 @@ tasks.register<JavaExec>("puzzleGamesCheck") {
     description = "Check 2048 and Tetris gameplay."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.games.PuzzleGamesCheck")
+    mainClass.set("zone.hory.spotlight.core.games.PuzzleGamesCheck")
     enableAssertions = true
 }
 
@@ -253,7 +253,7 @@ tasks.register<JavaExec>("serverPluginsCheck") {
     description = "Check inferred server namespaces and isolated completion timeout."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.ServerPluginsCheck")
+    mainClass.set("zone.hory.spotlight.platform.ServerPluginsCheck")
     enableAssertions = true
 }
 
@@ -261,7 +261,7 @@ tasks.register<JavaExec>("styledTextCheck") {
     group = "verification"
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.StyledTextCheck")
+    mainClass.set("zone.hory.spotlight.core.StyledTextCheck")
     enableAssertions = true
 }
 
@@ -269,7 +269,7 @@ tasks.register<JavaExec>("creativeBannerCheck") {
     group = "verification"
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.CreativeBannerCheck")
+    mainClass.set("zone.hory.spotlight.platform.CreativeBannerCheck")
     enableAssertions = true
 }
 
@@ -277,7 +277,7 @@ tasks.register<JavaExec>("textEditorCheck") {
     group = "verification"
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.ui.TextEditorScreenCheck")
+    mainClass.set("zone.hory.spotlight.ui.TextEditorScreenCheck")
     enableAssertions = true
 }
 
@@ -286,7 +286,7 @@ tasks.register<JavaExec>("colorPickerCheck") {
     description = "Check RGB/HSV conversion and gradient color-stop editing."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.ColorPickerCheck")
+    mainClass.set("zone.hory.spotlight.core.ColorPickerCheck")
     enableAssertions = true
 }
 
@@ -295,7 +295,7 @@ tasks.register<JavaExec>("regionSelectionCheck") {
     description = "Check fill/clone selection state, command bounds and volume."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.RegionSelectionCheck")
+    mainClass.set("zone.hory.spotlight.platform.RegionSelectionCheck")
     enableAssertions = true
 }
 
@@ -303,7 +303,7 @@ tasks.register<JavaExec>("ingredientAllocationCheck") {
     group = "verification"
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.IngredientAllocationCheck")
+    mainClass.set("zone.hory.spotlight.core.IngredientAllocationCheck")
     enableAssertions = true
 }
 
@@ -311,7 +311,7 @@ tasks.register<JavaExec>("recipeIndexCheck") {
     group = "verification"
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.RecipeIndexCheck")
+    mainClass.set("zone.hory.spotlight.platform.RecipeIndexCheck")
     enableAssertions = true
 }
 
@@ -320,7 +320,7 @@ tasks.register<JavaExec>("soundControlsCheck") {
     description = "Check sound instance identity, stale tokens and playback input bounds."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.SoundControlsCheck")
+    mainClass.set("zone.hory.spotlight.platform.SoundControlsCheck")
     enableAssertions = true
 }
 
@@ -329,7 +329,7 @@ tasks.register<JavaExec>("musicTracksCheck") {
     description = "Check named recordings, exact-file playback and sound-pack resolution."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.platform.MusicTracksCheck")
+    mainClass.set("zone.hory.spotlight.platform.MusicTracksCheck")
     enableAssertions = true
 }
 
@@ -338,7 +338,7 @@ tasks.register<JavaExec>("nowPlayingWidgetCheck") {
     description = "Check compact footer widget layout bounds."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.ui.NowPlayingWidgetCheck")
+    mainClass.set("zone.hory.spotlight.ui.NowPlayingWidgetCheck")
     enableAssertions = true
 }
 
@@ -347,7 +347,7 @@ tasks.register<JavaExec>("themeLibraryCheck") {
     description = "Check Catppuccin presets, custom themes and safe theme application."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.core.ThemeLibraryCheck")
+    mainClass.set("zone.hory.spotlight.core.ThemeLibraryCheck")
     enableAssertions = true
 }
 
@@ -356,7 +356,7 @@ tasks.register<JavaExec>("bannerPatternGridCheck") {
     description = "Check loom-style banner grid layout and navigation."
     dependsOn(tasks.testClasses)
     classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.spotlight.ui.BannerPatternGridCheck")
+    mainClass.set("zone.hory.spotlight.ui.BannerPatternGridCheck")
     enableAssertions = true
 }
 
@@ -466,41 +466,41 @@ tasks.check {
 }
 
 mapOf(
-    "regionMaterialsCheck" to "dev.spotlight.core.RegionMaterialsCheck",
-    "miningEstimateCheck" to "dev.spotlight.core.MiningEstimateCheck",
-    "blockDropsCheck" to "dev.spotlight.platform.BlockDropsCheck",
-    "blockPaletteMathCheck" to "dev.spotlight.core.BlockPaletteMathCheck",
-    "blockPaletteCheck" to "dev.spotlight.platform.BlockPaletteCheck",
-    "paletteCalculationsCheck" to "dev.spotlight.core.PaletteCalculationsCheckKt",
-    "noteMarkdownCheck" to "dev.spotlight.core.NoteMarkdownCheck",
-    "developerToolsCheck" to "dev.spotlight.platform.DeveloperToolsCheck",
-    "diagnosticToolsCheck" to "dev.spotlight.platform.DiagnosticToolsCheck",
-    "utilityCalculatorsCheck" to "dev.spotlight.core.UtilityCalculatorsCheckKt",
-    "localNotesCheck" to "dev.spotlight.core.LocalNotesCheck",
-    "adaptiveSearchCheck" to "dev.spotlight.core.AdaptiveSearchCheck",
-    "chatFontsCheck" to "dev.spotlight.ui.ChatFontsCheckKt",
-    "clipboardHistoryCheck" to "dev.spotlight.platform.ClipboardHistoryCheck",
-    "notificationHistoryCheck" to "dev.spotlight.ui.NotificationHistoryCheck",
-    "musicPreferencesCheck" to "dev.spotlight.core.MusicPreferencesCheck",
-    "musicNavigationCheck" to "dev.spotlight.ui.MusicNavigationCheck",
-    "nbtCompletionCheck" to "dev.spotlight.core.NbtCompletionCheck",
-    "clientItemStorageCheck" to "dev.spotlight.platform.ClientItemStorageCheck",
-    "itemVaultStorageCheck" to "dev.spotlight.platform.ItemVaultStorageCheck",
-    "encryptedChatCheck" to "dev.spotlight.platform.EncryptedChatCheck",
-    "verifiedSpotlightCheck" to "dev.spotlight.platform.VerifiedSpotlightCheck",
-    "plaintextReconnectGuardCheck" to "dev.spotlight.platform.PlaintextReconnectGuardCheckKt",
-    "bannerStoreCheck" to "dev.spotlight.platform.BannerStoreCheck",
-    "enchantsMenuLayoutCheck" to "dev.spotlight.ui.EnchantsMenuLayoutCheck",
-    "itemFactsCheck" to "dev.spotlight.platform.ItemFactsCheck",
-    "inventoryIndexCheck" to "dev.spotlight.core.InventoryIndexCheck",
-    "inventorySearchIndexCheck" to "dev.spotlight.platform.InventorySearchIndexCheck",
-    "inventorySearchScreenCheck" to "dev.spotlight.ui.InventorySearchScreenCheck",
-    "accessCheck" to "dev.spotlight.platform.AccessCheck",
-    "customCommandsCheck" to "dev.spotlight.platform.CustomCommandsCheck",
-    "headDatabaseCheck" to "dev.spotlight.platform.HeadDatabaseCheck",
-    "remoteHeadsCheck" to "dev.spotlight.platform.NewRemoteHeadsCheck",
-    "customEnchantmentsCheck" to "dev.spotlight.platform.CustomEnchantmentsCheck",
-    "enchantmentCompatibilityCheck" to "dev.spotlight.ui.EnchantmentCompatibilityCheck",
+    "regionMaterialsCheck" to "zone.hory.spotlight.core.RegionMaterialsCheck",
+    "miningEstimateCheck" to "zone.hory.spotlight.core.MiningEstimateCheck",
+    "blockDropsCheck" to "zone.hory.spotlight.platform.BlockDropsCheck",
+    "blockPaletteMathCheck" to "zone.hory.spotlight.core.BlockPaletteMathCheck",
+    "blockPaletteCheck" to "zone.hory.spotlight.platform.BlockPaletteCheck",
+    "paletteCalculationsCheck" to "zone.hory.spotlight.core.PaletteCalculationsCheckKt",
+    "noteMarkdownCheck" to "zone.hory.spotlight.core.NoteMarkdownCheck",
+    "developerToolsCheck" to "zone.hory.spotlight.platform.DeveloperToolsCheck",
+    "diagnosticToolsCheck" to "zone.hory.spotlight.platform.DiagnosticToolsCheck",
+    "utilityCalculatorsCheck" to "zone.hory.spotlight.core.UtilityCalculatorsCheckKt",
+    "localNotesCheck" to "zone.hory.spotlight.core.LocalNotesCheck",
+    "adaptiveSearchCheck" to "zone.hory.spotlight.core.AdaptiveSearchCheck",
+    "chatFontsCheck" to "zone.hory.spotlight.ui.ChatFontsCheckKt",
+    "clipboardHistoryCheck" to "zone.hory.spotlight.platform.ClipboardHistoryCheck",
+    "notificationHistoryCheck" to "zone.hory.spotlight.ui.NotificationHistoryCheck",
+    "musicPreferencesCheck" to "zone.hory.spotlight.core.MusicPreferencesCheck",
+    "musicNavigationCheck" to "zone.hory.spotlight.ui.MusicNavigationCheck",
+    "nbtCompletionCheck" to "zone.hory.spotlight.core.NbtCompletionCheck",
+    "clientItemStorageCheck" to "zone.hory.spotlight.platform.ClientItemStorageCheck",
+    "itemVaultStorageCheck" to "zone.hory.spotlight.platform.ItemVaultStorageCheck",
+    "encryptedChatCheck" to "zone.hory.spotlight.platform.EncryptedChatCheck",
+    "verifiedSpotlightCheck" to "zone.hory.spotlight.platform.VerifiedSpotlightCheck",
+    "plaintextReconnectGuardCheck" to "zone.hory.spotlight.platform.PlaintextReconnectGuardCheckKt",
+    "bannerStoreCheck" to "zone.hory.spotlight.platform.BannerStoreCheck",
+    "enchantsMenuLayoutCheck" to "zone.hory.spotlight.ui.EnchantsMenuLayoutCheck",
+    "itemFactsCheck" to "zone.hory.spotlight.platform.ItemFactsCheck",
+    "inventoryIndexCheck" to "zone.hory.spotlight.core.InventoryIndexCheck",
+    "inventorySearchIndexCheck" to "zone.hory.spotlight.platform.InventorySearchIndexCheck",
+    "inventorySearchScreenCheck" to "zone.hory.spotlight.ui.InventorySearchScreenCheck",
+    "accessCheck" to "zone.hory.spotlight.platform.AccessCheck",
+    "customCommandsCheck" to "zone.hory.spotlight.platform.CustomCommandsCheck",
+    "headDatabaseCheck" to "zone.hory.spotlight.platform.HeadDatabaseCheck",
+    "remoteHeadsCheck" to "zone.hory.spotlight.platform.NewRemoteHeadsCheck",
+    "customEnchantmentsCheck" to "zone.hory.spotlight.platform.CustomEnchantmentsCheck",
+    "enchantmentCompatibilityCheck" to "zone.hory.spotlight.ui.EnchantmentCompatibilityCheck",
 ).forEach { (taskName, entrypoint) ->
     tasks.register<JavaExec>(taskName) {
         group = "verification"
@@ -532,7 +532,7 @@ tasks.check {
 }
 
 // Section 8 compatibility checks
-listOf("animationTimingCheck" to "dev.spotlight.ui.AnimationTimingCheck", "renderingCompatibilityCheck" to "dev.spotlight.ui.RenderingCompatibilityCheck", "screenSmokeCheck" to "dev.spotlight.ui.ScreenSmokeCheck").forEach { (taskName, entrypoint) ->
+listOf("animationTimingCheck" to "zone.hory.spotlight.ui.AnimationTimingCheck", "renderingCompatibilityCheck" to "zone.hory.spotlight.ui.RenderingCompatibilityCheck", "screenSmokeCheck" to "zone.hory.spotlight.ui.ScreenSmokeCheck").forEach { (taskName, entrypoint) ->
     tasks.register<JavaExec>(taskName) {
         group = "verification"
         dependsOn(tasks.testClasses)

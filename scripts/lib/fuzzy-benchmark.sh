@@ -11,19 +11,18 @@ if [ -z "$lib" ]; then echo 'Gradle 9.9.0 Kotlin compiler missing; run ./gradlew
 lib=$(dirname "$lib")
 stdlib="$root/$lib/kotlin-stdlib-2.4.21.jar"
 mkdir -p "$tmp/head" "$tmp/current"
-core=core/src/main/kotlin/dev/spotlight/core
-head_core="$core"
-if ! git cat-file -e "HEAD:$head_core/Core.kt" 2>/dev/null; then
-  head_core=src/main/kotlin/dev/spotlight/core
-fi
-git show "HEAD:$head_core/Core.kt" > "$tmp/head/Core.kt"
+core=core/src/main/kotlin/zone/hory/spotlight/core
+# Historical revisions may use a different package or source root.
+head_source=$(git ls-tree -r --name-only HEAD | grep -E '^(core/)?src/main/kotlin/.*/core/Core.kt$' | sed -n '1p')
+if [ -z "$head_source" ]; then echo 'Core.kt missing from HEAD.' >&2; exit 1; fi
+git show "HEAD:$head_source" | sed 's/^package .*/package zone.hory.spotlight.core/' > "$tmp/head/Core.kt"
 cp "$core/Core.kt" "$tmp/current/Core.kt"
 for version in head current; do
   java -cp "$root/$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$stdlib" -d "$tmp/$version" "$tmp/$version/Core.kt"
 done
 cat > "$tmp/Bench.java" <<'JAVA'
-import dev.spotlight.core.Entry;
-import dev.spotlight.core.Fuzzy;
+import zone.hory.spotlight.core.Entry;
+import zone.hory.spotlight.core.Fuzzy;
 import java.lang.reflect.Method;
 import java.util.*;
 

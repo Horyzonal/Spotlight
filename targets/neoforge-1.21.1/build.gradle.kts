@@ -84,7 +84,7 @@ tasks.withType<JavaExec>().configureEach {
             systemProperty("production", "true")
             jvmArgs(testTask.jvmArgs)
             testTask.jvmArgumentProviders.forEach { jvmArgs(it.asArguments()) }
-            mainClass.set("dev.spotlight.validation.NeoForgeCheckLauncher")
+            mainClass.set("zone.hory.spotlight.validation.NeoForgeCheckLauncher")
             setArgs(listOf(entrypoint) + args)
             if (name == "remoteHeadsCheck" && project.hasProperty("liveHeads")) args("--live")
         }
@@ -93,56 +93,56 @@ tasks.withType<JavaExec>().configureEach {
 }
 
 val checks = mapOf(
-    "adaptiveSearchCheck" to "dev.spotlight.core.AdaptiveSearchCheck",
-    "coreCheck" to "dev.spotlight.core.CoreCheckKt",
-    "platformCheck" to "dev.spotlight.platform.PlatformCheck",
-    "paletteCheck" to "dev.spotlight.ui.PaletteFlowKt",
-    "requestedCoreCheck" to "dev.spotlight.core.RequestedCoreCheck",
-    "commandSuggestionCheck" to "dev.spotlight.platform.CommandSuggestionTreeCheck",
-    "paletteShortcutCheck" to "dev.spotlight.ui.PaletteShortcutsCheck",
-    "macroCheck" to "dev.spotlight.core.MacroCheck",
-    "macroRuntimeCheck" to "dev.spotlight.platform.MacroRuntimeCheck",
-    "themeCheck" to "dev.spotlight.core.ThemeCheck",
-    "menuLayoutCheck" to "dev.spotlight.ui.MenuLayoutCheck",
-    "macroCompletionCheck" to "dev.spotlight.core.MacroCompletionCheck",
-    "addLocationCheck" to "dev.spotlight.ui.AddLocationCheck",
-    "nearestBlockSearchCheck" to "dev.spotlight.platform.NearestBlockSearchCheck",
-    "blockHitActionsCheck" to "dev.spotlight.platform.BlockHitActionsCheck",
-    "paletteClickCheck" to "dev.spotlight.ui.PaletteClickCheck",
-    "extendedOptionsCheck" to "dev.spotlight.platform.ExtendedOptionsCheck",
-    "runnerGamesCheck" to "dev.spotlight.core.games.RunnerGamesCheck",
-    "puzzleGamesCheck" to "dev.spotlight.core.games.PuzzleGamesCheck",
-    "serverPluginsCheck" to "dev.spotlight.platform.ServerPluginsCheck",
-    "styledTextCheck" to "dev.spotlight.core.StyledTextCheck",
-    "creativeBannerCheck" to "dev.spotlight.platform.CreativeBannerCheck",
-    "textEditorCheck" to "dev.spotlight.ui.TextEditorScreenCheck",
-    "colorPickerCheck" to "dev.spotlight.core.ColorPickerCheck",
-    "regionSelectionCheck" to "dev.spotlight.platform.RegionSelectionCheck",
-    "ingredientAllocationCheck" to "dev.spotlight.core.IngredientAllocationCheck",
-    "recipeIndexCheck" to "dev.spotlight.platform.RecipeIndexCheck",
-    "soundControlsCheck" to "dev.spotlight.platform.SoundControlsCheck",
-    "musicTracksCheck" to "dev.spotlight.platform.MusicTracksCheck",
-    "nowPlayingWidgetCheck" to "dev.spotlight.ui.NowPlayingWidgetCheck",
-    "themeLibraryCheck" to "dev.spotlight.core.ThemeLibraryCheck",
-    "bannerPatternGridCheck" to "dev.spotlight.ui.BannerPatternGridCheck",
-    "itemVaultStorageCheck" to "dev.spotlight.platform.ItemVaultStorageCheck",
-    "plaintextReconnectGuardCheck" to "dev.spotlight.platform.PlaintextReconnectGuardCheckKt",
-    "verifiedSpotlightCheck" to "dev.spotlight.platform.VerifiedSpotlightCheck",
-    "bannerStoreCheck" to "dev.spotlight.platform.BannerStoreCheck",
-    "enchantsMenuLayoutCheck" to "dev.spotlight.ui.EnchantsMenuLayoutCheck",
-    "neoForgeHooksCheck" to "dev.spotlight.platform.NeoForgeHooksCheck",
-    "musicPreferencesCheck" to "dev.spotlight.core.MusicPreferencesCheck",
-    "musicNavigationCheck" to "dev.spotlight.ui.MusicNavigationCheck",
-    "nbtCompletionCheck" to "dev.spotlight.core.NbtCompletionCheck",
-    "clientItemStorageCheck" to "dev.spotlight.platform.ClientItemStorageCheck",
-    "encryptedChatCheck" to "dev.spotlight.platform.EncryptedChatCheck",
-    "itemFactsCheck" to "dev.spotlight.platform.ItemFactsCheck",
-    "accessCheck" to "dev.spotlight.platform.AccessCheck",
-    "customCommandsCheck" to "dev.spotlight.platform.CustomCommandsCheck",
-    "headDatabaseCheck" to "dev.spotlight.platform.HeadDatabaseCheck",
-    "remoteHeadsCheck" to "dev.spotlight.platform.NewRemoteHeadsCheck",
-    "customEnchantmentsCheck" to "dev.spotlight.platform.CustomEnchantmentsCheck",
-    "enchantmentCompatibilityCheck" to "dev.spotlight.ui.EnchantmentCompatibilityCheck",
+    "adaptiveSearchCheck" to "zone.hory.spotlight.core.AdaptiveSearchCheck",
+    "coreCheck" to "zone.hory.spotlight.core.CoreCheckKt",
+    "platformCheck" to "zone.hory.spotlight.platform.PlatformCheck",
+    "paletteCheck" to "zone.hory.spotlight.ui.PaletteFlowKt",
+    "requestedCoreCheck" to "zone.hory.spotlight.core.RequestedCoreCheck",
+    "commandSuggestionCheck" to "zone.hory.spotlight.platform.CommandSuggestionTreeCheck",
+    "paletteShortcutCheck" to "zone.hory.spotlight.ui.PaletteShortcutsCheck",
+    "macroCheck" to "zone.hory.spotlight.core.MacroCheck",
+    "macroRuntimeCheck" to "zone.hory.spotlight.platform.MacroRuntimeCheck",
+    "themeCheck" to "zone.hory.spotlight.core.ThemeCheck",
+    "menuLayoutCheck" to "zone.hory.spotlight.ui.MenuLayoutCheck",
+    "macroCompletionCheck" to "zone.hory.spotlight.core.MacroCompletionCheck",
+    "addLocationCheck" to "zone.hory.spotlight.ui.AddLocationCheck",
+    "nearestBlockSearchCheck" to "zone.hory.spotlight.platform.NearestBlockSearchCheck",
+    "blockHitActionsCheck" to "zone.hory.spotlight.platform.BlockHitActionsCheck",
+    "paletteClickCheck" to "zone.hory.spotlight.ui.PaletteClickCheck",
+    "extendedOptionsCheck" to "zone.hory.spotlight.platform.ExtendedOptionsCheck",
+    "runnerGamesCheck" to "zone.hory.spotlight.core.games.RunnerGamesCheck",
+    "puzzleGamesCheck" to "zone.hory.spotlight.core.games.PuzzleGamesCheck",
+    "serverPluginsCheck" to "zone.hory.spotlight.platform.ServerPluginsCheck",
+    "styledTextCheck" to "zone.hory.spotlight.core.StyledTextCheck",
+    "creativeBannerCheck" to "zone.hory.spotlight.platform.CreativeBannerCheck",
+    "textEditorCheck" to "zone.hory.spotlight.ui.TextEditorScreenCheck",
+    "colorPickerCheck" to "zone.hory.spotlight.core.ColorPickerCheck",
+    "regionSelectionCheck" to "zone.hory.spotlight.platform.RegionSelectionCheck",
+    "ingredientAllocationCheck" to "zone.hory.spotlight.core.IngredientAllocationCheck",
+    "recipeIndexCheck" to "zone.hory.spotlight.platform.RecipeIndexCheck",
+    "soundControlsCheck" to "zone.hory.spotlight.platform.SoundControlsCheck",
+    "musicTracksCheck" to "zone.hory.spotlight.platform.MusicTracksCheck",
+    "nowPlayingWidgetCheck" to "zone.hory.spotlight.ui.NowPlayingWidgetCheck",
+    "themeLibraryCheck" to "zone.hory.spotlight.core.ThemeLibraryCheck",
+    "bannerPatternGridCheck" to "zone.hory.spotlight.ui.BannerPatternGridCheck",
+    "itemVaultStorageCheck" to "zone.hory.spotlight.platform.ItemVaultStorageCheck",
+    "plaintextReconnectGuardCheck" to "zone.hory.spotlight.platform.PlaintextReconnectGuardCheckKt",
+    "verifiedSpotlightCheck" to "zone.hory.spotlight.platform.VerifiedSpotlightCheck",
+    "bannerStoreCheck" to "zone.hory.spotlight.platform.BannerStoreCheck",
+    "enchantsMenuLayoutCheck" to "zone.hory.spotlight.ui.EnchantsMenuLayoutCheck",
+    "neoForgeHooksCheck" to "zone.hory.spotlight.platform.NeoForgeHooksCheck",
+    "musicPreferencesCheck" to "zone.hory.spotlight.core.MusicPreferencesCheck",
+    "musicNavigationCheck" to "zone.hory.spotlight.ui.MusicNavigationCheck",
+    "nbtCompletionCheck" to "zone.hory.spotlight.core.NbtCompletionCheck",
+    "clientItemStorageCheck" to "zone.hory.spotlight.platform.ClientItemStorageCheck",
+    "encryptedChatCheck" to "zone.hory.spotlight.platform.EncryptedChatCheck",
+    "itemFactsCheck" to "zone.hory.spotlight.platform.ItemFactsCheck",
+    "accessCheck" to "zone.hory.spotlight.platform.AccessCheck",
+    "customCommandsCheck" to "zone.hory.spotlight.platform.CustomCommandsCheck",
+    "headDatabaseCheck" to "zone.hory.spotlight.platform.HeadDatabaseCheck",
+    "remoteHeadsCheck" to "zone.hory.spotlight.platform.NewRemoteHeadsCheck",
+    "customEnchantmentsCheck" to "zone.hory.spotlight.platform.CustomEnchantmentsCheck",
+    "enchantmentCompatibilityCheck" to "zone.hory.spotlight.ui.EnchantmentCompatibilityCheck",
  )
 checks.forEach { (taskName, entrypoint) ->
     tasks.register<JavaExec>(taskName) {
@@ -200,8 +200,8 @@ tasks.register("releaseCheck") {
             val mod = metadata.getArray("mods")!!.getTable(0)
             if (metadata.getString("modLoader") != "kotlinforforge" || metadata.getString("loaderVersion") != "[5.12,6)" || metadata.getString("license") != "MIT" || mod.getString("modId") != "spotlight" || mod.getString("version") != project.version.toString() || mod.getString("authors") != "Horyzon" || mod.getString("displayTest") != "IGNORE_ALL_VERSION") throw GradleException("Release metadata loader, version, license, authors or client compatibility mismatch")
             if (mod.getString("displayURL") != "https://codeberg.org/horyzon/Spotlight/" || mod.getString("modUrl") != "https://codeberg.org/horyzon/Spotlight/") throw GradleException("Spotlight homepage or repository metadata mismatch")
-            requireClass("dev.spotlight.commands.AboutKt")
-            requireClass("dev.spotlight.ui.AboutScreen")
+            requireClass("zone.hory.spotlight.commands.AboutKt")
+            requireClass("zone.hory.spotlight.ui.AboutScreen")
             requireEntry("assets/spotlight/textures/gui/pfp.png")
             val image = zip.getInputStream(zip.getEntry("assets/spotlight/textures/gui/pfp.png")).use { javax.imageio.ImageIO.read(it) }
             if (image == null || image.width != 800 || image.height != 800) throw GradleException("Spotlight profile image must be an 800x800 PNG")
@@ -210,8 +210,8 @@ tasks.register("releaseCheck") {
                 val dependency = (0 until dependencies.size()).map { dependencies.getTable(it) }.find { it.getString("modId") == id }
                 if (dependency == null || dependency.getString("type") != "required" || dependency.getString("versionRange") != range || dependency.getString("side") != "CLIENT") throw GradleException("Release dependency missing or mismatched: $id")
             }
-            requireClass("dev.spotlight.platform.SpotlightClient")
-            val entrypoint = bytes("dev/spotlight/platform/SpotlightClient.class").toString(Charsets.ISO_8859_1)
+            requireClass("zone.hory.spotlight.platform.SpotlightClient")
+            val entrypoint = bytes("zone/hory/spotlight/platform/SpotlightClient.class").toString(Charsets.ISO_8859_1)
             if (!entrypoint.contains("Lnet/neoforged/fml/common/Mod;") || !entrypoint.contains("Lnet/neoforged/api/distmarker/Dist;") || !entrypoint.contains("CLIENT") || !entrypoint.contains("spotlight")) throw GradleException("Release entrypoint must declare @Mod(value = \"spotlight\", dist = Dist.CLIENT)")
             names.filter { it.endsWith(".class") }.forEach { name ->
                 DataInputStream(zip.getInputStream(zip.getEntry(name))).use { data ->
@@ -240,7 +240,7 @@ tasks.register("releaseCheck") {
 tasks.named("check") { dependsOn("releaseCheck") }
 
 // Section 8 compatibility checks
-listOf("animationTimingCheck" to "dev.spotlight.ui.AnimationTimingCheck", "renderingCompatibilityCheck" to "dev.spotlight.ui.RenderingCompatibilityCheck", "screenSmokeCheck" to "dev.spotlight.ui.ScreenSmokeCheck").forEach { (taskName, entrypoint) ->
+listOf("animationTimingCheck" to "zone.hory.spotlight.ui.AnimationTimingCheck", "renderingCompatibilityCheck" to "zone.hory.spotlight.ui.RenderingCompatibilityCheck", "screenSmokeCheck" to "zone.hory.spotlight.ui.ScreenSmokeCheck").forEach { (taskName, entrypoint) ->
     tasks.register<JavaExec>(taskName) {
         group = "verification"
         dependsOn(tasks.testClasses)
@@ -252,22 +252,22 @@ listOf("animationTimingCheck" to "dev.spotlight.ui.AnimationTimingCheck", "rende
 }
 
 mapOf(
-    "paletteCalculationsCheck" to "dev.spotlight.core.PaletteCalculationsCheckKt",
-    "inventoryIndexCheck" to "dev.spotlight.core.InventoryIndexCheck",
-    "inventoryIndexFilesCheck" to "dev.spotlight.platform.InventoryIndexFilesCheck",
-    "inventorySearchIndexCheck" to "dev.spotlight.platform.InventorySearchIndexCheck",
-    "inventorySearchScreenCheck" to "dev.spotlight.ui.InventorySearchScreenCheck",
-    "clientChestLibraryCheck" to "dev.spotlight.platform.ClientChestLibraryCheck",
-    "miningEstimateCheck" to "dev.spotlight.core.MiningEstimateCheck",
-    "regionMaterialsCheck" to "dev.spotlight.core.RegionMaterialsCheck",
-    "blockPaletteMathCheck" to "dev.spotlight.core.BlockPaletteMathCheck",
-    "blockPaletteCheck" to "dev.spotlight.platform.BlockPaletteCheck",
-    "blockDropsCheck" to "dev.spotlight.platform.BlockDropsCheck",
-    "localNotesCheck" to "dev.spotlight.core.LocalNotesCheck",
-    "noteMarkdownCheck" to "dev.spotlight.core.NoteMarkdownCheck",
-    "utilityCalculatorsCheck" to "dev.spotlight.core.UtilityCalculatorsCheckKt",
-    "developerToolsCheck" to "dev.spotlight.platform.DeveloperToolsCheck",
-    "diagnosticToolsCheck" to "dev.spotlight.platform.DiagnosticToolsCheck",
+    "paletteCalculationsCheck" to "zone.hory.spotlight.core.PaletteCalculationsCheckKt",
+    "inventoryIndexCheck" to "zone.hory.spotlight.core.InventoryIndexCheck",
+    "inventoryIndexFilesCheck" to "zone.hory.spotlight.platform.InventoryIndexFilesCheck",
+    "inventorySearchIndexCheck" to "zone.hory.spotlight.platform.InventorySearchIndexCheck",
+    "inventorySearchScreenCheck" to "zone.hory.spotlight.ui.InventorySearchScreenCheck",
+    "clientChestLibraryCheck" to "zone.hory.spotlight.platform.ClientChestLibraryCheck",
+    "miningEstimateCheck" to "zone.hory.spotlight.core.MiningEstimateCheck",
+    "regionMaterialsCheck" to "zone.hory.spotlight.core.RegionMaterialsCheck",
+    "blockPaletteMathCheck" to "zone.hory.spotlight.core.BlockPaletteMathCheck",
+    "blockPaletteCheck" to "zone.hory.spotlight.platform.BlockPaletteCheck",
+    "blockDropsCheck" to "zone.hory.spotlight.platform.BlockDropsCheck",
+    "localNotesCheck" to "zone.hory.spotlight.core.LocalNotesCheck",
+    "noteMarkdownCheck" to "zone.hory.spotlight.core.NoteMarkdownCheck",
+    "utilityCalculatorsCheck" to "zone.hory.spotlight.core.UtilityCalculatorsCheckKt",
+    "developerToolsCheck" to "zone.hory.spotlight.platform.DeveloperToolsCheck",
+    "diagnosticToolsCheck" to "zone.hory.spotlight.platform.DiagnosticToolsCheck",
 ).forEach { (taskName, entrypoint) ->
     tasks.register<JavaExec>(taskName) {
         group = "verification"

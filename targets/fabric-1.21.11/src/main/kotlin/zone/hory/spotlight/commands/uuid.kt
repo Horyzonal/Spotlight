@@ -1,0 +1,13 @@
+package zone.hory.spotlight.commands
+
+import zone.hory.spotlight.platform.worldUnavailable
+import zone.hory.spotlight.ui.UuidScreen
+import net.minecraft.client.Minecraft
+
+internal fun registerUuid() {
+    registerCommand("uuid", "uuid", "Copy an online player or loaded entity UUID", unavailable = ::worldUnavailable) {
+        worldUnavailable()?.let { error(it) }
+        val client = Minecraft.getInstance()
+        client.setScreen(UuidScreen(client.screen))
+    }
+}

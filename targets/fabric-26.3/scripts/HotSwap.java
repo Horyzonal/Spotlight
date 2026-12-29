@@ -14,7 +14,7 @@ class HotSwap {
         var bytecodes = new LinkedHashMap<String, byte[]>();
         for (String directory : args) {
             Path root = Path.of(directory);
-            Path packageRoot = root.resolve("dev/spotlight");
+            Path packageRoot = root.resolve("zone/hory/spotlight");
             if (!Files.isDirectory(packageRoot)) continue;
             try (var files = Files.walk(packageRoot)) {
                 for (Path file : files.filter(p -> p.toString().endsWith(".class")).sorted().toList()) {
@@ -26,7 +26,7 @@ class HotSwap {
                 }
             }
         }
-        if (bytecodes.isEmpty()) throw new IllegalStateException("No compiled dev.spotlight classes found.");
+        if (bytecodes.isEmpty()) throw new IllegalStateException("No compiled zone.hory.spotlight classes found.");
         AttachingConnector connector = Bootstrap.virtualMachineManager().attachingConnectors().stream()
                 .filter(c -> c.name().equals("com.sun.jdi.SocketAttach")).findFirst().orElseThrow();
         var arguments = connector.defaultArguments();

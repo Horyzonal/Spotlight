@@ -1,6 +1,6 @@
 {
   "required": false,
-  "package": "dev.spotlight.mixin",
+  "package": "zone.hory.spotlight.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": ["CommandKeyMixin", "VanillaOptionReadsMixin"],
   "injectors": { "defaultRequire": 0 }
