@@ -298,6 +298,7 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
         if (!execution.begin(automatic)) return
         var sent = false
         try {
+            check(!dev.spotlight.platform.SafeMode.active) { "Macros are disabled in safe mode" }
             if (!automatic && variableError != null) {
                 variablesAttempted = false
                 variableError = null

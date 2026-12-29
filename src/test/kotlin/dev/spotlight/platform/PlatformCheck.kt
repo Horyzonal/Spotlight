@@ -135,12 +135,14 @@ internal object PlatformCheck {
         check(dev.spotlight.ui.fillBlockIcon("minecraft:air").isEmpty)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:water").isEmpty)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:stone").item == Items.STONE)
-        check(dev.spotlight.ui.blockToolFor(true, true, false, false, false) == "minecraft:iron_pickaxe")
-        check(dev.spotlight.ui.blockToolFor(false, false, false, false, false) == null)
-
-        check(dev.spotlight.ui.requiredBlockToolId("minecraft:missing") == null)
-        check(dev.spotlight.ui.fillBlockIcon("missing:block").isEmpty)
+        val stoneIcon = dev.spotlight.ui.BlockIcon("minecraft:stone")
+        check(stoneIcon.visible && stoneIcon.block.item == Items.STONE)
+        check(dev.spotlight.ui.BlockIcon("minecraft:glass").tool == null)
+        check(!dev.spotlight.ui.BlockIcon("missing:block").visible)
+        check(dev.spotlight.ui.blockTool("minecraft:missing") == null)
         val stone = ItemStack(Items.STONE)
+        check(dev.spotlight.ui.itemBlockIcon(stone)?.block === stone)
+        check(dev.spotlight.ui.itemBlockIcon(ItemStack(Items.STICK)) == null)
         val existing = listOf(ItemStack.EMPTY, stone.copyWithCount(60), ItemStack(Items.DIRT))
         val plan = creativePlan(existing, stone, 68) { 64 }
         check(plan.map { it.first } == listOf(1, 0))
@@ -154,10 +156,20 @@ internal object PlatformCheck {
         check(runCatching { creativePlan(existing, stone, 2305) { 64 } }.isFailure)
         check(runCatching { creativePlan(existing, ItemStack.EMPTY, 1) { 64 } }.isFailure)
         check(creativePlan(listOf(ItemStack.EMPTY, ItemStack.EMPTY), stone, 32) { 16 }.all { it.second.count == 16 })
+        val brewing = UtilityData.javaClass.getDeclaredMethod("brewingTarget", String::class.java).apply { isAccessible = true }
+        val potion = brewing.invoke(UtilityData, "swiftness") as ItemStack
+        check(net.minecraft.world.item.alchemy.PotionUtils.getPotion(potion) == net.minecraft.world.item.alchemy.Potions.SWIFTNESS)
+        val brewingPathMethod = UtilityData.javaClass.getDeclaredMethod("brewingPathCancellable", ItemStack::class.java, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
+        val steps = brewingPathMethod.invoke(UtilityData, potion, { false }) as String
+        check("minecraft:sugar" in steps && "shortest ingredient steps" in steps)
+        check(BlockDrops.preview("minecraft:diamond_ore").unavailable == null)
         registerBuiltIns()
         check(Spotlight.commands.drop(1).map { it.id.removePrefix("spotlight:") } == listOf(
+            "inspector", "registry", "keybinds", "translations", "resources",
+            "performance", "diagnostics", "report", "safe_mode",
+            "death_history", "screenshots", "player_notes", "world_notes", "copy_location_formats",
             "join_server", "shutdown", "clipboard_history", "notifications", "about", "tasks", "look", "fov", "gamma", "find_entities", "find_blocks", "tp", "sync_locations", "add_location", "spawn_location", "copy_item_id",
-            "creative_give", "command_give", "find_inventory", "copy_coordinates", "seed", "uuid", "ping",
+            "creative_give", "command_give", "inventory_search", "find_inventory", "copy_coordinates", "seed", "uuid", "ping",
                         "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "settings", "custom_commands", "minecraft_settings", "extensions_catalog",
             "light_level", "biome", "moon_phase", "local_difficulty", "smelt_time", "chunk_info", "dimension_info", "world_time", "heightmap",
             "facing", "position", "fps", "memory", "player_info", "targeted_block", "targeted_entity", "effects", "connection", "server_plugins",

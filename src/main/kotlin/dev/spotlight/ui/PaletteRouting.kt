@@ -1,10 +1,15 @@
 package dev.spotlight.ui
 
+import dev.spotlight.core.Entry
+
 internal val searchableSettings = listOf(
     dev.spotlight.core.Entry("setting:replace_key", "Replace command key", "Spotlight settings · slash command"),
+    dev.spotlight.core.Entry("setting:palette_size", "Palette size", "Spotlight settings · UI scale"),
+    dev.spotlight.core.Entry("setting:animation_speed", "Animation speed", "Spotlight settings · transition speed"),
     dev.spotlight.core.Entry("setting:animations", "Animations", "Spotlight settings · reduce animation motion"),
     dev.spotlight.core.Entry("setting:close_key", "Press open key again to close", "Spotlight settings · keyboard"),
     dev.spotlight.core.Entry("setting:grid", "Three-column grid", "Spotlight settings · layout"),
+    dev.spotlight.core.Entry("setting:side_preview", "Side preview", "Spotlight settings · selected result details · wide screens"),
     dev.spotlight.core.Entry("setting:macros", "Run argument-free macros immediately", "Spotlight settings"),
     dev.spotlight.core.Entry("setting:chat_history", "Retain chat history per server", "Spotlight settings"),
     dev.spotlight.core.Entry("setting:clipboard_history", "Retain Spotlight clipboard history", "Spotlight settings · local only"),
@@ -72,22 +77,73 @@ internal fun parseGive(text: String): GiveArguments? {
     return GiveArguments(target, args.getOrNull(0).orEmpty(), args.getOrNull(1).orEmpty())
 }
 
+internal data class BlockSearchArguments(val block: String, val count: Int?)
+
+internal fun blockSearchArguments(text: String): BlockSearchArguments {
+    val words = text.trim().split(Regex("\\s+"))
+    val count = words.lastOrNull()?.takeIf { it.matches(Regex("[+-]?[0-9]+")) }
+    if (count == null || words.size == 1) return BlockSearchArguments(text.trim(), null)
+    val number = requireNotNull(count.toIntOrNull()?.takeIf { it in 1..64 }) { "Block count must be a whole number from 1 to 64" }
+    return BlockSearchArguments(words.dropLast(1).joinToString(" "), number)
+}
+
+internal fun directBlockSearch(text: String): BlockSearchArguments? =
+    Regex("^(?:search|find) blocks?\\s+(.+)$", RegexOption.IGNORE_CASE).matchEntire(text.trim())
+        ?.groupValues?.get(1)?.let(::blockSearchArguments)
+
 internal data class PaletteState(
     val stage: PaletteStage = PaletteStage.ROOT,
     val commandId: String? = null,
     val itemId: String? = null,
     var query: String = "",
     val give: GiveArguments? = null,
-)
+    val within: List<Entry>? = null,
+    val originalQuery: String? = null,
+    var selectedId: String? = null,
+) {
+    val rootSearch get() = stage == PaletteStage.ROOT && within == null
+}
+
+internal fun ghostSuffix(query: String, completion: String?): String? = completion
+    ?.takeIf { query.isNotBlank() && it.length > query.length && it.startsWith(query, ignoreCase = true) }
+    ?.drop(query.length)
+
+internal fun withPins(matches: List<Entry>, catalog: List<Entry>, pins: Set<String>): List<Entry> {
+    if (pins.isEmpty()) return matches
+    return catalog.filter { it.id in pins } + matches.filterNot { it.id in pins }
+}
+
+internal fun sidePreviewWidth(width: Int, panel: Int) = minOf(256, width - panel - 24).takeIf { it >= 176 } ?: 0
 
 internal class PaletteFlow {
     var state = PaletteState()
         private set
     private val history = ArrayDeque<PaletteState>()
+    private val future = ArrayDeque<PaletteState>()
+    val canBack get() = history.isNotEmpty()
+    val canForward get() = future.isNotEmpty()
+
+    fun edit(text: String) {
+        if (state.query == text) return
+        future.clear()
+        state.query = text
+        state.selectedId = null
+    }
+
+    fun narrow(matches: List<Entry>) {
+        val teleport = state.rootSearch && state.query.startsWith("tp ")
+        push(state.copy(query = "", within = matches.toList(), originalQuery = state.query,
+            stage = if (teleport) PaletteStage.LOCATION else state.stage,
+            commandId = if (teleport) "spotlight:tp" else state.commandId))
+    }
+
+    fun quantity(commandId: String, itemId: String) = push(PaletteState(PaletteStage.QUANTITY, commandId, itemId))
+
+    fun blockCount(id: String) = push(PaletteState(PaletteStage.NUMBER, "spotlight:find_blocks", id, "1"))
 
     fun chooseItem(id: String, needsQuantity: Boolean) {
         require(id.isNotBlank())
-        push(state.copy(
+        push(state.copy(within = null, originalQuery = null, selectedId = null,
             stage = if (state.commandId == null && state.give == null) PaletteStage.ACTIONS else if (needsQuantity) PaletteStage.QUANTITY else state.stage,
             itemId = id,
             query = if (needsQuantity && (state.commandId != null || state.give != null)) state.give?.count.orEmpty() else "",
@@ -96,7 +152,7 @@ internal class PaletteFlow {
 
     fun chooseCommand(id: String, needsItem: Boolean, needsQuantity: Boolean) {
         require(id.isNotBlank())
-        push(state.copy(
+        push(state.copy(within = null, originalQuery = null, selectedId = null,
             stage = if (needsItem && state.itemId == null) PaletteStage.ITEMS else if (needsQuantity) PaletteStage.QUANTITY else state.stage,
             commandId = id,
             query = "",
@@ -109,13 +165,22 @@ internal class PaletteFlow {
     fun startGive(arguments: GiveArguments) = push(PaletteState(PaletteStage.ITEMS, query = arguments.item, give = arguments))
 
     private fun push(next: PaletteState) {
-        history.addLast(state.copy())
+        future.clear()
+        history.addLast(state)
         state = next
     }
 
     fun back(): Boolean {
         if (history.isEmpty()) return false
+        future.addLast(state)
         state = history.removeLast()
+        return true
+    }
+
+    fun forward(): Boolean {
+        if (!canForward) return false
+        history.addLast(state)
+        state = future.removeLast()
         return true
     }
 }

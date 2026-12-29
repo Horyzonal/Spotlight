@@ -13,7 +13,7 @@ internal class KitInventoryWidget(x: Int, y: Int, private val stack: ItemStack, 
     AbstractWidget(x, y, 20, 20, catalogText(if (stack.isEmpty) label else "$label: ${stack.hoverName.string} ×${stack.count}")) {
     override fun renderWidget(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         val client = Minecraft.getInstance()
-        g.blitSprite(ResourceLocation("minecraft", "container/slot"), x, y, 20, 20)
+        g.blitSprite(ResourceLocation("minecraft", "container/slot"), x + 1, y + 1, 18, 18)
         if (isHoveredOrFocused) g.fill(x + 1, y + 1, right - 1, bottom - 1, 0x40667788)
         if (!stack.isEmpty) {
             g.renderFakeItem(stack, x + 2, y + 2)

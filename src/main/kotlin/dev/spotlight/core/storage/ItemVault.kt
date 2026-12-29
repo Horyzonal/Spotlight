@@ -27,15 +27,19 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
             putInt("Version", 1); putLong("Revision", 0)
             put("Pages", CompoundTag()); put("Kits", CompoundTag()); put("Archive", CompoundTag())
         }
-        require(state.getInt("Version") == 1) { "Unsupported vault version; original preserved" }
+        require((if (state.contains("Version", 3)) state.getInt("Version") else 0) == 1) { "Unsupported vault version; original preserved" }
         listOf("Pages", "Kits", "Archive").forEach { require(state.get(it) is CompoundTag) { "Invalid vault $it; original preserved" } }
     }
     fun snapshot(): CompoundTag = state.copy()
-    fun revision(): Long = state.getLong("Revision")
+    fun revision(): Long = (if (state.contains("Revision", 4)) state.getLong("Revision") else 0L)
+    fun pagesRevision(): Long = (if (state.contains("PagesRevision", 4)) state.getLong("PagesRevision") else 0L)
     fun sectionKeys(key: String): Set<String> = state.getCompound(key).allKeys.toSet()
     fun mutate(edit: (CompoundTag) -> Unit) {
         val next = state.copy()
         edit(next)
+        if (next.get("Pages") != state.get("Pages")) {
+            next.putLong("PagesRevision", Math.addExact(pagesRevision(), 1))
+        }
         if (next == state) return
         next.putLong("Revision", Math.addExact(revision(), 1))
         require(next.sizeInBytes() <= 64 * 1024 * 1024) { "Vault capacity exceeded; edit not saved" }
@@ -57,7 +61,7 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
         }
         check(projected <= diskCap) { "Vault disk cap $diskCap bytes reached; edit not saved" }
         // Keep recovery files until commit; publication can temporarily exceed the logical cap.
-        val revision = directory.resolve("revision-${next.getLong("Revision")}-${UUID.randomUUID()}.nbt")
+        val revision = directory.resolve("revision-${(if (next.contains("Revision", 4)) next.getLong("Revision") else 0L)}-${UUID.randomUUID()}.nbt")
         atomicWrite(revision, bytes, false)
         try {
             beforeCurrentWrite()
@@ -80,7 +84,7 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
         page(number)
         mutate { root ->
             val pages = root.getCompound("Pages")
-            val existing = (pages.get(number.toString()) as? CompoundTag)
+            val existing = pages.get(number.toString()) as? CompoundTag
             val draft = existing?.copy() ?: CompoundTag().apply { putString("Name", "Page $number"); put("Items", ListTag()) }
             val before = draft.copy()
             edit(draft, root)
@@ -92,7 +96,7 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
         check(!state.contains("Cursor")) { "Place saved local cursor before restoring revisions" }
         require(name in history()) { "Unknown revision" }
         val restored = read(directory.resolve(name))
-        require(restored.getInt("Version") == 1) { "Unsupported revision" }
+        require((if (restored.contains("Version", 3)) restored.getInt("Version") else 0) == 1) { "Unsupported revision" }
         val inventory = restored.get("LocalInventory")
         if (inventory != null) {
             require(inventory is CompoundTag) { "Invalid local inventory" }
@@ -102,7 +106,7 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
             for (entry in entries) {
                 require(entry is CompoundTag) { "Local inventory Items must contain compounds" }
                 require(entry.get("Slot") is ByteTag) { "Missing byte Slot" }
-                val slot = entry.getByte("Slot").toInt() and 255
+                val slot = (requireNotNull(entry.get("Slot") as? net.minecraft.nbt.ByteTag) { "Missing byte Slot" }.asByte).toInt() and 255
                 require(slot in 0..35 && slots.add(slot)) { "Duplicate or invalid local inventory Slot" }
                 require(entry.contains("id", 8) && entry.getByte("Count").toInt() > 0) { "Invalid local inventory stack" }
                 require(!entry.contains("tag") || entry.get("tag") is CompoundTag) { "Invalid components" }
@@ -111,12 +115,12 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
         // Include local stacks in the existing caller's registry-aware kit validation, without changing restored data.
         val validation = restored.copy()
         if (inventory != null) {
-            val kits = requireNotNull(validation.getCompound("Kits"))
+            val kits = requireNotNull(validation.get("Kits") as? CompoundTag)
             kits.put("local-inventory-${UUID.randomUUID()}", inventory.copy())
         }
         validate(validation)
         mutate { target ->
-            listOf("Pages", "Kits", "Archive").forEach { key -> target.put(key, requireNotNull(restored.getCompound(key)).copy()) }
+            listOf("Pages", "Kits", "Archive").forEach { key -> target.put(key, requireNotNull(restored.get(key) as? CompoundTag).copy()) }
             // Old revisions have no local inventory: clear it rather than retain newer copies of restored items.
             listOf("LocalInventory", "Cursor", "CursorSource", "ArchiveOrder", "ArchiveSequence").forEach { key ->
                 val value = restored.get(key)

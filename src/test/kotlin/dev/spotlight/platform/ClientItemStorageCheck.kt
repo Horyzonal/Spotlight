@@ -191,6 +191,21 @@ object ClientItemStorageCheck {
                     rejectedRevision { getCompound(section).put("1", entry.copy()) }
                 }
             }
+            for (item in listOf(
+                encoded.copy(),
+                encoded.copy().apply { putInt("Slot", 0) },
+                encoded.copy().apply { putByte("Slot", 54) }
+            )) {
+                rejectedRevision {
+                    getCompound("Pages").getCompound("1").put("Items", ListTag().apply { add(item.copy()) })
+                }
+            }
+            rejectedRevision {
+                getCompound("Pages").getCompound("1").getList("Items", 10).add(
+                    savedPage.getList("Items", 10)[0].copy()
+                )
+            }
+
             for (cursor in listOf(
                 StringTag.valueOf("bad"),
                 CompoundTag(),
@@ -201,7 +216,7 @@ object ClientItemStorageCheck {
                 rawStack(net.minecraft.world.item.Items.ENDER_PEARL).apply { putByte("Count", 17) },
                 encoded.copy().apply { put("tag", CompoundTag().apply { putInt("Damage", -1) }) }
             )) {
-                rejectedRevision { put("Cursor", cursor.copy()) }
+                            rejectedRevision { put("Cursor", cursor.copy()) }
             }
             fun source(page: Int = 1, slot: Int = 0) = CompoundTag().apply { putInt("Page", page); putInt("Slot", slot) }
             rejectedRevision { put("CursorSource", source()) }

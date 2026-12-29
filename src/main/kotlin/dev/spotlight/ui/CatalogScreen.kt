@@ -20,15 +20,18 @@ internal fun catalogButton(label: String, x: Int, y: Int, width: Int, height: In
 
 internal fun catalogHints(graphics: GuiGraphics, font: Font, width: Int, height: Int, text: String) {
     val lines = font.split(catalogText(text), (width - 16).coerceAtLeast(1))
-    graphics.enableScissor(0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1))
-    lines.forEachIndexed { index, line ->
-        graphics.themeText(font, line, 8, height - 4 - (lines.size - index) * font.lineHeight, SpotlightTheme.color(0xFF9DADC3))
+    RenderCompat.scissor(graphics, 0, 0, width.coerceAtLeast(1), height.coerceAtLeast(1)) {
+        lines.forEachIndexed { index, line ->
+            graphics.themeText(font, line, 8, height - 4 - (lines.size - index) * font.lineHeight, SpotlightTheme.color(0xFF9DADC3))
+        }
     }
-    graphics.disableScissor()
 }
 
-internal fun catalogClip(font: Font, text: String, width: Int): net.minecraft.util.FormattedCharSequence =
-    font.split(font.substrByWidth(catalogText(Component.literal(text)), width.coerceAtLeast(0)), Int.MAX_VALUE).firstOrNull()
+internal fun catalogClip(font: Font, text: String, width: Int, shadow: Boolean = SpotlightTheme.textShadow()): net.minecraft.util.FormattedCharSequence =
+    catalogClip(font, Component.literal(text), width, shadow)
+
+internal fun catalogClip(font: Font, text: Component, width: Int, shadow: Boolean = SpotlightTheme.textShadow()): net.minecraft.util.FormattedCharSequence =
+    font.split(font.substrByWidth(catalogText(text), width.coerceAtLeast(0)), Int.MAX_VALUE).firstOrNull()
         ?: net.minecraft.util.FormattedCharSequence.EMPTY
 
 internal fun catalogText(text: String): net.minecraft.network.chat.MutableComponent = catalogText(Component.literal(text))
@@ -50,7 +53,7 @@ internal fun catalogCustomFrame(): Boolean =
 internal fun catalogFrame(graphics: GuiGraphics, widget: AbstractWidget) {
     graphics.fill(widget.x, widget.y, widget.right, widget.bottom, SpotlightTheme.color(0xFF161D29))
     repeat(SpotlightTheme.metric("borderThickness", 1, 1, 4).coerceAtMost(minOf(widget.width, widget.height) / 2)) { inset ->
-        graphics.renderOutline(widget.x + inset, widget.y + inset, widget.width - inset * 2, widget.height - inset * 2,
+        RenderCompat.outline(graphics, widget.x + inset, widget.y + inset, widget.width - inset * 2, widget.height - inset * 2,
             SpotlightTheme.color(if (widget.isFocused) 0xFF81B8FF else 0xFF415877))
     }
 }
@@ -122,6 +125,7 @@ class CatalogScreen(private val parent: Screen) : Screen(catalogText("Selection 
             refresh()
         })
         search = addRenderableWidget(SpotlightEditBox(font, left, 38, panelWidth, 20, catalogText("Fuzzy search data list")))
+        search.setMaxLength(256)
         search.value = query
         search.setResponder { query = it; page = 0; refresh() }
         entries = CommandSuggestions.catalog(kind)
@@ -144,7 +148,7 @@ class CatalogScreen(private val parent: Screen) : Screen(catalogText("Selection 
         val filtered = entries.map { minOf(commandMatch(search.value, it.value), commandMatch(search.value, it.title)) to it }
             .filter { it.first != Int.MAX_VALUE }.sortedBy { it.first }.map { it.second }
         total = filtered.size
-        page = page.coerceIn(0, ((filtered.size - 1) / count).coerceAtLeast(0))
+        page = clampedPage(page, filtered.size, count)
         filtered.drop(page * count).take(count).forEachIndexed { index, row ->
             rows += addRenderableWidget(catalogButton("${row.title} · ${row.value}", left, 64 + index * rowStep, panelWidth) {
                 dev.spotlight.platform.SpotlightClipboard.copy(row.value)
@@ -181,9 +185,9 @@ class CatalogScreen(private val parent: Screen) : Screen(catalogText("Selection 
     override fun onClose() { minecraft!!.setScreen(parent) }
     override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         graphics.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
-        menuBegin(graphics)
-        super.render(graphics, mouseX, mouseY, delta)
-        catalogHints(graphics, font, width, height, "↑↓ Select · Enter Copy ID · Tab Next · Esc Back")
-        menuEnd(graphics)
+        menuFrame(graphics) {
+            super.render(graphics, mouseX, mouseY, delta)
+            catalogHints(graphics, font, width, height, "↑↓ Select · Enter Copy ID · Tab Next · Esc Back")
+        }
     }
 }

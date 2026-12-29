@@ -27,6 +27,7 @@ object ClientItemStorage {
     }
     fun initialize() { try { vault.revision() } catch (e: Exception) { failure = "Vault unavailable: ${e.message}. Original preserved." } }
     private fun store(): ItemVault { check(failure == null) { failure.orEmpty() }; return vault }
+    internal fun templateVault(): ItemVault = store()
     fun revision() = store().revision()
     fun encode(stack: ItemStack): CompoundTag {
         require(!stack.isEmpty) { "Empty stack" }
@@ -56,7 +57,7 @@ object ClientItemStorage {
     fun kits(): Map<String, CompoundTag> = section("Kits")
     fun archive(): Map<String, CompoundTag> = section("Archive")
     private fun section(key: String): Map<String, CompoundTag> = store().snapshot().getCompound(key).let { section -> section.allKeys.associateWith { section.getCompound(it).copy() } }
-    fun pages(query: String = ""): List<Pair<Int, String>> = section("Pages").map { (key, tag) -> key.toInt() to tag.getString("Name") }.filter { query.isBlank() || it.second.contains(query, true) || it.first.toString() == query }.sortedBy { it.first }
+    fun pages(query: String = ""): List<Pair<Int, String>> = section("Pages").map { (key, tag) -> key.toInt() to (if (tag.contains("Name", 8)) tag.getString("Name") else "Page $key") }.filter { query.isBlank() || it.second.contains(query, true) || it.first.toString() == query }.sortedBy { it.first }
     fun page(number: Int): CompoundTag { ItemVault.page(number); return section("Pages")[number.toString()] ?: CompoundTag().apply { putString("Name", "Page $number"); put("Items", ListTag()) } }
     fun items(container: CompoundTag): Map<Int, CompoundTag> {
         val result = linkedMapOf<Int, CompoundTag>()
@@ -65,8 +66,7 @@ object ClientItemStorage {
         require(entries is ListTag) { "Items must be a list" }
         for (entry in entries) {
             require(entry is CompoundTag) { "Items must contain compounds" }
-            require(entry.contains("Slot", 1)) { "Missing byte Slot" }
-            val slot = entry.getByte("Slot").toInt() and 255
+            val slot = (requireNotNull(entry.get("Slot") as? net.minecraft.nbt.ByteTag) { "Missing byte Slot" }.asByte).toInt() and 255
             require(slot in 0..53 && slot !in result) { "Duplicate or invalid Slot" }
             val raw = entry.copy().apply { remove("Slot") }
             require(raw.contains("id", 8) && raw.getByte("Count").toInt() > 0) { "Expected 1.20.1 ItemStack id/Count/tag" }
@@ -86,7 +86,7 @@ object ClientItemStorage {
     }
     fun cursor(): CompoundTag? = (store().snapshot().get("Cursor") as? CompoundTag)?.copy()
     fun cursorSource(): Pair<Int, Int>? = (store().snapshot().get("CursorSource") as? CompoundTag)?.let {
-        it.getInt("Page") to it.getInt("Slot")
+        (if (it.contains("Page", 3)) it.getInt("Page") else 0) to (if (it.contains("Slot", 3)) it.getInt("Slot") else -1)
     }?.takeIf { it.first > 0 && it.second in 0..53 }
     internal fun validatePageReplacement(previous: Map<Int, CompoundTag>, next: Map<Int, CompoundTag>, decodeStack: (CompoundTag) -> ItemStack) {
         require(next.size <= 54 && next.keys.all { it in 0..53 }) { "Page holds slots 0..53" }
@@ -128,19 +128,19 @@ object ClientItemStorage {
         val stacks = items(previous).toMutableMap()
         require(slot !in stacks) { "Slot occupied; remove saved copy first" }
         stacks[slot] = encode(stack.copy())
-        store().mutate { it.getCompound("Pages").put(number.toString(), container(previous.getString("Name"), stacks)) }
+        store().mutate { it.getCompound("Pages").put(number.toString(), container((if (previous.contains("Name", 8)) previous.getString("Name") else "Page $number"), stacks)) }
     }
     fun copyArchivePage(number: Int, raw: List<CompoundTag>) {
         require(raw.size <= 54) { "Page holds 54 slots" }
         raw.forEach { tag -> decode(tag).also { validateStack(it) } }
         val previous = page(number)
         require(items(previous).isEmpty()) { "Destination page must be empty" }
-        store().mutate { it.getCompound("Pages").put(number.toString(), container(previous.getString("Name"), raw.mapIndexed { index, tag -> index to tag.copy() }.toMap())) }
+        store().mutate { it.getCompound("Pages").put(number.toString(), container((if (previous.contains("Name", 8)) previous.getString("Name") else "Page $number"), raw.mapIndexed { index, tag -> index to tag.copy() }.toMap())) }
     }
     fun removeCopy(number: Int, slot: Int) {
         val previous = page(number)
         val stacks = items(previous).toMutableMap().apply { remove(slot) }
-        store().mutate { it.getCompound("Pages").put(number.toString(), container(previous.getString("Name"), stacks)) }
+        store().mutate { it.getCompound("Pages").put(number.toString(), container((if (previous.contains("Name", 8)) previous.getString("Name") else "Page $number"), stacks)) }
     }
     fun saveKit(name: String): String {
         require(name.isNotBlank() && name.length <= 128) { "Kit name must be 1..128 characters" }
@@ -159,7 +159,7 @@ object ClientItemStorage {
     }
     fun replaceKit(id: String) {
         val kit = requireNotNull(kits()[id]) { "Kit no longer exists" }
-        val snapshot = captureKit(kit.getString("Name"))
+        val snapshot = captureKit(kit.getString("Name").ifEmpty { id })
         store().mutate {
             val kits = it.getCompound("Kits")
             check(kits.contains(id)) { "Kit no longer exists" }
@@ -171,13 +171,17 @@ object ClientItemStorage {
         incoming.forEach { stack -> creativePlan(planned, stack, stack.count, limit).forEach { (slot, result) -> planned[slot] = result } }
         return planned
     }
+    internal fun creativeInventoryReady(active: net.minecraft.world.inventory.AbstractContainerMenu, inventory: net.minecraft.world.inventory.InventoryMenu): Boolean =
+        (active === inventory || active is net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen.ItemPickerMenu) &&
+            active.carried.isEmpty && inventory.carried.isEmpty
+
     fun give(raw: Collection<CompoundTag>) {
         check(client.isSameThread) { "Client thread required" }
         val player = requireNotNull(client.player) { "Join a world first" }
         val gameMode = requireNotNull(client.gameMode)
         check(gameMode.playerMode == GameType.CREATIVE && player.abilities.instabuild) { "Creative mode required" }
         check(client.connection?.connection?.isConnected == true) { "Connection unavailable" }
-        check(player.containerMenu === player.inventoryMenu) { "Close container first" }
+        check(creativeInventoryReady(player.containerMenu, player.inventoryMenu)) { "Close container and clear carried stack first" }
         val inventory = player.inventory
         val original = (0 until 36).map { inventory.getItem(it).copy() }
         check(player.inventoryMenu.carried.isEmpty) { "Clear carried stack first" }
@@ -185,7 +189,7 @@ object ClientItemStorage {
         incoming.forEach { require(it.isItemEnabled(requireNotNull(client.level).enabledFeatures())) { "Item disabled in this world" } }
         val planned = planKit(original, incoming) { minOf(inventory.maxStackSize, it.maxStackSize) }
         planned.forEach { if (!it.isEmpty) validateStack(it) }
-        check(client.player === player && player.containerMenu === player.inventoryMenu) { "Inventory changed" }
+        check(client.player === player && creativeInventoryReady(player.containerMenu, player.inventoryMenu)) { "Inventory changed" }
         planned.forEachIndexed { slot, stack ->
             if (!ItemStack.matches(stack, original[slot])) {
                 inventory.setItem(slot, stack.copy())
@@ -202,7 +206,7 @@ object ClientItemStorage {
         val level = requireNotNull(client.level)
         check(mode.playerMode == GameType.CREATIVE && player.abilities.instabuild) { "Creative mode required" }
         check(client.connection?.connection?.isConnected == true) { "Connection unavailable" }
-        check(player.containerMenu === player.inventoryMenu && player.inventoryMenu.carried.isEmpty) { "Close container and clear carried stack first" }
+        check(creativeInventoryReady(player.containerMenu, player.inventoryMenu)) { "Close container and clear carried stack first" }
         val stack = decode(raw)
         val target = player.inventoryMenu.getSlot(kitMenuSlot(slot))
         require(target.mayPlace(stack) && stack.count <= target.getMaxStackSize(stack) && stack.isItemEnabled(level.enabledFeatures())) { "Item cannot occupy inventory slot" }
@@ -216,7 +220,7 @@ object ClientItemStorage {
         require(slot in 0..40) { "Invalid kit slot" }
         return when (slot) { in 0..8 -> slot + 36; in 9..35 -> slot; in 36..39 -> 44 - slot; else -> 45 }
     }
-    fun isFullKit(kit: CompoundTag) = kit.getInt("KitVersion") == 1 && kit.getInt("SavedSlots") == 41
+    fun isFullKit(kit: CompoundTag) = (if (kit.contains("KitVersion", 3)) kit.getInt("KitVersion") else 0) == 1 && (if (kit.contains("SavedSlots", 3)) kit.getInt("SavedSlots") else 0) == 41
     private fun captureKit(name: String): CompoundTag {
         val inventory = requireNotNull(client.player) { "Join a world first" }.inventory
         return container(name, (0..40).filter { !inventory.getItem(it).isEmpty }.associateWith { encode(inventory.getItem(it).copy()) }).apply {
@@ -257,7 +261,7 @@ object ClientItemStorage {
                 check(client.player === player && client.level === level && client.connection === connection) { "World changed; request restore again" }
                 performKitRestore(snapshot)
             } catch (e: Exception) { notifySpotlight("Kit restore stopped: ${e.message}") }
-        }, Component.literal("Overwrite inventory: ${snapshot.getString("Name")}?"),
+        }, Component.literal("Overwrite inventory: ${(if (snapshot.contains("Name", 8)) snapshot.getString("Name") else "kit")}?"),
             Component.literal("Replaces $scope, including empty slots. Current inventory is saved as last rollback backup before sending. Creative only. Server may reject some packets; this is not atomic."),
             Component.literal("Overwrite inventory"), Component.literal("Cancel")))
     }
@@ -296,7 +300,7 @@ object ClientItemStorage {
         notifySpotlight("Kit replacement requested; server may reject individual slots. Rollback backup saved in Kits.")
     }
     fun kitCommands(): List<SpotlightCommand> = try {
-        kits().map { (id, kit) -> SpotlightCommand("kit:$id", "Restore kit: ${kit.getString("Name")}", "Confirm slot replacement in Creative; saves rollback backup", unavailable = ::worldUnavailable) { restoreKit(id) } }
+        kits().map { (id, kit) -> SpotlightCommand("kit:$id", "Restore kit: ${kit.getString("Name").ifEmpty { id }}", "Confirm slot replacement in Creative; saves rollback backup", unavailable = ::worldUnavailable) { restoreKit(id) } }
     } catch (e: Exception) { failure = "Vault unavailable: ${e.message}. Original preserved."; emptyList() }
     fun exportPage(number: Int, filename: String) = store().export(filename, page(number).apply { putString("id", "minecraft:chest") })
     fun importPage(number: Int, filename: String) {
@@ -306,7 +310,7 @@ object ClientItemStorage {
         val stacks = items(imported)
         stacks.values.forEach { raw -> decode(raw).also { validateStack(it) } }
         require(items(page(number)).isEmpty()) { "Import needs an empty page; original preserved" }
-        store().mutate { it.getCompound("Pages").put(number.toString(), container(imported.getString("Name"), stacks)) }
+        store().mutate { it.getCompound("Pages").put(number.toString(), container((if (imported.contains("Name", 8)) imported.getString("Name") else "Imported page $number"), stacks)) }
     }
     fun history() = store().history()
     internal fun validateRevision(restored: CompoundTag, readStack: (CompoundTag) -> ItemStack = ::decode) {
@@ -325,7 +329,10 @@ object ClientItemStorage {
                 }
                 val entry = entries.get(key)
                 require(entry is CompoundTag) { "Invalid $section entry" }
-                if (section == "Archive") validateStack(entry) else {
+                if (section == "Pages") {
+                    // Pages also hold opaque recovery/import data; decode only when obtaining items.
+                    TemplateCollections.items(entry)
+                } else if (section == "Archive") validateStack(entry) else {
                     require(entry.get("Items") is ListTag) { "$section Items must be a list" }
                     items(entry).values.forEach(::validateStack)
                 }
@@ -338,7 +345,7 @@ object ClientItemStorage {
         restored.get("CursorSource")?.let {
             require(it is CompoundTag && restored.get("Cursor") is CompoundTag) { "Invalid cursor source" }
             require(it.get("Page") is IntTag && it.get("Slot") is IntTag) { "Invalid cursor source fields" }
-            require(it.getInt("Page") > 0 && it.getInt("Slot") in 0..53) { "Invalid cursor source" }
+            require((if (it.contains("Page", 3)) it.getInt("Page") else 0) > 0 && (if (it.contains("Slot", 3)) it.getInt("Slot") else -1) in 0..53) { "Invalid cursor source" }
         }
     }
     fun restoreRevision(name: String) {
@@ -371,7 +378,7 @@ object ClientItemStorage {
     internal fun appendArchive(root: CompoundTag, additions: Map<String, CompoundTag>) {
         val archive = root.getCompound("Archive")
         val order = (root.get("ArchiveOrder") as? CompoundTag)?.copy() ?: CompoundTag()
-        var sequence = maxOf(root.getLong("ArchiveSequence"), order.allKeys.maxOfOrNull { order.getLong(it) } ?: 0)
+        var sequence = maxOf((if (root.contains("ArchiveSequence", 4)) root.getLong("ArchiveSequence") else 0L), order.allKeys.maxOfOrNull { (if (order.contains(it, 4)) order.getLong(it) else 0L) } ?: 0)
         additions.forEach { (id, raw) -> if (!archive.contains(id)) {
             sequence = Math.addExact(sequence, 1)
             archive.put(id, raw.copy()); order.putLong(id, sequence)
@@ -381,7 +388,7 @@ object ClientItemStorage {
     internal fun orderedArchive(root: CompoundTag): List<Pair<String, CompoundTag>> {
         val archive = root.getCompound("Archive")
         val order = root.getCompound("ArchiveOrder")
-        return archive.allKeys.sortedWith(compareByDescending<String> { order.getLong(it) }.thenBy { it }).map { it to archive.getCompound(it).copy() }
+        return archive.allKeys.sortedWith(compareByDescending<String> { (if (order.contains(it, 4)) order.getLong(it) else 0L) }.thenBy { it }).map { it to archive.getCompound(it).copy() }
     }
     fun archiveNewest() = orderedArchive(store().snapshot())
     fun resumeArchive() { archiveStopped = false; previousObserved = emptyList() }

@@ -42,6 +42,42 @@ object ItemFactsCheck {
         SharedConstants.tryDetectVersion()
         Bootstrap.bootStrap()
         check(ItemFacts.describe(ItemStack.EMPTY).isEmpty())
+        val stoneBlock = checkNotNull(ItemFacts.block("minecraft:stone"))
+        check(stoneBlock.hardness == 1.5f && stoneBlock.blastResistance == 6f && stoneBlock.light == 0)
+        check(stoneBlock.burnOdds == 0 && stoneBlock.igniteOdds == 0)
+        val oak = checkNotNull(ItemFacts.block("minecraft:oak_planks"))
+        check(oak.burnOdds == 20 && oak.igniteOdds == 5)
+        check(checkNotNull(ItemFacts.block("minecraft:oak_leaves")).burnOdds == 60)
+        check(checkNotNull(ItemFacts.block("minecraft:crimson_planks")).burnOdds == 0)
+        check(ItemFacts.BlockInfo(stoneBlock.block, 1.5f, 6f, 0, "NORMAL").burnOdds == null)
+        // Bootstrap has no datapack tags: bind a fixture, then restore the holder.
+        val holder = stoneBlock.block.builtInRegistryHolder()
+        val previousTags = holder.tags().toList()
+        val bindTags = holder.javaClass.getDeclaredMethod("bindTags", Collection::class.java).also { it.isAccessible = true }
+        try {
+            bindTags.invoke(holder, listOf(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, net.minecraft.tags.BlockTags.NEEDS_STONE_TOOL))
+            val metadata = ItemFacts.searchMetadata("minecraft:stone", stoneBlock.block)
+            check("tool:pickaxe" in metadata && "tier:stone" in metadata)
+            check("tier:diamond" !in metadata) // Suggested diamond tool is not the minimum tier.
+            bindTags.invoke(holder, listOf(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, net.minecraft.tags.BlockTags.NEEDS_IRON_TOOL))
+            check("tier:iron" in ItemFacts.searchMetadata("minecraft:stone", stoneBlock.block))
+            bindTags.invoke(holder, listOf(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, net.minecraft.tags.BlockTags.NEEDS_DIAMOND_TOOL))
+            check("tier:diamond" in ItemFacts.searchMetadata("minecraft:stone", stoneBlock.block))
+            bindTags.invoke(holder, listOf(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE))
+            check(ItemFacts.searchMetadata("minecraft:stone", stoneBlock.block).none { it.startsWith("tier:") })
+        } finally {
+            bindTags.invoke(holder, previousTags)
+        }
+        val stoneText = dev.spotlight.ui.itemFactsText(ItemStack(Items.STONE), stoneBlock, "minecraft:stone").string
+        check(stoneText.startsWith("Hardness: 1.5"))
+        check("Blast resistance: 6.0" in stoneText && "minecraft:stone" in stoneText)
+        check(dev.spotlight.ui.itemFactsText(ItemStack(Items.STICK), null, "minecraft:stick").string.startsWith("Max stack:"))
+        check(dev.spotlight.ui.itemFactCards(ItemStack(Items.TORCH), ItemFacts.block("minecraft:torch")).any { it.label == "Light emission" && it.light == 14 })
+        check(checkNotNull(ItemFacts.block("minecraft:torch")).light == 14)
+        check(checkNotNull(ItemFacts.block("minecraft:bedrock")).hardness < 0)
+        check(checkNotNull(ItemFacts.block("minecraft:water")).block.asItem() == Items.AIR)
+        check(ItemFacts.block("missing:block") == null && ItemFacts.block("invalid id") == null)
+
         val apple = ItemStack(Items.APPLE)
         val food = FoodProperties.Builder().nutrition(4).saturationMod(0.3f).build()
         check(kotlin.math.abs(food.nutrition * food.saturationModifier * 2 - 2.4f) < 0.0001f)
