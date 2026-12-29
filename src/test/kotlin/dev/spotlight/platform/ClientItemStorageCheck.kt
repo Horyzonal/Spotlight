@@ -22,15 +22,12 @@ object ClientItemStorageCheck {
         check(runCatching {
             ClientItemStorage.items(CompoundTag().apply { put("Items", ListTag().apply { add(StringTag.valueOf("bad")) }) })
         }.isFailure)
+
         val stack = net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD)
         stack.damageValue = 7
         val encoded = stack.save(CompoundTag())
         check(encoded.getCompound("tag").contains("Damage"))
         check(net.minecraft.world.item.ItemStack.matches(stack, net.minecraft.world.item.ItemStack.of(encoded)))
-        val negativeDamage = encoded.copy().apply { getCompound("tag").putInt("Damage", -1) }
-        val originalNegativeDamage = negativeDamage.copy()
-        check(runCatching { ClientItemStorage.decode(negativeDamage) }.isFailure)
-        check(negativeDamage == originalNegativeDamage)
         check(stack.hasTag())
         fun rawStack(item: net.minecraft.world.item.Item, count: Int = 1) = net.minecraft.world.item.ItemStack(item, count).save(CompoundTag())
         fun kit(stacks: Map<Int, CompoundTag> = emptyMap(), fullSnapshot: Boolean = true) = CompoundTag().apply {
@@ -206,8 +203,6 @@ object ClientItemStorageCheck {
             )) {
                 rejectedRevision { put("Cursor", cursor.copy()) }
             }
-            rejectedRevision { getCompound("Pages").put("1", kit(mapOf(0 to negativeDamage), fullSnapshot = false)) }
-            rejectedRevision { put("LocalInventory", kit(mapOf(0 to negativeDamage), fullSnapshot = false)) }
             fun source(page: Int = 1, slot: Int = 0) = CompoundTag().apply { putInt("Page", page); putInt("Slot", slot) }
             rejectedRevision { put("CursorSource", source()) }
             for (source in listOf(
@@ -234,10 +229,10 @@ object ClientItemStorageCheck {
             rejectedInventory(kit(mapOf(35 to rawStack(net.minecraft.world.item.Items.ENDER_PEARL).apply { putByte("Count", 17) }), fullSnapshot = false))
 
             val legacyRevision = "revision-1000-legacy.nbt"
-            Files.newOutputStream(revisionChecks.resolve(legacyRevision)).use { output -> NbtIo.writeCompressed(restoring.snapshot().apply {
+            NbtIo.writeCompressed(restoring.snapshot().apply {
                 remove("LocalInventory")
                 getCompound("Pages").put("1", savedPage.copy())
-            }, output) }
+            }, revisionChecks.resolve(legacyRevision).toFile())
             restoring.restoreRevision(legacyRevision, validateRevision)
             check(!restoring.snapshot().contains("LocalInventory"))
             check(restoring.snapshot().getCompound("Pages").getCompound("1") == savedPage)

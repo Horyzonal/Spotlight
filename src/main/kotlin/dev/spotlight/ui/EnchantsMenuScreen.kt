@@ -1,5 +1,7 @@
 package dev.spotlight.ui
 
+import com.mojang.blaze3d.platform.InputConstants
+
 import dev.spotlight.core.ThemeColor
 import dev.spotlight.platform.CustomEnchantments
 import dev.spotlight.platform.notifySpotlight
@@ -43,6 +45,9 @@ internal fun enchantmentScrollAmount(amount: Double, rowCount: Int, viewportHeig
 
 internal fun shouldFocusEnchantmentLevel(pending: Boolean, catalogOpen: Boolean, validSelection: Boolean) =
     pending && catalogOpen && validSelection
+
+internal fun enchantmentAddShortcut(key: Int, editing: Boolean, modified: Boolean): Boolean =
+    !editing && !modified && key == InputConstants.KEY_SPACE
 
 class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Enchantments")) {
     private var catalogOpen = false
@@ -103,13 +108,18 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         setInitialFocus(list)
     }
 
-    private fun enchantName(holder: Holder<Enchantment>): String =
-        Component.translatable(holder.value().getDescriptionId()).string
+    private fun openCatalog() {
+        captureHeldSelection()
+        catalogOpen = true
+        selected = null
+        refresh(resetScroll = true)
+        setFocused(search)
+    }
 
     private fun supportOrdinal(holder: Holder.Reference<Enchantment>, held: ItemStack): Int = when {
         held.isEmpty -> 3
         !holder.value().canEnchant(held) -> 2
-        holder.value().category.canEnchant(held.item) -> 0
+        holder.value().canEnchant(held) -> 0
         else -> 1
     }
 
@@ -144,7 +154,7 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         val selection = confirmedHeldSelection() ?: return false
         val ok = try {
             val item = CustomEnchantments.apply(holder, value, selection)
-            notifySpotlight("Added ${enchantName(holder)} $value to $item (requested; server may reject)")
+            notifySpotlight("Added ${holder.value().let { Component.translatable(it.descriptionId) }.string} $value to $item (requested; server may reject)")
             true
         } catch (error: Exception) {
             notifySpotlight(error.message ?: error.javaClass.simpleName); false
@@ -155,12 +165,12 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
 
     private fun focusLevel() {
         val held = minecraft!!.player?.mainHandItem ?: ItemStack.EMPTY
-        val current = selected?.let { CustomEnchantments.enchantments(held)[it.value()] ?: 0 } ?: 0
+        val current = selected?.let { CustomEnchantments.enchantments(held).getOrDefault(it.value(), 0) } ?: 0
         levelText = if (current > 0) current.toString() else "1"
         level.value = levelText
         setFocused(level)
         level.setHighlightPos(0)
-        level.setCursorPosition(level.value.length)
+        level.moveCursorToEnd()
     }
 
     private fun returnToItemList() {
@@ -180,7 +190,7 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         val selection = confirmedHeldSelection() ?: return false
         val ok = try {
             val item = CustomEnchantments.remove(holder, selection)
-            notifySpotlight("Removed ${enchantName(holder)} from $item")
+            notifySpotlight("Removed ${holder.value().let { Component.translatable(it.descriptionId) }.string} from $item")
             true
         } catch (error: Exception) {
             notifySpotlight(error.message ?: error.javaClass.simpleName); false
@@ -221,10 +231,11 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         list.setFocused(null)
         rows.clear()
         if (!catalogOpen) {
-            holders.filter { enchantments.containsKey(it.value()) }.sortedBy { enchantName(it).lowercase() }.forEach { reference ->
+            enchantments.keys.sortedBy { it.let { Component.translatable(it.descriptionId) }.string.lowercase() }.forEach { holder ->
+                val reference = holders.firstOrNull { it.value() == holder } ?: return@forEach
                 val ordinal = supportOrdinal(reference, held)
-                val current = enchantments[reference.value()] ?: 0
-                rows += row("${enchantName(reference)}  (Lv $current)", ordinal,
+                val current = enchantments.getOrDefault(holder, 0)
+                rows += row("${reference.value().let { Component.translatable(it.descriptionId) }.string}  (Lv $current)", ordinal,
                     "Select to edit / add / remove / duplicate") {
                     search.setResponder { }
                     query = ""
@@ -237,16 +248,16 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
                     focusLevelPending = true
                 }
             }
-            rows += row("+ Add enchantment", null, "Open the enchantment list") { captureHeldSelection(); catalogOpen = true; selected = null; refresh() }
+            rows += row("+ Add enchantment", null, "Open the enchantment list · + / Space") { openCatalog() }
         } else {
             val q = query.trim().lowercase()
-            catalog = holders.filter { q.isEmpty() || enchantName(it).lowercase().contains(q) || it.key().location().toString().contains(q) }
-                .sortedWith(compareBy({ supportOrdinal(it, held) }, { enchantName(it).lowercase() }))
+            catalog = holders.filter { q.isEmpty() || it.value().let { Component.translatable(it.descriptionId) }.string.lowercase().contains(q) || it.key().location().toString().contains(q) }
+                .sortedWith(compareBy({ supportOrdinal(it, held) }, { it.value().let { Component.translatable(it.descriptionId) }.string.lowercase() }))
             if (selected != null && catalog.none { it == selected }) selected = null
             catalog.forEach { holder ->
                 val ordinal = supportOrdinal(holder, held)
-                val current = (enchantments[holder.value()] ?: 0)
-                val label = (if (holder == selected) "> " else "") + enchantName(holder) + (if (current > 0) " (Lv $current)" else "")
+                val current = enchantments.getOrDefault(holder.value(), 0)
+                val label = (if (holder == selected) "> " else "") + holder.value().let { Component.translatable(it.descriptionId) }.string + (if (current > 0) " (Lv $current)" else "")
                 rows += row(label, ordinal, "${holder.key().location()} · native max ${holder.value().maxLevel} · up to 255" +
                     (if (current > 0) "\nOn item: $current" else "")) { selected = holder; captureHeldSelection(); refresh(); focusLevelPending = true }
             }
@@ -264,17 +275,17 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         selectionInfo.visible = catalogVisible
         heldInfo.message = catalogText(
             (if (held.isEmpty) "Hold an item to enchant" else held.hoverName.string) + " · " +
-                (if (enchantments.isEmpty()) "no enchantments" else "${enchantments.size} enchantment(s)"))
+                (if (enchantments.keys.isEmpty()) "no enchantments" else "${enchantments.keys.size} enchantment(s)"))
         selectionInfo.message = catalogText(selected?.let { holder ->
             val ordinal = supportOrdinal(holder, held)
-            val current = enchantments[holder.value()] ?: 0
-            "${enchantName(holder)} · ${supportLabel(ordinal)} · native max ${holder.value().maxLevel}" +
+            val current = enchantments.getOrDefault(holder.value(), 0)
+            "${holder.value().let { Component.translatable(it.descriptionId) }.string} · ${supportLabel(ordinal)} · native max ${holder.value().maxLevel}" +
                 (if (current > 0) " · on item $current" else "")
         } ?: "Select an enchantment")
         val validLevel = CustomEnchantments.parseLevel(levelText) != null
         add.active = selected != null && validLevel
-        remove.active = selected != null && (enchantments[selected!!.value()] ?: 0) > 0
-        duplicate.active = enchantments.isNotEmpty()
+        remove.active = selected != null && enchantments.getOrDefault(selected!!.value(), 0) > 0
+        duplicate.active = !enchantments.isEmpty()
     }
 
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
@@ -283,16 +294,60 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
             if (catalogOpen) returnToItemList() else onClose()
             return true
         }
-        if (catalogOpen && event.isConfirmation && level.isFocused) { applyAndReturn(); return true }
-        if (!event.hasAltDown() && (event.isDown || event.isUp) && (focused === list || rows.any { it.isFocused })) {
-            if (rows.isNotEmpty()) {
-                val current = rows.indexOfFirst { it.isFocused }
-                val target = (if (current < 0) 0 else current + if (event.isDown) 1 else -1).coerceIn(0, rows.lastIndex)
-                list.setFocused(rows[target])
+        if (primaryModifier(event) && !event.hasAltDown() && !event.hasShiftDown()) {
+            when {
+                event.key() == InputConstants.KEY_F -> {
+                    if (!catalogOpen) openCatalog() else setFocused(search)
+                    return true
+                }
+                event.isConfirmation && catalogOpen -> { if (add.active) applyAndReturn(); return true }
+                event.key() == InputConstants.KEY_D && duplicate.active -> { duplicateToBook(); return true }
             }
+        }
+        val editing = search.isFocused || level.isFocused
+        val modified = primaryModifier(event) || event.hasAltDown() || event.hasShiftDown()
+        if (!catalogOpen && enchantmentAddShortcut(event.key(), editing, modified) && focused === list) {
+            openCatalog()
             return true
         }
+        if (catalogOpen && event.isConfirmation && level.isFocused) { if (add.active) applyAndReturn(); return true }
+        val navigating = focused === list || rows.any { it.isFocused } || (catalogOpen && search.isFocused)
+        if (!modified && navigating) {
+            val current = rows.indexOf(list.focused)
+            val page = (list.height / 22).coerceAtLeast(1)
+            val target = when {
+                event.isDown -> if (current < 0) 0 else current + 1
+                event.isUp -> if (current < 0) 0 else current - 1
+                event.key() == InputConstants.KEY_PAGEDOWN -> current.coerceAtLeast(0) + page
+                event.key() == InputConstants.KEY_PAGEUP -> current.coerceAtLeast(0) - page
+                !editing && event.key() == InputConstants.KEY_HOME -> 0
+                !editing && event.key() == InputConstants.KEY_END -> rows.lastIndex
+                else -> null
+            }
+            if (target != null) {
+                setFocused(list)
+                if (rows.isNotEmpty()) list.setFocused(rows[target.coerceIn(0, rows.lastIndex)])
+                return true
+            }
+            if (search.isFocused && event.isConfirmation) {
+                rows.firstOrNull()?.onPress()
+                return true
+            }
+            if (!editing && event.key() == InputConstants.KEY_DELETE && remove.active) {
+                if (removeFromHeldItem()) returnToItemList()
+                return true
+            }
+        }
         return super.keyPressed(event.key(), event.scancode(), event.modifiers())
+    }
+
+    override fun charTyped(character: Char, modifiers: Int): Boolean {
+        val event = CharacterEvent(character.code, modifiers)
+        if (event.codepoint() == '+'.code && !search.isFocused && !level.isFocused && focused === list) {
+            openCatalog()
+            return true
+        }
+        return super.charTyped(event.codepoint().toChar(), event.modifiers())
     }
 
     override fun repositionElements() {
@@ -314,21 +369,26 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         list.setScrollAmount(list.scrollAmount())
     }
 
-    override fun render(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
-        menuBegin(graphics)
-        super.render(graphics, mouseX, mouseY, delta)
-        graphics.themeText(font, title.string, 12, 12, SpotlightTheme.color(0xFFF2F5FC))
+    override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        renderBackground(g)
+        menuBegin(g)
+        super.render(g, mouseX, mouseY, delta)
+        g.themeText(font, title.string, 12, 12, -1)
         val held = minecraft!!.player?.mainHandItem ?: ItemStack.EMPTY
         val left = EnchantsMenuLayout(width, height).left
         if (!held.isEmpty) {
-            graphics.renderItem(held, left + 4, 32)
-            graphics.renderItemDecorations(font, held, left + 4, 32)
+            g.renderItem(held, left + 4, 32)
+            g.renderItemDecorations(font, held, left + 4, 32)
         }
-        menuEnd(graphics)
+        val hint = if (catalogOpen) "↑↓ Select · Enter Edit / Apply · $primaryModifierLabel+Enter Apply · Del Remove · $primaryModifierLabel+D Book"
+            else "+ / Space Add · ↑↓ Select · Enter Edit · $primaryModifierLabel+F Search"
+        g.themeText(font, catalogClip(font, hint, width - 24), 12, height - 10, SpotlightTheme.color(0xFF9DADC3))
+        if (mouseY >= height - 12) g.setTooltipForNextFrame(catalogText(hint), mouseX, mouseY)
+        menuEnd(g)
     }
 
-    private inner class SlotList(x: Int, y: Int, width: Int, height: Int) : UiScrollContainer(
-        x, y, width, height, catalogText("Enchantment slots")) {
+    private inner class SlotList(x: Int, y: Int, width: Int, height: Int) :
+        UiScrollContainer(x, y, width, height, catalogText("Enchantment slots")) {
         override fun children(): List<AbstractWidget> = rows
         override fun contentHeight() = rows.size * 22
         override fun scrollRate() = 22.0
@@ -353,15 +413,15 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
             isMouseOver(mouseX, mouseY) && super.mouseClicked(mouseX, mouseY, button)
         override fun mouseScrolled(mouseX: Double, mouseY: Double, vertical: Double): Boolean =
             isMouseOver(mouseX, mouseY) && super.mouseScrolled(mouseX, mouseY, vertical)
-        override fun renderWidget(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        override fun renderWidget(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
             layout()
-            graphics.enableScissor(x, y, right, bottom)
+            g.enableScissor(x, y, right, bottom)
             val inside = isMouseOver(mouseX.toDouble(), mouseY.toDouble())
             rows.filter { it.bottom > y && it.y < bottom }.forEach {
-                it.render(graphics, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
+                it.render(g, if (inside) mouseX else -1, if (inside) mouseY else -1, delta)
             }
-            graphics.disableScissor()
-            renderScrollbar(graphics)
+            g.disableScissor()
+            renderScrollbar(g)
         }
         override fun updateWidgetNarration(output: NarrationElementOutput) {
             (focused as? AbstractWidget)?.updateNarration(output) ?: defaultButtonNarrationText(output)

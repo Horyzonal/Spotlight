@@ -4,7 +4,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import org.lwjgl.glfw.GLFW
 
-internal data class KeyEvent(private val key: Int, private val scanCode: Int, private val modifiers: Int) {
+data class KeyEvent(private val key: Int, private val scanCode: Int, private val modifiers: Int) {
     fun key() = key
     fun input() = key
     fun scancode() = scanCode
@@ -15,6 +15,9 @@ internal data class KeyEvent(private val key: Int, private val scanCode: Int, pr
     fun hasControlDownWithQuirk() = modifiers and (if (Minecraft.ON_OSX) GLFW.GLFW_MOD_SUPER else GLFW.GLFW_MOD_CONTROL) != 0
     val isEscape get() = key == GLFW.GLFW_KEY_ESCAPE
     val isConfirmation get() = key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER
+    val isLeft get() = key == GLFW.GLFW_KEY_LEFT
+    val isRight get() = key == GLFW.GLFW_KEY_RIGHT
+    val isPaste get() = hasControlDownWithQuirk() && !hasShiftDown() && !hasAltDown() && key == GLFW.GLFW_KEY_V
     val isUp get() = key == GLFW.GLFW_KEY_UP
     val isDown get() = key == GLFW.GLFW_KEY_DOWN
     val isCopy get() = hasControlDownWithQuirk() && !hasShiftDown() && !hasAltDown() && key == GLFW.GLFW_KEY_C
@@ -22,14 +25,14 @@ internal data class KeyEvent(private val key: Int, private val scanCode: Int, pr
     val isSelectAll get() = hasControlDownWithQuirk() && !hasShiftDown() && !hasAltDown() && key == GLFW.GLFW_KEY_A
 }
 
-internal data class MouseButtonEvent(private val x: Double, private val y: Double, private val button: Int) {
+data class MouseButtonEvent(private val x: Double, private val y: Double, private val button: Int) {
     fun x() = x
     fun y() = y
     fun button() = button
     fun hasShiftDown() = Screen.hasShiftDown()
 }
 
-internal data class CharacterEvent(private val codepoint: Int, private val modifiers: Int) {
+data class CharacterEvent(private val codepoint: Int, private val modifiers: Int) {
     fun codepoint() = codepoint
     fun modifiers() = modifiers
     fun codepointAsString() = Character.toString(codepoint)

@@ -24,7 +24,6 @@ internal data class FurnaceCalculatorLayout(
 class FurnaceCalculatorScreen(private val parent: Screen?) : Screen(Component.literal("Smelting time")) {
     private lateinit var amount: EditBox
     private var furnace = Smelter.FURNACE
-    private var quantity = "1"
 
     override fun isPauseScreen() = false
 
@@ -33,10 +32,7 @@ class FurnaceCalculatorScreen(private val parent: Screen?) : Screen(Component.li
         val x = layout.left
         val y = layout.top
         val w = layout.controlWidth
-        amount = addRenderableWidget(SpotlightEditBox(font, x, y + 28, w, 20, Component.literal("Quantity"))).also {
-                    it.value = quantity
-                    it.setResponder { value -> quantity = value }
-                }
+        amount = addRenderableWidget(SpotlightEditBox(font, x, y + 28, w, 20, Component.literal("Quantity"))).also { it.setMaxLength(16); it.value = "1" }
         addRenderableWidget(catalogButton("Smelt with: ${furnace.label}", x, y + 54, w) {
             furnace = Smelter.entries[(furnace.ordinal + 1) % Smelter.entries.size]
             rebuildWidgets()

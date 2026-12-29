@@ -298,12 +298,13 @@ class MacroRunScreen(private val parent: Screen?, private val macro: Macro) : Sc
         if (!execution.begin(automatic)) return
         var sent = false
         try {
+            check(!dev.spotlight.platform.SafeMode.active) { "Macros are disabled in safe mode" }
             if (!automatic && variableError != null) {
                 variablesAttempted = false
                 variableError = null
             }
             val variables = captureVariables() ?: throw IllegalStateException(variableError ?: "Runtime variables unavailable")
-            require(Spotlight.scope() == previewScope && minecraft!!.connection === previewConnection) { "World changed; cancel and start the macro again" }
+            require(Spotlight.scope() == previewScope && minecraft?.connection === previewConnection) { "World changed; cancel and start the macro again" }
             checkDimensions()
             val expanded = MacroTemplates.expand(macro.template, drafts, variables)
             command = expanded

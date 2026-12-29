@@ -35,7 +35,10 @@ internal class RegistryEntriesCache<T> {
     private var values: List<Pair<Any, Any>> = emptyList()
     private var rows: List<T>? = null
 
-    fun get(context: List<Any?>, values: List<Pair<Any, Any>>, build: () -> List<T>): List<T> {
+    fun size(): Int = rows?.size ?: 0
+
+    @Synchronized
+    fun get(context: List<Any?>, values: List<Pair<Any, Any>>, valuesByEquality: Boolean = false, build: () -> List<T>): List<T> {
         val previous = this.context
         if (previous != null && previous.size == context.size && previous.indices.all { previous[it] === context[it] } &&
             this.values.size == values.size && values.indices.all {
@@ -88,6 +91,7 @@ object Spotlight {
         registeredCommands.add(command)
     }
 
+    internal fun registryCacheSummary(): String = "Registry caches: ${itemCache.size()} items / ${blockCache.size()} blocks"
     private val itemCache = RegistryEntriesCache<Entry>()
     fun items(): List<Entry> {
         val registry = BuiltInRegistries.ITEM
@@ -96,7 +100,8 @@ object Spotlight {
             registry.entrySet().map { it.key to it.value }) {
             registry.filter { it != Items.AIR }.map { item ->
                 val id = registry.getKey(item).toString()
-                Entry("item:$id", ItemStack(item).hoverName.string, id, id)
+                val stack = ItemStack(item)
+                Entry("item:$id", stack.hoverName.string, id, id, ItemFacts.searchMetadata(stack))
             }
         }
     }
@@ -147,7 +152,7 @@ object Spotlight {
             registry.entrySet().map { it.key to it.value }) {
             registry.map { block ->
                 val id = registry.getKey(block).toString()
-                Entry("block:$id", block.name.string, id, id)
+                Entry("block:$id", block.name.string, id, id, ItemFacts.searchMetadata(id, block))
             }
         }
     }
@@ -178,7 +183,8 @@ object Spotlight {
     fun dimension(): String = requireNotNull(Minecraft.getInstance().level) { "Join a world first" }.dimension().location().toString()
 
     fun executeSlash(text: String) {
-        val command = validatedSlash(text)
+        validatedSlash(text)
+        val command = validatedSlash(CommandSuggestions.executionText(text))
         requireNotNull(Minecraft.getInstance().connection) { "Join a world first" }.sendCommand(command)
     }
 
@@ -192,15 +198,21 @@ object Spotlight {
         accessError(command)?.let { error(it) }
         val before = dev.spotlight.ui.ToastManager.shown
         val screenBefore = Minecraft.getInstance().screen
-        command.execute(context)
+        try {
+            command.execute(context)
+            DiagnosticCounters.command(true)
+        } catch (failure: Exception) {
+            DiagnosticCounters.command(false)
+            throw failure
+        }
         if (dev.spotlight.ui.ToastManager.shown == before && Minecraft.getInstance().screen === screenBefore) {
             notifySpotlight("${command.title} completed")
         }
     }
 
-    fun macroCommands(): List<SpotlightCommand> = MacroRuntime.commands()
+    fun macroCommands(): List<SpotlightCommand> = if (SafeMode.active) emptyList() else MacroRuntime.commands()
     fun allCommands(): List<SpotlightCommand> = Collections.unmodifiableList(
-        (commands + macroCommands() + CustomCommands.commands() + serverCommands() + ClientItemStorage.kitCommands()).toList()
+        (commands + macroCommands() + (if (SafeMode.active) emptyList() else CustomCommands.commands()) + serverCommands() + ClientItemStorage.kitCommands()).toList()
     )
 
     fun openCommand(id: String) {
@@ -223,6 +235,7 @@ object Spotlight {
     fun inMenu(): Boolean = Minecraft.getInstance().player == null
 
     fun accessError(command: SpotlightCommand): String? {
+        if (SafeMode.blocked(command.id)) return "Custom commands and macros are disabled in safe mode"
         val client = Minecraft.getInstance()
         val access = command.access
         val player = client.player
@@ -233,7 +246,7 @@ object Spotlight {
 
     @JvmOverloads
     fun open(parent: Screen? = Minecraft.getInstance().screen, openedByKey: Boolean = false) {
-        Minecraft.getInstance()!!.setScreen(SpotlightScreen(parent, openedByKey))
+        Minecraft.getInstance().setScreen(SpotlightScreen(parent, openedByKey))
     }
 
     private var serverCommandConnection: Any? = null

@@ -64,6 +64,7 @@ object MacroRuntime {
     }
 
     fun run(macro: Macro) {
+        check(!SafeMode.active) { "Macros are disabled in safe mode" }
         val client = Minecraft.getInstance()
         client.setScreen(MacroRunScreen(client.screen, macro))
     }

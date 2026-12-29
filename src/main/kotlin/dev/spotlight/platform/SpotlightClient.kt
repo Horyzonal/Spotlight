@@ -20,9 +20,10 @@ class SpotlightClient {
     }
 
     companion object {
-        private var openKeyMapping: KeyMapping? = null
+        internal var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun matchesOpenKey(event: dev.spotlight.ui.KeyEvent): Boolean = matchesOpenKey(event.key(), event.scancode())
         fun matchesOpenKey(keyCode: Int, scanCode: Int): Boolean = openKeyMapping?.matches(keyCode, scanCode) == true
     }
 
@@ -45,6 +46,8 @@ class SpotlightClient {
                     openKeyMapping?.matches(event.keyCode, event.scanCode) == true) {
                     Spotlight.open(openedByKey = true)
                     event.isCanceled = true
+                } else if (!CommandHotkeys.onScreenKeyPress(dev.spotlight.ui.KeyEvent(event.keyCode, event.scanCode, event.modifiers))) {
+                    event.isCanceled = true
                 }
             }
             MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.RenderGuiEvent.Post> { event ->
@@ -63,6 +66,8 @@ class SpotlightClient {
                     RegionSelection.tick()
                     CommandHotkeys.tick()
                     ClientItemStorage.tick()
+                    InventorySearchIndex.tick()
+                    LocalUtilities.tick()
                     CustomCommands.tick()
                     while (key.consumeClick()) {
                         if (Minecraft.getInstance().screen !is SpotlightScreen) Spotlight.open(openedByKey = true)
@@ -76,6 +81,7 @@ class SpotlightClient {
                         "ExtendedOptions" to { ExtendedOptions.initialize() },
                         "BlockHitActions" to { BlockHitActions.initialize() },
                         "ChatHistory" to { ChatHistory.initialize() },
+                        "InventorySearchIndex" to { InventorySearchIndex.initialize() },
                         "BuiltInCommands" to { registerBuiltIns() },
                         "SpotlightSettings" to { Spotlight.initializeSpotlightSettings() },
                         "Settings" to { Spotlight.settings() },

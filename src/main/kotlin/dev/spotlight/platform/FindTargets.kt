@@ -42,8 +42,7 @@ internal object FindTargets {
 
     fun initialize() {
         MinecraftForge.EVENT_BUS.addListener<RenderLevelStageEvent> { context ->
-            if (context.stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS &&
-                Minecraft.getInstance().level === highlightLevel && Minecraft.getInstance().level?.dimension() == highlightDimension && System.nanoTime() < expires) {
+            if (context.stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS && Minecraft.getInstance().level === highlightLevel && Minecraft.getInstance().level?.dimension() == highlightDimension && System.nanoTime() < expires) {
                 highlights.forEach { drawWorldOutline(context, it, 0xff55ffff.toInt(), 2f) }
             }
         }
@@ -56,8 +55,10 @@ internal object FindTargets {
         expires = System.nanoTime() + 15_000_000_000L
     }
 
-    fun highlightBlock(pos: BlockPos) {
-        highlight(listOf(AABB(pos).inflate(0.01)))
+    fun highlightBlock(pos: BlockPos) = highlightBlocks(listOf(pos))
+
+    fun highlightBlocks(positions: List<BlockPos>) {
+        highlight(positions.distinct().take(MAX_MARKERS).map { AABB(it).inflate(0.01) })
     }
 
     fun entities(text: String) {
@@ -126,7 +127,8 @@ internal object FindTargets {
         notifySpotlight("Finding loaded $text across render distance; retrying until found or stopped in Tasks")
     }
 
-    fun blocks(text: String) {
+    fun blocks(text: String, count: Int = 1) {
+        require(count in 1..MAX_MARKERS) { "Block count must be a whole number from 1 to $MAX_MARKERS" }
         val id = requireNotNull(ResourceLocation.tryParse(text)) { "Invalid block ID" }
         require(BuiltInRegistries.BLOCK.containsKey(id)) { "Unknown block: $text" }
         val client = Minecraft.getInstance()
@@ -147,13 +149,13 @@ internal object FindTargets {
                     matches = { x, y, z ->
                         level.chunkSource.getChunk(x shr 4, z shr 4, ChunkStatus.FULL, false)
                             ?.getBlockState(probe.set(x, y, z))?.block == block
-                    })
+                    }, limit = count)
             },
             advance = { it.advance(); it.done },
-            found = { it.result != null },
+            found = { it.results.isNotEmpty() },
         )
         var taskId = 0L
-        taskId = BackgroundTasks.register("Find block: $id", "Searching loaded blocks; stop in Tasks", tick = {
+        taskId = BackgroundTasks.register("Find $count blocks: $id", "Searching loaded blocks; stop in Tasks", tick = {
             val currentPlayer = client.player
             if (client.level !== level || client.level?.dimension() != level.dimension() || currentPlayer == null) {
                 job.cancel()
@@ -162,18 +164,23 @@ internal object FindTargets {
                 val area = SearchArea(currentPlayer.blockPosition(), client.options.effectiveRenderDistance)
                 val pass = job.tick(area)
                 BackgroundTasks.update(taskId, "${area.radius} chunks each direction, full build height; retry until found; stop in Tasks")
-                val hit = pass?.result
-                if (hit == null) false else {
-                    val pos = BlockPos(hit.x, hit.y, hit.z)
-                    highlightBlock(pos)
-                    val distance = String.format(java.util.Locale.ROOT, "%.1f", sqrt(hit.distanceSquared))
-                    client.gui.chat.addMessage(BlockHitActions.message(
-                        "Nearest loaded block $id at ${hit.x}, ${hit.y}, ${hit.z}; $distance blocks from search start; highlighting for 15s", pos))
+                val hits = pass?.results.orEmpty()
+                if (hits.isEmpty()) false else {
+                    highlightBlocks(hits.map { BlockPos(it.x, it.y, it.z) })
+                    client.gui.chat.addMessage(BlockHitActions.batchMessage(
+                                            "Nearest ${hits.size}/$count loaded $id blocks; distances from search start; highlighting for 15s",
+                                            hits.map { BlockPos(it.x, it.y, it.z) }))
+                    hits.forEachIndexed { index, hit ->
+                        val pos = BlockPos(hit.x, hit.y, hit.z)
+                        val distance = String.format(java.util.Locale.ROOT, "%.1f", sqrt(hit.distanceSquared))
+                        client.gui.chat.addMessage(BlockHitActions.message(
+                            "${index + 1}. $id at ${hit.x}, ${hit.y}, ${hit.z}; $distance blocks", pos))
+                    }
                     true
                 }
             }
         }, cancel = job::cancel)
-        notifySpotlight("Finding nearest loaded $id across render distance (${client.options.effectiveRenderDistance} chunks each direction), " +
+        notifySpotlight("Finding nearest $count loaded $id blocks across render distance (${client.options.effectiveRenderDistance} chunks each direction), " +
             "full build height; 4096 steps/2 ms per tick; retrying until found or stopped in Tasks")
     }
 

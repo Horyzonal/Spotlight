@@ -3,6 +3,9 @@ package dev.spotlight.platform
 import dev.spotlight.commands.registerClipboardHistory
 import dev.spotlight.commands.registerSession
 import dev.spotlight.commands.registerNotifications
+import dev.spotlight.commands.registerLook
+import dev.spotlight.commands.registerTasks
+import dev.spotlight.commands.registerAbout
 import dev.spotlight.commands.registerHeads
 import dev.spotlight.commands.registerCustomEnchantments
 import dev.spotlight.commands.registerKits
@@ -31,9 +34,7 @@ import dev.spotlight.commands.registerSeed
 import dev.spotlight.commands.registerUuid
 import dev.spotlight.commands.registerGamemode
 import dev.spotlight.commands.registerPing
-import dev.spotlight.commands.registerLook
-import dev.spotlight.commands.registerTasks
-import dev.spotlight.commands.registerAbout
+
 import dev.spotlight.commands.registerSettings
 import dev.spotlight.commands.registerCatalog
 import dev.spotlight.commands.registerLight
@@ -71,6 +72,10 @@ import dev.spotlight.commands.registerCurrentSong
 import dev.spotlight.commands.registerThemes
 
 internal fun registerBuiltIns() {
+    dev.spotlight.commands.registerDeveloperTools()
+    dev.spotlight.commands.registerDiagnostics()
+
+    dev.spotlight.commands.registerLocalUtilities()
     registerSession()
     registerClipboardHistory()
     registerNotifications()
@@ -91,6 +96,7 @@ internal fun registerBuiltIns() {
     registerSeed()
     registerUuid()
     registerPing()
+
     registerGamemode()
     registerSettings()
     registerCatalog()

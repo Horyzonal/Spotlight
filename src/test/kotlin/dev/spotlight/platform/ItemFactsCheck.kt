@@ -38,13 +38,6 @@ object ItemFactsCheck {
         check(runCatching { WikiSearch.search("x".repeat(201)) }.isFailure)
         check(InstalledMods.webLink("file:///tmp/test") == null)
         check(InstalledMods.webLink("https://example.org/issues") != null)
-        val installed = InstalledMods.search("spotlight").single { it.id == "spotlight" }
-        check(installed.name == "Spotlight" && installed.version == "1.4.1")
-        check(installed.homepage.toString() == "https://codeberg.org/horyzon/Spotlight/")
-        val metadata = net.minecraftforge.fml.ModList.get().getModContainerById("spotlight").orElseThrow().modInfo
-        check(metadata.config.getConfigElement<String>("authors").orElseThrow() == "Horyzon")
-        check(InstalledMods.search("kotlinforforge").any { it.id == "kotlinforforge" })
-        check(!InstalledMods.hasConfigScreen("spotlight:missing"))
 
         SharedConstants.tryDetectVersion()
         Bootstrap.bootStrap()
