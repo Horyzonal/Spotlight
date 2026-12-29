@@ -52,6 +52,9 @@ scripts/dev --benchmark fuzzy
 scripts/dev --benchmark synthetic
 ```
 
+Release notes on Modrinth use the tagged commit's full message (subject and body),
+including multiline Markdown. The workflow no longer reads `RELEASE_NOTES`.
+
 ## Attributions
 
 [![Minecraft Heads](docs/images/minecraft-heads.webp)](https://minecraft-heads.com/)

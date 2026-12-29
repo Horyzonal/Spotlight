@@ -33,11 +33,14 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "init", "--quiet", str(base)], check=True)
     git_env = dict(os.environ, GIT_EDITOR="true", GIT_AUTHOR_NAME="Release Check", GIT_AUTHOR_EMAIL="test@example.invalid",
                    GIT_COMMITTER_NAME="Release Check", GIT_COMMITTER_EMAIL="test@example.invalid")
-    subprocess.run(["git", "-C", str(base), "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "Fixture"], env=git_env, check=True)
+    commit_notes = "Release 1.5.0\n\n- Improved palette\n- Unicode 雪; literal ${{ secrets.NOT_A_SECRET }}"
+    subprocess.run(["git", "-C", str(base), "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", commit_notes], env=git_env, check=True)
     with patch.object(release, "ROOT", base):
         release.metadata("fabric-26.4", "1.5.0", "release", "", create_tag=True)
         release.metadata("fabric-26.4", "1.5.0", "release", "", create_tag=True)
         release.metadata("fabric-26.4", "v1.5.0", "release", "", create_tag=True)
+        assert release.metadata("fabric-26.4", "1.5.0", "release")[1]["changelog"] == commit_notes
+        assert release.metadata("fabric-26.4", "1.5.0", "release", "")[1]["changelog"] == ""
         subprocess.run(["git", "-C", str(base), "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
         plan = release.release_plan("push", "refs/tags/1.5.0")
         assert plan["enabled"] == "true" and plan["matrix"]["target"] == [t["id"] for t in targets]
@@ -56,6 +59,7 @@ with tempfile.TemporaryDirectory() as temp:
         for target in targets:
             _, data, version = release.metadata(target["id"], "v1.5.0", "beta", "Changes\n雪")
             assert data["project_id"] == "hOhXtc7h" and data["environment"] == "client_only"
+            assert data["changelog"] == "Changes\n雪"
             assert data["version_number"] == "1.5.0+" + target["id"]
             assert data["file_parts"] == [data["primary_file"]] == ["file"]
             expected = ["P7dR8mSH", "Ha28R6CL"] if target["id"].startswith("fabric-") else ["ordsPcFz"]
@@ -93,7 +97,8 @@ workflow = (root / ".forgejo/workflows/release.yml").read_text()
 inputs = workflow.split("    inputs:\n", 1)[1].split("\njobs:", 1)[0]
 assert re.findall(r"^      (\w+):", inputs, re.MULTILINE) == ["target"]
 assert "inputs.tag" not in workflow and "inputs.destination" not in workflow
-for name in ("RELEASE_RUNNER", "RELEASE_TAG", "RELEASE_CHANNEL", "RELEASE_NOTES", "RELEASE_DESTINATION"):
+assert "RELEASE_NOTES" not in workflow and "--changelog" not in workflow
+for name in ("RELEASE_RUNNER", "RELEASE_TAG", "RELEASE_CHANNEL", "RELEASE_DESTINATION"):
     assert "vars." + name in workflow, name
 assert '"$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificationRepository' in workflow
 assert '"$RELEASE_TARGET" build ' not in workflow

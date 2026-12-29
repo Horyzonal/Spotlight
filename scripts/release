@@ -43,7 +43,7 @@ def release_plan(event, ref, selected="all", tag=""):
     return {"enabled": "true", "matrix": {"target": [t["id"] for t in chosen]}, "tag": tag}
 
 
-def metadata(target_id, tag, channel, changelog, create_tag=False):
+def metadata(target_id, tag, channel, changelog=None, create_tag=False):
     targets = json.loads((ROOT / "targets/manifest.json").read_text())
     target = next((t for t in targets if t["id"] == target_id), None)
     if target is None:
@@ -63,6 +63,10 @@ def metadata(target_id, tag, channel, changelog, create_tag=False):
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if tagged != head:
         raise ValueError("Existing release tag points to another commit; it will not be moved")
+    if changelog is None:
+        changelog = subprocess.check_output(
+            ["git", "log", "-1", "--format=%B", tagged], cwd=ROOT, text=True, encoding="utf-8"
+        ).rstrip("\n")
     loader = target_id.split("-", 1)[0]
     if loader not in DEPENDENCIES:
         raise ValueError("Unsupported loader")
@@ -125,7 +129,7 @@ def main():
     parser.add_argument("--target", default="all")
     parser.add_argument("--tag", default="")
     parser.add_argument("--channel", choices=["release", "beta", "alpha"], default="release")
-    parser.add_argument("--changelog", default="")
+    parser.add_argument("--changelog", help="Override release notes; defaults to the tagged commit's full message")
     parser.add_argument("--create-tag", action="store_true", help="Create a missing local tag during prepare only")
     args = parser.parse_args()
     if args.command == "plan":

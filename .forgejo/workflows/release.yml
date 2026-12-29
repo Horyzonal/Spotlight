@@ -64,7 +64,7 @@ jobs:
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_TAG: ${{ needs.plan.outputs.tag }}
       RELEASE_CHANNEL: ${{ vars.RELEASE_CHANNEL || 'release' }}
-      RELEASE_CHANGELOG: ${{ vars.RELEASE_NOTES }}
+
       RELEASE_DESTINATION: ${{ vars.RELEASE_DESTINATION || 'both' }}
       GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2
     steps:
@@ -118,7 +118,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/release prepare --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL" --changelog="$RELEASE_CHANGELOG"
+          python3 scripts/release prepare --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL"
           scripts/dev --check
           timeout 420 scripts/dev --target "$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificationRepository --no-daemon --max-workers=2 --console=plain
 
@@ -142,4 +142,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/release modrinth --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL" --changelog="$RELEASE_CHANGELOG"
+          python3 scripts/release modrinth --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL"
