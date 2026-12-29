@@ -9,6 +9,16 @@ object CommandSuggestionTextCheck {
         check(commandTokenStart("/give @s minecraft:stone[custom_name={text:'A B'}] ") == 51)
         check(commandTokenStart("/give @s ") == 9)
         check(commandTokenStart("/") == 1)
+        for ((raw, expected) in listOf(
+            "/give  @s   minecraft:stone  64  " to "/give @s minecraft:stone 64",
+            "/  time   set  day  " to "/time set day",
+            "/kill  @e[name=\"A  B\", nbt={name:'C  D'}]   " to "/kill @e[name=\"A  B\", nbt={name:'C  D'}]",
+            "/give @s stone[custom_name={text:'A  B', extra: []}]  2 " to "/give @s stone[custom_name={text:'A  B', extra: []}] 2",
+            "/quoted  \"A \\\"  B\"  " to "/quoted \"A \\\"  B\"",
+            "/word  don't   next  " to "/word don't next",
+            "/quoted \"unfinished  " to "/quoted \"unfinished  ",
+            "/say bad\n  " to "/say bad\n  ",
+        )) check(commandExecutionText(raw) == expected) { raw }
         for (payload in listOf(
             "time query daytime   ", "say A  B", "say  A   B  ", "say hi\u00a0 ",
             "say don't  collapse  spaces  ", "say 'A  B'  C  ",

@@ -128,3 +128,21 @@ internal fun commandRegistryId(metadata: JsonObject): String? = metadata.get("re
 
 internal fun <T> boundedCommandCompletion(future: CompletableFuture<T>, timeoutMillis: Long = 2000): CompletableFuture<T?> =
     future.handle { result, error -> if (error == null) result else null }.completeOnTimeout(null, timeoutMillis, TimeUnit.MILLISECONDS)
+
+internal fun net.minecraft.client.multiplayer.ClientPacketListener.commandDispatcher() = commands
+
+internal fun <S> commandExecutionText(dispatcher: CommandDispatcher<S>, source: S, text: String): String =
+    commandExecutionText(text) { normalized ->
+        val parsed = dispatcher.parse(StringReader(normalized).also { it.cursor = 1 }, source)
+        var context: com.mojang.brigadier.context.CommandContextBuilder<S>? = parsed.context
+        var greedyStart: Int? = null
+        while (context != null) {
+            for (node in context.nodes) {
+                val type = (node.node as? ArgumentCommandNode<S, *>)?.type
+                if (type is MessageArgument || (type is StringArgumentType && type.type == StringArgumentType.StringType.GREEDY_PHRASE))
+                    greedyStart = minOf(greedyStart ?: Int.MAX_VALUE, node.range.start)
+            }
+            context = context.child
+        }
+        greedyStart
+    }

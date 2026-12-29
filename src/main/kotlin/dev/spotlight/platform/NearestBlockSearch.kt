@@ -1,5 +1,6 @@
 package dev.spotlight.platform
 
+import java.util.Collections
 import java.util.PriorityQueue
 
 
@@ -8,6 +9,7 @@ internal class NearestBlockSearch(
     minX: Int, minY: Int, minZ: Int, maxX: Int, maxY: Int, maxZ: Int,
     private val sectionMayContain: (Int, Int, Int) -> Boolean,
     private val matches: (Int, Int, Int) -> Boolean,
+    private val limit: Int = 1,
 ) {
     data class Hit(val x: Int, val y: Int, val z: Int, val distanceSquared: Double)
     private data class Cell(
@@ -19,10 +21,12 @@ internal class NearestBlockSearch(
         .thenBy { it.maxX }.thenBy { it.maxY }.thenBy { it.maxZ })
     var done = false
         private set
-    var result: Hit? = null
-        private set
+    private var hits: List<Hit> = emptyList()
+    val results: List<Hit> get() = hits
+    val result: Hit? get() = hits.firstOrNull()
 
     init {
+        require(limit in 1..64)
         require(minX <= maxX && minY <= maxY && minZ <= maxZ)
         add(minX, minY, minZ, maxX, maxY, maxZ, false)
     }
@@ -47,13 +51,15 @@ internal class NearestBlockSearch(
             if (section && !cell.checked && !sectionMayContain(cell.x shr 4, cell.y shr 4, cell.z shr 4)) continue
             if (cell.x == cell.maxX && cell.y == cell.maxY && cell.z == cell.maxZ) {
                 if (matches(cell.x, cell.y, cell.z)) {
-                    result = Hit(cell.x, cell.y, cell.z, cell.distance)
-                    done = true
-                    pending.clear()
+                    hits = Collections.unmodifiableList(hits + Hit(cell.x, cell.y, cell.z, cell.distance))
+                    if (hits.size == limit) {
+                        done = true
+                        pending.clear()
+                    }
                 }
                 continue
             }
-            
+
             val dx = if (section) cell.maxX - cell.x else sx
             val dy = if (section) cell.maxY - cell.y else sy
             val dz = if (section) cell.maxZ - cell.z else sz
@@ -75,5 +81,6 @@ internal class NearestBlockSearch(
                 }
             }
         }
+        if (pending.isEmpty()) done = true
     }
 }

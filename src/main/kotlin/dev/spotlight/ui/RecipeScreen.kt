@@ -9,6 +9,7 @@ import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.world.entity.player.Inventory
 import net.minecraft.world.item.ItemStack
 
@@ -22,12 +23,15 @@ internal fun recipeIngredientAt(cell: Int, width: Int, height: Int, shapeless: B
     return if (index < size) index else -1
 }
 
-class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by workstation")) {
+class RecipeScreen @JvmOverloads constructor(private val parent: Screen?, private val target: ItemStack? = null) :
+    Screen(catalogText("Recipes by workstation")) {
     private var opened = false
     private var recipes = emptyList<CraftingRecipeView>()
     private var matches = emptyList<CraftingRecipeView>()
     private var selected = 0
-    private var query = ""
+    private val targetId = target?.let { BuiltInRegistries.ITEM.getKey(it.item).toString() }
+    private var query = targetId.orEmpty()
+    private val output get() = target?.takeIf { query == targetId }
     private var station: RecipeStation? = null
     private var ticks = 0L
     private var missing = emptyList<Boolean>()
@@ -56,6 +60,7 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
         val left = (width - panelWidth) / 2
         footerY = (height - margin - 20).coerceAtLeast(0)
         search = addRenderableWidget(SpotlightEditBox(font, left, margin, panelWidth, minOf(20, height.coerceAtLeast(1)), catalogText("Search recipe names or IDs")))
+        search.setMaxLength(256)
         search.value = query
         search.setResponder { query = it; filter() }
         val stations = listOf(null) + RecipeStation.entries
@@ -70,7 +75,7 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
             minecraft.gui.setScreen(BannerEditorScreen(this))
         })
         addRenderableWidget(catalogButton("Enchantment compatibility", left + tabWidth, margin + 46, tabWidth) {
-            minecraft.gui.setScreen(EnchantmentCompatibilityScreen(this))
+            minecraft.gui.setScreen(EnchantmentCompatibilityScreen(this, output))
         })
         val top = margin + 72
         val wide = panelWidth >= 480
@@ -117,7 +122,9 @@ class RecipeScreen(private val parent: Screen?) : Screen(catalogText("Recipes by
     }
 
     private fun filter(previous: CraftingRecipeView? = current) {
-        matches = recipes.filter { station == null || it.station == station }.map { recipe ->
+        val available = recipes.filter { station == null || it.station == station }
+        val item = output?.item
+        matches = if (item != null) available.filter { it.result.item == item } else available.map { recipe ->
             minOf(commandMatch(query, recipe.title), commandMatch(query, recipe.id),
                 recipe.recipeIds.minOfOrNull { commandMatch(query, it) } ?: Int.MAX_VALUE) to recipe
         }.filter { it.first != Int.MAX_VALUE }.sortedBy { it.first }.map { it.second }

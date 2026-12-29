@@ -1,5 +1,7 @@
 package dev.spotlight.ui
 
+import com.mojang.blaze3d.platform.InputConstants
+
 import dev.spotlight.core.ThemeColor
 import dev.spotlight.platform.CustomEnchantments
 import dev.spotlight.platform.notifySpotlight
@@ -13,6 +15,7 @@ import net.minecraft.client.gui.components.events.GuiEventListener
 import net.minecraft.client.gui.narration.NarrationElementOutput
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
+import net.minecraft.client.input.CharacterEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.core.Holder
 import net.minecraft.network.chat.Component
@@ -46,6 +49,9 @@ internal fun enchantmentScrollAmount(amount: Double, rowCount: Int, viewportHeig
 
 internal fun shouldFocusEnchantmentLevel(pending: Boolean, catalogOpen: Boolean, validSelection: Boolean) =
     pending && catalogOpen && validSelection
+
+internal fun enchantmentAddShortcut(key: Int, editing: Boolean, modified: Boolean): Boolean =
+    !editing && !modified && key == InputConstants.KEY_SPACE
 
 class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Enchantments")) {
     private var catalogOpen = false
@@ -104,6 +110,18 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
         repositionElements()
         refresh()
         setInitialFocus(list)
+    }
+
+    override fun setInitialFocus() {
+        if (::list.isInitialized) setFocused(list) else super.setInitialFocus()
+    }
+
+    private fun openCatalog() {
+        captureHeldSelection()
+        catalogOpen = true
+        selected = null
+        refresh(resetScroll = true)
+        setFocused(search)
     }
 
     private fun supportOrdinal(holder: Holder.Reference<Enchantment>, held: ItemStack): Int = when {
@@ -238,7 +256,7 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
                     focusLevelPending = true
                 }
             }
-            rows += row("+ Add enchantment", null, "Open the enchantment list") { captureHeldSelection(); catalogOpen = true; selected = null; refresh() }
+            rows += row("+ Add enchantment", null, "Open the enchantment list · + / Space") { openCatalog() }
         } else {
             val q = query.trim().lowercase()
             catalog = holders.filter { q.isEmpty() || it.value().description().string.lowercase().contains(q) || it.key().identifier().toString().contains(q) }
@@ -283,16 +301,59 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
             if (catalogOpen) returnToItemList() else onClose()
             return true
         }
-        if (catalogOpen && event.isConfirmation && level.isFocused) { applyAndReturn(); return true }
-        if (!event.hasAltDown() && (event.isDown || event.isUp) && (focused === list || rows.any { it.isFocused })) {
-            if (rows.isNotEmpty()) {
-                val current = rows.indexOfFirst { it.isFocused }
-                val target = (if (current < 0) 0 else current + if (event.isDown) 1 else -1).coerceIn(0, rows.lastIndex)
-                list.setFocused(rows[target])
+        if (primaryModifier(event) && !event.hasAltDown() && !event.hasShiftDown()) {
+            when {
+                event.key() == InputConstants.KEY_F -> {
+                    if (!catalogOpen) openCatalog() else setFocused(search)
+                    return true
+                }
+                event.isConfirmation && catalogOpen -> { if (add.active) applyAndReturn(); return true }
+                event.key() == InputConstants.KEY_D && duplicate.active -> { duplicateToBook(); return true }
             }
+        }
+        val editing = search.isFocused || level.isFocused
+        val modified = primaryModifier(event) || event.hasAltDown() || event.hasShiftDown()
+        if (!catalogOpen && enchantmentAddShortcut(event.key(), editing, modified) && focused === list) {
+            openCatalog()
             return true
         }
+        if (catalogOpen && event.isConfirmation && level.isFocused) { if (add.active) applyAndReturn(); return true }
+        val navigating = focused === list || rows.any { it.isFocused } || (catalogOpen && search.isFocused)
+        if (!modified && navigating) {
+            val current = rows.indexOf(list.focused)
+            val page = (list.height / 22).coerceAtLeast(1)
+            val target = when {
+                event.isDown -> if (current < 0) 0 else current + 1
+                event.isUp -> if (current < 0) 0 else current - 1
+                event.key() == InputConstants.KEY_PAGEDOWN -> current.coerceAtLeast(0) + page
+                event.key() == InputConstants.KEY_PAGEUP -> current.coerceAtLeast(0) - page
+                !editing && event.key() == InputConstants.KEY_HOME -> 0
+                !editing && event.key() == InputConstants.KEY_END -> rows.lastIndex
+                else -> null
+            }
+            if (target != null) {
+                setFocused(list)
+                if (rows.isNotEmpty()) list.setFocused(rows[target.coerceIn(0, rows.lastIndex)])
+                return true
+            }
+            if (search.isFocused && event.isConfirmation) {
+                rows.firstOrNull()?.onPress(event)
+                return true
+            }
+            if (!editing && event.key() == InputConstants.KEY_DELETE && remove.active) {
+                if (removeFromHeldItem()) returnToItemList()
+                return true
+            }
+        }
         return super.keyPressed(event)
+    }
+
+    override fun charTyped(event: CharacterEvent): Boolean {
+        if (event.codepoint() == '+'.code && !search.isFocused && !level.isFocused && focused === list) {
+            openCatalog()
+            return true
+        }
+        return super.charTyped(event)
     }
 
     override fun repositionElements() {
@@ -324,6 +385,10 @@ class EnchantsMenuScreen(private val parent: Screen?) : Screen(catalogText("Ench
             g.item(held, left + 4, 32)
             g.itemDecorations(font, held, left + 4, 32)
         }
+        val hint = if (catalogOpen) "↑↓ Select · Enter Edit / Apply · $primaryModifierLabel+Enter Apply · Del Remove · $primaryModifierLabel+D Book"
+            else "+ / Space Add · ↑↓ Select · Enter Edit · $primaryModifierLabel+F Search"
+        g.themeText(font, catalogClip(font, hint, width - 24), 12, height - 10, SpotlightTheme.color(0xFF9DADC3))
+        if (mouseY >= height - 12) g.setTooltipForNextFrame(catalogText(hint), mouseX, mouseY)
         menuEnd(g)
     }
 

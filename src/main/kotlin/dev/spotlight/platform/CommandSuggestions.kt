@@ -25,7 +25,11 @@ object CommandSuggestions {
     fun isValidIp(value: String): Boolean = validCommandIp(value)
 
 
-    fun executionText(text: String): String = text
+    fun executionText(text: String): String {
+        if (!validCommandText(text)) return text
+        val connection = Minecraft.getInstance()?.connection ?: return commandExecutionText(text)
+        return commandExecutionText(connection.commands, connection.suggestionsProvider, text)
+    }
 
 
     fun expandAlias(text: String, cursor: Int): Pair<String, Int>? {

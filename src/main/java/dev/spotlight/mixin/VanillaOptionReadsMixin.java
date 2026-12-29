@@ -18,8 +18,8 @@ public abstract class VanillaOptionReadsMixin {
         applied = true;
     }
 
-    @Redirect(method = "process(Ljava/lang/String;Lnet/minecraft/client/OptionInstance;)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/OptionInstance;get()Ljava/lang/Object;"))
-    private static Object spotlight$vanillaValue(OptionInstance<?> option) {
+    @Redirect(method = "process(Ljava/lang/String;Lnet/minecraft/client/OptionInstance;)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/OptionInstance;get()Ljava/lang/Object;"), require = 1, allow = 1)
+    private Object spotlight$vanillaValue(OptionInstance<?> option) {
         return ExtendedOptions.vanillaValue(option);
     }
 }

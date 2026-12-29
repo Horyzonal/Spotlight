@@ -17,6 +17,13 @@ internal fun searchVaultItems(query: String, items: List<Pair<String, CompoundTa
     return dev.spotlight.core.Fuzzy.search(query, entries, limit = entries.size).map { it.id to indexed.getValue(it.id) }
 }
 
+internal fun archiveSelection(raw: CompoundTag?, half: Boolean, decode: (CompoundTag) -> ItemStack): CompoundTag? {
+    if (raw == null) return null
+    val draft = VaultInteraction(emptyMap(), null, decode)
+    draft.copy(raw, half)
+    return draft.cursor
+}
+
 /** No menu, remote slot click, drop packet or real inventory pickup exists on this screen. */
 abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(parent, title) {
     protected open val transactionPage: Int get() = 1
@@ -59,6 +66,8 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
     private var inventorySnapshot = emptyList<ItemStack>()
     private var cursorRevision = -1L
     private var cursorStack: ItemStack? = null
+    private var archiveCopy: CompoundTag? = null
+    private fun carriedCopy(): CompoundTag? = if (copySource) archiveCopy else ClientItemStorage.cursor()
     private val searchNames = mutableMapOf<CompoundTag, String>()
     override fun tick() {
         super.tick()
@@ -68,7 +77,7 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
     protected fun chestGrid(stacks: Map<Int, CompoundTag>) {
         cells.clear()
         inventorySnapshot = (0 until 36).map { minecraft.player?.inventory?.getItem(it)?.copy() ?: ItemStack.EMPTY }
-        ClientItemStorage.cursor()?.let { raw ->
+        carriedCopy()?.let { raw ->
             runCatching { ClientItemStorage.decode(raw) }.onFailure { notice = "Saved cursor unavailable: ${it.message}. Raw preserved; return in compatible world." }
         }
         repeat(54) { slot -> addCell(slot, false, stacks[slot], left + slot % 9 * 20, cursorY + slot / 9 * 20) }
@@ -101,6 +110,24 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
     }
     private fun click(cell: Cell, right: Boolean, shift: Boolean) {
         val rawSource = if (cell.player) minecraft.player?.inventory?.getItem(cell.slot)?.takeUnless { it.isEmpty }?.copy()?.let(ClientItemStorage::encode) else cell.raw
+        if (copySource) {
+            if (shift && !cell.player) {
+                val raw = rawSource ?: return
+                ClientItemStorage.give(listOf(raw))
+                notice = "Creative copy requested; archive original unchanged"
+                notifySpotlight(notice)
+            } else if (cell.player) {
+                val held = archiveCopy ?: return
+                check(rawSource == null) { "Occupied inventory slot; overwrite blocked" }
+                ClientItemStorage.giveToEmptySlot(held, cell.slot)
+                archiveCopy = null
+                notice = "Creative copy requested; archive original unchanged"
+                notifySpotlight(notice)
+            } else {
+                archiveCopy = archiveSelection(rawSource, right, ClientItemStorage::decode)
+            }
+            return
+        }
         if (shift) {
             val raw = rawSource ?: return
             if (cell.player) {
@@ -122,20 +149,18 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
                 notice = "Creative copy requested; local cursor retained"
                 notifySpotlight(notice)
             }
-        } else if (copySource) {
-            cell.raw?.let { raw -> edit { it.copy(raw, right) } }
         } else edit { it.click(cell.slot, right) }
     }
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
         val hit = cell(event.x(), event.y()) ?: return super.mouseClicked(event, doubleClick)
-        if (event.button() !in 0..1) return true
+        if (event.button() != InputConstants.MOUSE_BUTTON_LEFT && event.button() != InputConstants.MOUSE_BUTTON_RIGHT) return false
         pressed = hit
         button = event.button()
         spread.clear()
-        transferring = ClientItemStorage.cursor() == null && !event.hasShiftDown()
-        placing = ClientItemStorage.cursor() != null && !hit.player && !copySource && !event.hasShiftDown()
+        transferring = (copySource && !hit.player || carriedCopy() == null) && !event.hasShiftDown()
+        placing = !copySource && carriedCopy() != null && !hit.player && !event.hasShiftDown()
         if (placing) spread += hit.slot
-        else attempt { click(hit, button == 1, event.hasShiftDown()) }
+        else attempt { click(hit, button == InputConstants.MOUSE_BUTTON_RIGHT, event.hasShiftDown()) }
         return true
     }
     override fun mouseDragged(event: MouseButtonEvent, dx: Double, dy: Double): Boolean {
@@ -146,7 +171,7 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
     override fun mouseReleased(event: MouseButtonEvent): Boolean {
         val start = pressed ?: return super.mouseReleased(event)
         val wasPlacing = placing
-        val right = button == 1
+        val right = button == InputConstants.MOUSE_BUTTON_RIGHT
         val wasTransferring = transferring
         pressed = null; placing = false; transferring = false; button = -1
         attempt {
@@ -154,7 +179,7 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
             if (wasPlacing) {
                 if (spread.size > 1) edit { it.spread(spread, right) }
                 else if (hit != null) click(hit, right, false)
-            } else if (wasTransferring && hit != null && (hit.slot != start.slot || hit.player != start.player) && ClientItemStorage.cursor() != null) {
+            } else if (wasTransferring && hit != null && (hit.slot != start.slot || hit.player != start.player) && carriedCopy() != null) {
                 click(hit, right, false)
             }
         }
@@ -163,6 +188,7 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
     }
     override fun mouseMoved(x: Double, y: Double) { pointerX = x.toInt(); pointerY = y.toInt(); super.mouseMoved(x, y) }
     override fun keyPressed(event: KeyEvent): Boolean {
+        if (event.isEscape && copySource && archiveCopy != null) { archiveCopy = null; return true }
         if (focused is net.minecraft.client.gui.components.EditBox) return super.keyPressed(event)
         if (event.key() in InputConstants.KEY_1..InputConstants.KEY_9) {
             val hit = cell(pointerX.toDouble(), pointerY.toDouble()) ?: cells.firstOrNull { it.widget.isFocused }
@@ -177,7 +203,8 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
         return super.keyPressed(event)
     }
     override fun onClose() {
-        if (!archiveSource) attempt {
+        archiveCopy = null
+        if (!copySource) attempt {
             val source = ClientItemStorage.cursorSource()
             edit { it.cancel(source?.takeIf { pair -> pair.first == transactionPage }?.second) }
         }
@@ -186,6 +213,15 @@ abstract class VaultGridScreen(parent: Screen?, title: String) : StorageScreen(p
     override fun extractRenderState(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
         menuBegin(g)
         super.extractRenderState(g, mouseX, mouseY, delta)
+        if (copySource) {
+            archiveCopy?.let { raw ->
+                runCatching { ClientItemStorage.decode(raw) }.getOrNull()?.let { stack ->
+                    g.fakeItem(stack, mouseX - 8, mouseY - 8)
+                    g.itemDecorations(font, stack, mouseX - 8, mouseY - 8)
+                }
+            }
+            return menuEnd(g)
+        }
         val revision = runCatching { ClientItemStorage.revision() }.getOrNull() ?: return menuEnd(g)
         if (revision != cursorRevision) {
             cursorRevision = revision

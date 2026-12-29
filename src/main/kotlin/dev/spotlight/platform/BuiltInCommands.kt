@@ -72,6 +72,9 @@ import dev.spotlight.commands.registerCurrentSong
 import dev.spotlight.commands.registerThemes
 
 internal fun registerBuiltIns() {
+    dev.spotlight.commands.registerDeveloperTools()
+    dev.spotlight.commands.registerDiagnostics()
+    dev.spotlight.commands.registerLocalUtilities()
     registerSession()
     registerClipboardHistory()
     registerNotifications()
