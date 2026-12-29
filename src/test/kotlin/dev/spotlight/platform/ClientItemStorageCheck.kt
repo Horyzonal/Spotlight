@@ -11,6 +11,17 @@ object ClientItemStorageCheck {
         net.minecraft.server.Bootstrap.bootStrap()
         val registries = net.minecraft.data.registries.VanillaRegistries.createLookup()
         dev.spotlight.ui.StorageUICheck.main(emptyArray())
+        check(ClientItemStorage.items(CompoundTag()).isEmpty())
+        check(ClientItemStorage.items(CompoundTag().apply { put("Items", ListTag()) }).isEmpty())
+        for (malformed in listOf(IntTag.valueOf(1), StringTag.valueOf("bad"), CompoundTag())) {
+            val container = CompoundTag().apply { put("Items", malformed) }
+            val before = container.copy()
+            check(runCatching { ClientItemStorage.items(container) }.isFailure)
+            check(container == before)
+        }
+        check(runCatching {
+            ClientItemStorage.items(CompoundTag().apply { put("Items", ListTag().apply { add(StringTag.valueOf("bad")) }) })
+        }.isFailure)
         val ops = registries.createSerializationContext(NbtOps.INSTANCE)
         val stack = net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD)
         stack.damageValue = 7
@@ -24,6 +35,20 @@ object ClientItemStorageCheck {
             put("Items", ListTag().apply { stacks.forEach { (slot, raw) -> add(raw.copy().apply { putByte("Slot", slot.toByte()) }) } })
         }
         val readStack: (CompoundTag) -> net.minecraft.world.item.ItemStack = { net.minecraft.world.item.ItemStack.CODEC.parse(ops, it).getOrThrow() }
+
+        val actor = dev.spotlight.ui.LocalMenuActor.create()
+        val inventoryMenu = net.minecraft.world.inventory.InventoryMenu(actor.inventory, true, actor)
+        // Creative picker captures and delegates its cursor to the player's inventory menu.
+        net.minecraft.world.entity.player.Player::class.java.getDeclaredField("inventoryMenu").apply { isAccessible = true }.set(actor, inventoryMenu)
+        val creativeMenu = net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen.ItemPickerMenu(actor)
+        check(ClientItemStorage.creativeInventoryReady(inventoryMenu, inventoryMenu))
+        check(ClientItemStorage.creativeInventoryReady(creativeMenu, inventoryMenu))
+        val chestMenu = net.minecraft.world.inventory.ChestMenu.sixRows(1, actor.inventory)
+        check(!ClientItemStorage.creativeInventoryReady(chestMenu, inventoryMenu))
+        inventoryMenu.carried = net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE)
+        check(!ClientItemStorage.creativeInventoryReady(inventoryMenu, inventoryMenu))
+        check(!ClientItemStorage.creativeInventoryReady(creativeMenu, inventoryMenu))
+        inventoryMenu.carried = net.minecraft.world.item.ItemStack.EMPTY
 
         dev.spotlight.ui.ClientChestMenuCheck.run({ net.minecraft.world.item.ItemStack.CODEC.encodeStart(ops, it).getOrThrow() as CompoundTag }, readStack)
                 dev.spotlight.ui.VaultInteractionCheck.run({ net.minecraft.world.item.ItemStack.CODEC.encodeStart(ops, it).getOrThrow() as CompoundTag }, readStack)
@@ -180,6 +205,20 @@ object ClientItemStorageCheck {
                     rejectedRevision { getCompoundOrEmpty(section).put("1", entry.copy()) }
                 }
             }
+            for (item in listOf(
+                encoded.copy(),
+                encoded.copy().apply { putInt("Slot", 0) },
+                encoded.copy().apply { putByte("Slot", 54) }
+            )) {
+                rejectedRevision {
+                    getCompoundOrEmpty("Pages").getCompoundOrEmpty("1").put("Items", ListTag().apply { add(item.copy()) })
+                }
+            }
+            rejectedRevision {
+                getCompoundOrEmpty("Pages").getCompoundOrEmpty("1").getListOrEmpty("Items").add(
+                    savedPage.getListOrEmpty("Items")[0].copy()
+                )
+            }
             for (cursor in listOf(
                 StringTag.valueOf("bad"),
                 CompoundTag(),
@@ -261,5 +300,6 @@ object ClientItemStorageCheck {
         } finally {
             Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
         }
+        ClientChestLibraryCheck.main(args)
     }
 }

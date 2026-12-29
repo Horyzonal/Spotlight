@@ -18,6 +18,8 @@ class SpotlightSettings(private val path: Path) {
         private set
     var gridMode: Boolean = false
         private set
+    var sidePreview: Boolean = false
+        private set
     var autoRunArgumentFreeMacros: Boolean = false
         private set
     var retainChatHistory: Boolean = false
@@ -44,6 +46,9 @@ class SpotlightSettings(private val path: Path) {
             recommendations = values.getProperty("recommendations")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "recommendations must be true or false" }
             } ?: true
+            sidePreview = values.getProperty("sidePreview")?.let {
+                requireNotNull(it.toBooleanStrictOrNull()) { "sidePreview must be true or false" }
+            } ?: false
             gridMode = values.getProperty("gridMode")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "gridMode must be true or false" }
             } ?: false
@@ -81,6 +86,11 @@ class SpotlightSettings(private val path: Path) {
         recommendations = enabled
     }
 
+    fun setSidePreview(enabled: Boolean) {
+        persist("sidePreview", enabled)
+        sidePreview = enabled
+    }
+
     fun setGridMode(enabled: Boolean) {
         persist("gridMode", enabled)
         gridMode = enabled
@@ -96,8 +106,21 @@ class SpotlightSettings(private val path: Path) {
         animations = enabled
     }
 
-    private fun persist(key: String, enabled: Boolean) {
-        val next = Properties().also { it.putAll(values); it.setProperty(key, enabled.toString()) }
+    val paletteSize get() = values.getProperty("paletteSize")?.toIntOrNull()?.takeIf { it in 50..200 } ?: 100
+    val animationSpeed get() = values.getProperty("animationSpeed")?.toIntOrNull()?.takeIf { it in 50..200 } ?: 100
+
+    fun setPaletteSize(percent: Int) {
+        require(percent in 50..200)
+        persist("paletteSize", percent)
+    }
+
+    fun setAnimationSpeed(percent: Int) {
+        require(percent in 50..200)
+        persist("animationSpeed", percent)
+    }
+
+    private fun persist(key: String, value: Any) {
+        val next = Properties().also { it.putAll(values); it.setProperty(key, value.toString()) }
         val directory = path.toAbsolutePath().parent
         Files.createDirectories(directory)
         val temporary = Files.createTempFile(directory, "settings-", ".tmp")

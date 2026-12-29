@@ -488,6 +488,20 @@ tasks.check {
 }
 
 mapOf(
+    "regionMaterialsCheck" to "dev.spotlight.core.RegionMaterialsCheck",
+    "miningEstimateCheck" to "dev.spotlight.core.MiningEstimateCheck",
+    "blockDropsCheck" to "dev.spotlight.platform.BlockDropsCheck",
+    "blockPaletteMathCheck" to "dev.spotlight.core.BlockPaletteMathCheck",
+    "blockPaletteCheck" to "dev.spotlight.platform.BlockPaletteCheck",
+    "paletteCalculationsCheck" to "dev.spotlight.core.PaletteCalculationsCheckKt",
+    "noteMarkdownCheck" to "dev.spotlight.core.NoteMarkdownCheck",
+    "developerToolsCheck" to "dev.spotlight.platform.DeveloperToolsCheck",
+    "diagnosticToolsCheck" to "dev.spotlight.platform.DiagnosticToolsCheck",
+    "utilityCalculatorsCheck" to "dev.spotlight.core.UtilityCalculatorsCheckKt",
+    "localNotesCheck" to "dev.spotlight.core.LocalNotesCheck",
+    "inventoryIndexCheck" to "dev.spotlight.core.InventoryIndexCheck",
+    "inventorySearchIndexCheck" to "dev.spotlight.platform.InventorySearchIndexCheck",
+    "inventorySearchScreenCheck" to "dev.spotlight.ui.InventorySearchScreenCheck",
     "adaptiveSearchCheck" to "dev.spotlight.core.AdaptiveSearchCheck",
     "chatFontsCheck" to "dev.spotlight.ui.ChatFontsCheckKt",
     "clipboardHistoryCheck" to "dev.spotlight.platform.ClipboardHistoryCheck",
@@ -536,4 +550,40 @@ tasks.check {
         "musicTracksCheck", "nowPlayingWidgetCheck", "themeLibraryCheck", "bannerPatternGridCheck",
         "serverPluginsCheck", "customCommandsCheck",
     )
+}
+
+// Section 8 compatibility checks
+listOf("animationTimingCheck" to "dev.spotlight.ui.AnimationTimingCheck", "renderingCompatibilityCheck" to "dev.spotlight.ui.RenderingCompatibilityCheck", "screenSmokeCheck" to "dev.spotlight.ui.ScreenSmokeCheck").forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
+// Run API-independent regression checks without compiling 26.x-only client fixtures.
+val backportCheck = sourceSets.create("backportCheck") {
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+    runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().runtimeClasspath
+}
+kotlin.sourceSets.named("backportCheck") {
+    kotlin.srcDir("src/test/kotlin")
+    kotlin.include("dev/spotlight/core/InventoryIndexCheck.kt", "dev/spotlight/core/MiningEstimateCheck.kt",
+        "dev/spotlight/core/RegionMaterialsCheck.kt", "dev/spotlight/core/BlockPaletteMathCheck.kt",
+        "dev/spotlight/core/LocalNotesCheck.kt", "dev/spotlight/core/UtilityCalculatorsCheck.kt")
+}
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileBackportCheckKotlin") {
+    compilerOptions.freeCompilerArgs.add("-Xfriend-paths=" + layout.buildDirectory.dir("classes/kotlin/main").get().asFile.absolutePath)
+}
+listOf("InventoryIndexCheck", "MiningEstimateCheck", "RegionMaterialsCheck", "BlockPaletteMathCheck", "LocalNotesCheck", "UtilityCalculatorsCheckKt").forEach { name ->
+    tasks.register<JavaExec>("backport$name") {
+        group = "verification"
+        dependsOn(tasks.named("backportCheckClasses"))
+        classpath = backportCheck.runtimeClasspath
+        mainClass.set("dev.spotlight.core.$name")
+        enableAssertions = true
+    }
 }

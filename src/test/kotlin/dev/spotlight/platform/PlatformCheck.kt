@@ -30,6 +30,9 @@ import net.minecraft.SharedConstants
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.data.registries.VanillaRegistries
 import net.minecraft.server.Bootstrap
+import net.minecraft.server.packs.PackType
+import net.minecraft.server.packs.resources.MultiPackResourceManager
+import net.minecraft.tags.TagLoader
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 
@@ -129,13 +132,17 @@ internal object PlatformCheck {
         check(promoteBlock(blocks, "", "minecraft:dirt") == blocks)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:air").isEmpty)
         check(dev.spotlight.ui.fillBlockIcon("minecraft:water").isEmpty)
-        check(dev.spotlight.ui.fillBlockIcon("minecraft:stone").item == Items.STONE)
-        check(dev.spotlight.ui.blockToolFor(true, true, false, false, false) == "minecraft:copper_pickaxe")
-        check(dev.spotlight.ui.blockToolFor(false, false, false, false, false) == null)
-
-        check(dev.spotlight.ui.requiredBlockToolId("minecraft:missing") == null)
+        val stoneIcon = dev.spotlight.ui.BlockIcon("minecraft:stone")
+        check(stoneIcon.visible && stoneIcon.block.item == Items.STONE)
+        val glassIcon = dev.spotlight.ui.BlockIcon("minecraft:glass")
+        check(glassIcon.visible && glassIcon.block.item == Items.GLASS && glassIcon.tool == null)
+        check(!dev.spotlight.ui.BlockIcon("missing:block").visible)
+        check(dev.spotlight.ui.BlockIcon("minecraft:missing").tool == null)
         check(dev.spotlight.ui.fillBlockIcon("missing:block").isEmpty)
         val stone = ItemStack(Items.STONE)
+        val itemIcon = checkNotNull(dev.spotlight.ui.itemBlockIcon(stone))
+        check(itemIcon.block === stone)
+        check(dev.spotlight.ui.itemBlockIcon(ItemStack(Items.STICK)) == null)
         val existing = listOf(ItemStack.EMPTY, stone.copyWithCount(60), ItemStack(Items.DIRT))
         val plan = creativePlan(existing, stone, 68) { 64 }
         check(plan.map { it.first } == listOf(1, 0))
@@ -151,8 +158,11 @@ internal object PlatformCheck {
         check(creativePlan(listOf(ItemStack.EMPTY, ItemStack.EMPTY), stone, 32) { 16 }.all { it.second.count == 16 })
         registerBuiltIns()
         check(Spotlight.commands.drop(1).map { it.id.removePrefix("spotlight:") } == listOf(
+            "inspector", "registry", "components", "keybinds", "translations", "resources",
+            "performance", "diagnostics", "report", "safe_mode",
+            "death_history", "screenshots", "player_notes", "world_notes", "copy_location_formats",
             "join_server", "shutdown", "clipboard_history", "notifications", "about", "tasks", "look", "fov", "gamma", "find_entities", "find_blocks", "tp", "sync_locations", "add_location", "spawn_location", "copy_item_id",
-            "creative_give", "command_give", "find_inventory", "copy_coordinates", "seed", "uuid", "ping",
+            "creative_give", "command_give", "inventory_search", "find_inventory", "copy_coordinates", "seed", "uuid", "ping",
                         "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "settings", "custom_commands", "minecraft_settings", "extensions_catalog",
             "light_level", "biome", "moon_phase", "local_difficulty", "smelt_time", "chunk_info", "dimension_info", "world_time", "heightmap",
             "facing", "position", "fps", "memory", "player_info", "targeted_block", "targeted_entity", "effects", "connection", "server_plugins",
@@ -351,6 +361,19 @@ internal object PlatformCheck {
         check(matchChatPlayer("Notch", listOf("Steve")) == null)
         check(matchChatPlayer("Steve", emptyList()) == null)
         ClientDebugCheck.run()
+        val vanilla = net.minecraft.server.packs.VanillaPackResourcesBuilder().pushJarResources().exposeNamespace("minecraft")
+            .build(net.minecraft.server.packs.PackLocationInfo("vanilla", net.minecraft.network.chat.Component.literal("vanilla"),
+                net.minecraft.server.packs.repository.PackSource.BUILT_IN, java.util.Optional.empty()))
+        MultiPackResourceManager(PackType.SERVER_DATA, listOf(vanilla)).use { resources ->
+            val blocksOnly = net.minecraft.core.RegistryAccess.ImmutableRegistryAccess(listOf(BuiltInRegistries.BLOCK))
+            TagLoader.loadTagsForExistingRegistries(resources, blocksOnly).single().apply()
+        }
+        check(dev.spotlight.ui.itemBlockIcon(stone)?.tool?.item == Items.WOODEN_PICKAXE)
+        check(dev.spotlight.ui.BlockIcon("minecraft:iron_ore").tool?.item == Items.STONE_PICKAXE)
+        check(dev.spotlight.ui.itemBlockIcon(ItemStack(Items.DIAMOND_ORE))?.tool?.item == Items.IRON_PICKAXE)
+        check(dev.spotlight.ui.BlockIcon("minecraft:obsidian").tool?.item == Items.DIAMOND_PICKAXE)
+        check(dev.spotlight.ui.BlockIcon("minecraft:oak_log").tool?.item == Items.WOODEN_AXE)
+        check(dev.spotlight.ui.BlockIcon("minecraft:glass").tool == null)
         println("Platform checks passed")
     }
 }

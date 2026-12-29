@@ -32,10 +32,14 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
     }
     fun snapshot(): CompoundTag = state.copy()
     fun revision(): Long = state.getLongOr("Revision", 0)
+    fun pagesRevision(): Long = state.getLongOr("PagesRevision", 0)
     fun sectionKeys(key: String): Set<String> = state.getCompoundOrEmpty(key).keySet().toSet()
     fun mutate(edit: (CompoundTag) -> Unit) {
         val next = state.copy()
         edit(next)
+        if (next.get("Pages") != state.get("Pages")) {
+            next.putLong("PagesRevision", Math.addExact(pagesRevision(), 1))
+        }
         if (next == state) return
         next.putLong("Revision", Math.addExact(revision(), 1))
         require(next.sizeInBytes() <= 64 * 1024 * 1024) { "Vault capacity exceeded; edit not saved" }
@@ -148,10 +152,14 @@ class ItemVault(val directory: Path, private val diskCap: Long = DISK_CAP) {
                 while (buffer.hasRemaining()) channel.write(buffer)
                 channel.force(true)
             }
+            require(!Files.isSymbolicLink(path.parent) && !Files.isSymbolicLink(path)) { "Refusing symlink" }
             if (replace) Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             else {
                 Files.createLink(path, temp)
             }
-        } finally { Files.deleteIfExists(temp) }
+        } finally {
+            // Cleanup must not turn a committed atomic move into a reported failure with stale in-memory state.
+            runCatching { Files.deleteIfExists(temp) }
+        }
     }
 }

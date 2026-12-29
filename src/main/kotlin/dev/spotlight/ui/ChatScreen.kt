@@ -1,5 +1,7 @@
 package dev.spotlight.ui
 
+import com.mojang.blaze3d.platform.InputConstants
+
 import com.mojang.authlib.GameProfile
 import dev.spotlight.core.Entry
 import dev.spotlight.core.Fuzzy
@@ -10,7 +12,6 @@ import dev.spotlight.platform.ChatMode
 import dev.spotlight.platform.EncryptedChat
 import dev.spotlight.platform.chatTimestampNeeded
 import dev.spotlight.platform.formatChatTime
-import com.mojang.blaze3d.platform.InputConstants
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
@@ -74,6 +75,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     private var supportTicks = 0
     private val tabButtons = mutableListOf<Button>()
     private val emojiCells = mutableListOf<Button>()
+    private val avatars = mutableMapOf<UUID, java.util.function.Supplier<net.minecraft.world.entity.player.PlayerSkin>>()
     private var emojiOpen = false
     private var emojiQuery = ""
     private var emojiSelected = 0
@@ -90,7 +92,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     private var chatFont = ChatFont.NORMAL
 
     override fun isPauseScreen() = false
-    override fun onClose() { minecraft!!.setScreen(parent) }
+    override fun onClose() { minecraft.setScreen(parent) }
 
     override fun init() {
         emojiOpen = false
@@ -109,7 +111,9 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         addRenderableWidget(catalogButton("Public", left + 10, top + 12, sidebarWidth - 20, 32) { select(null) })
         addRenderableWidget(catalogButton("+ Create chat", left + 10, top + 52, sidebarWidth - 20) { createChat() })
         addRenderableWidget(catalogButton("×", left + panelWidth - 34, top + 12, 24) { onClose() })
-        encryptButton = addRenderableWidget(catalogButton("Encrypted", left + panelWidth - 160, top + 14, 118) {
+        val encryptWidth = minOf(118, (contentWidth - 52).coerceAtLeast(1))
+        val encryptX = maxOf(contentLeft + 12, left + panelWidth - 42 - encryptWidth)
+        encryptButton = addRenderableWidget(catalogButton("Encrypted", encryptX, top + 14, encryptWidth) {
             val player = selected ?: return@catalogButton
             ChatHistory.cycleEncryption(player)
             updateEncryptionButton()
@@ -172,13 +176,15 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         updateInputHint()
         updateEncryptionButton()
         setFocused(input)
+        input.isFocused = true
+        input.setCursorPosition(input.value.length)
     }
 
     private fun createChat() {
-        val self = minecraft!!.player?.name?.string
-        val players = minecraft!!.connection?.onlinePlayers.orEmpty().map { it.profile.name }
+        val self = minecraft.player?.name?.string
+        val players = minecraft.connection?.onlinePlayers.orEmpty().map { it.profile.name }
             .sortedWith(compareByDescending<String> { it.equals(self, ignoreCase = true) }.then(String.CASE_INSENSITIVE_ORDER))
-        minecraft!!.setScreen(CreateChatScreen(this, players) { select(ChatHistory.open(it)) })
+        minecraft.setScreen(CreateChatScreen(this, players) { select(ChatHistory.open(it)) })
     }
 
     private fun rebuildTabs() {
@@ -217,7 +223,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         encryptButton.setTooltip(Tooltip.create(catalogText(unavailable ?: when (mode) {
             ChatMode.CC -> "ClientCommands-compatible encryption. Interoperable with CC, but legacy RSA blocks are malleable by a malicious server. Click for Spotlight mode."
             ChatMode.SPOTLIGHT -> "Spotlight: RSA-OAEP + AES-GCM. Receiving requires Mojang-certified signed chat matching the ciphertext; unsigned/replaced/replayed packets are rejected. Replay protection is bounded to this connection; no forward secrecy. Click to turn off."
-            null -> if (selected?.let { it == minecraft!!.player?.uuid } == true)
+            null -> if (selected?.let { it == minecraft.player?.uuid } == true)
                 "Self-chat can use a local encryption key. Click for ClientCommands-compatible mode." else "Recipient has a Minecraft chat public key. Click for ClientCommands-compatible mode."
         })))
     }
@@ -233,7 +239,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         if (text.isEmpty()) return
         try {
             require(text.length <= 256 && text.none { it < ' ' }) { "Message must be 1..256 characters without control characters" }
-            val connection = requireNotNull(minecraft!!.connection) { "Join a world first" }
+            val connection = requireNotNull(minecraft.connection) { "Join a world first" }
             val player = selected?.let { ChatHistory.conversation(it) }
             if (player != null) requirePlayerName(player.name)
             val mode = player?.let { ChatHistory.encryptionMode(it.id) }
@@ -320,7 +326,19 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
             val x = emojiPopupLeft + 12 + index % emojiColumns * emojiCellWidth
             val y = emojiPopupTop + 38 + index / emojiColumns * 42
             val name = (if (emojiOffset + index == emojiSelected) "• " else "") + entry.title
-            emojiCells += addRenderableWidget(catalogButton("$name ${entry.detail}", x, y, emojiCellWidth - 4, 36) { insertEmoji(entry.id) })
+            emojiCells += addRenderableWidget(object : Button(x, y, emojiCellWidth - 4, 36,
+                catalogText("${entry.title} ${entry.detail}"), OnPress { insertEmoji(entry.id) }, CreateNarration { it.get() }) {
+                override fun renderContents(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+                    val pose = graphics.pose()
+                    pose.pushMatrix()
+                    pose.translate(x + this.width / 2f, y + 3f)
+                    pose.scale(1.5f, 1.5f)
+                    graphics.themeCenteredText(font, Component.literal(entry.detail), 0, 0, SpotlightTheme.color(0xFFF2F5FC))
+                    pose.popMatrix()
+                    graphics.themeCenteredText(font, catalogClip(font, name, this.width - 6), x + this.width / 2, y + 24,
+                        SpotlightTheme.color(if (isHovered || isFocused) 0xFF81B8FF else 0xFF9DADC3))
+                }
+            })
         }
         emojiSearch.message = catalogText("${results.size} emoji · ${results.getOrNull(emojiSelected)?.title ?: "No matches"}")
     }
@@ -425,15 +443,16 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
             }
             return
         }
-        val own = profile.id == minecraft!!.player?.uuid
+        val own = profile.id() == minecraft.player?.uuid
         val textWidth = row.lines.maxOfOrNull(font::width) ?: 0
         val bubbleWidth = (textWidth + 16).coerceIn(24, (contentWidth - 64).coerceAtLeast(24))
         val bubbleX = if (own) left + panelWidth - 46 - bubbleWidth else contentLeft + 46
         val headX = if (own) left + panelWidth - 40 else contentLeft + 12
-        val online = minecraft!!.connection?.getPlayerInfo(profile.id)
-        val skin = online?.skin ?: minecraft!!.skinManager.createLookup(profile, false).get()
-        PlayerFaceRenderer.draw(graphics, skin, headX, messageY, 28)
-        val sender = message.sender?.string ?: profile.name
+        val online = minecraft.connection?.getPlayerInfo(profile.id())
+        if (online != null) PlayerFaceRenderer.draw(graphics, online.skin, headX, messageY, 28)
+        else PlayerFaceRenderer.draw(graphics,
+            avatars.getOrPut(profile.id()) { minecraft.skinManager.createLookup(profile, false) }.get(), headX, messageY, 28)
+        val sender = message.sender?.string ?: profile.name()
         graphics.themeText(font, catalogClip(font, sender, contentWidth - 64), bubbleX + 2, messageY,
             SpotlightTheme.color(if (own) 0xFF9DCCFF else 0xFF9DADC3))
         val bubbleY = messageY + 13
@@ -507,7 +526,7 @@ private class CreateChatScreen(
     private lateinit var search: EditBox
 
     override fun isPauseScreen() = false
-    override fun onClose() { minecraft!!.setScreen(parent) }
+    override fun onClose() { minecraft.setScreen(parent) }
 
     override fun init() {
         rows.clear()
@@ -536,16 +555,16 @@ private class CreateChatScreen(
         rows.forEach(::removeWidget)
         rows.clear()
         val matches = matches()
-        page = page.coerceIn(0, ((matches.size - 1) / count).coerceAtLeast(0))
+        page = clampedPage(page, matches.size, count)
         matches.drop(page * count).take(count).forEachIndexed { index, player ->
-            val self = player.equals(minecraft!!.player?.name?.string, ignoreCase = true)
+            val self = player.equals(minecraft.player?.name?.string, ignoreCase = true)
             rows += addRenderableWidget(catalogButton(if (self) "• $player · YOU" else player,
                 left, 76 + index * 24, panelWidth) { choose(player) })
         }
     }
 
     private fun choose(player: String) {
-        minecraft!!.setScreen(parent)
+        minecraft.setScreen(parent)
         select(player)
     }
 

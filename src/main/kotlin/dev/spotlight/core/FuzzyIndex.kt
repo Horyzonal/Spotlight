@@ -40,9 +40,10 @@ class FuzzyIndex private constructor(
         recent: List<String> = emptyList(),
         limit: Int = 60,
         cancelled: () -> Boolean = { false },
-    ): List<Entry> = Fuzzy.searchWithFields(query, entries, favorites, recent, limit, cancelled) { _, entry ->
-        // Unfinished entries use exact same normalized fields through lazy Entry cache.
-        entry.searchFields
+        include: (Entry) -> Boolean = { true },
+        metadata: (Entry) -> List<String> = { emptyList() },
+    ): List<Entry> = Fuzzy.searchWithFields(query, entries.filter(include), favorites, recent, limit, cancelled) { _, entry ->
+        entry.searchFields + metadata(entry).map { SearchField(it.lowercase(java.util.Locale.ROOT)) }
     }
 
     private fun checkGeneration(currentGeneration: () -> Long) {

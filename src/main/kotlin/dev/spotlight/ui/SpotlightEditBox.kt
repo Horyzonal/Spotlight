@@ -8,6 +8,32 @@ import net.minecraft.network.chat.Component
 class SpotlightEditBox(font: Font, x: Int, y: Int, width: Int, height: Int, label: Component) :
     EditBox(font, x, y, width.coerceAtLeast(1), height.coerceAtLeast(1), label) {
     private var extractingText = false
+    private var deleting = false
+    private var pendingChange: String? = null
+    private var changeListener: java.util.function.Consumer<String>? = null
+
+    override fun setResponder(responder: java.util.function.Consumer<String>) {
+        changeListener = responder
+        super.setResponder { text ->
+            if (deleting) pendingChange = text else changeListener?.accept(text)
+        }
+    }
+
+    override fun deleteCharsToPos(position: Int) {
+        // 26.4 calls the responder before fixing highlightPos, which the responder might read or replace
+        deleting = true
+        try {
+            super.deleteCharsToPos(position)
+        } catch (failure: Exception) {
+            pendingChange = null
+            throw failure
+        } finally {
+            deleting = false
+        }
+        val changed = pendingChange
+        pendingChange = null
+        if (changed != null) changeListener?.accept(changed)
+    }
 
     init {
         setTextShadow(SpotlightTheme.textShadow())
@@ -22,7 +48,7 @@ class SpotlightEditBox(font: Font, x: Int, y: Int, width: Int, height: Int, labe
             else catalogText(hint).withStyle { it.withColor(SpotlightTheme.color(0xFF9DADC3)) })
     }
 
-    
+
     override fun isBordered(): Boolean = !extractingText && super.isBordered()
     override fun getInnerWidth(): Int = if (super.isBordered()) width - 8 else width
 
@@ -35,7 +61,7 @@ class SpotlightEditBox(font: Font, x: Int, y: Int, width: Int, height: Int, labe
         graphics.fill(x, y, right, bottom, SpotlightTheme.color(0xFF161D29))
         graphics.renderOutline(x, y, width, height,
             SpotlightTheme.color(if (isFocused && active) 0xFF81B8FF else 0xFF415877))
-        
+
         extractingText = true
         try {
             super.renderWidget(graphics, mouseX, mouseY, delta)

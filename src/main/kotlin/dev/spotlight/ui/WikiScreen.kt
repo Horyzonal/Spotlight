@@ -76,7 +76,7 @@ class WikiScreen(private val parent: Screen?) : Screen(catalogText("Minecraft Wi
     private fun rebuildRows() {
         rows.forEach(::removeWidget)
         rows.clear()
-        page = page.coerceIn(0, ((results.size - 1) / rowCount).coerceAtLeast(0))
+        page = clampedPage(page, results.size, rowCount)
         results.drop(page * rowCount).take(rowCount).forEachIndexed { index, result ->
             rows += addRenderableWidget(catalogButton(result.title, left, 128 + index * 24, panelWidth) {
                 WikiSearch.articleUrl(result.url.toString())?.let { ConfirmLinkScreen.confirmLinkNow(this, it) }

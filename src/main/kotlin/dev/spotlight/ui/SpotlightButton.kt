@@ -9,7 +9,7 @@ import net.minecraft.network.chat.Component
 class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component, onPress: () -> Unit) :
     Button(x, y, width.coerceAtLeast(1), height.coerceAtLeast(1), label, OnPress { onPress() }, CreateNarration { it.get() }) {
     var animAlpha = 1f
-    var animDy = 0
+    var animDy = 0f
     /** Persistent selection highlight, independent of hover/focus, so list screens
      *  always show which row an action targets. */
     var selected = false
@@ -18,22 +18,30 @@ class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component,
         val highlighted = active && (isHovered || isFocused)
         hover.animate(if (highlighted) 1f else 0f); hover.tick()
         val a = animAlpha
-        val dy = animDy
         if (a <= 0f) return
+        if (animDy != 0f) graphics.pose().translate(0f, animDy)
         fun fade(c: Int) = Anim.lerpColor(c and 0x00FFFFFF, c, a)
         val baseBg = if (selected) SpotlightTheme.color(0xFF22334B) else SpotlightTheme.color(0xFF161D29)
         val bg = Anim.lerpColor(baseBg, SpotlightTheme.color(0xFF293F5B), hover.value)
-        graphics.fill(this.x, this.y + dy, right, bottom + dy, fade(if (active) bg else SpotlightTheme.color(0xFF19202B)))
+        graphics.fill(this.x, this.y, right, bottom, fade(if (active) bg else SpotlightTheme.color(0xFF19202B)))
         val baseBorder = if (selected) SpotlightTheme.color(0xFF81B8FF) else SpotlightTheme.color(0xFF415877)
         val border = Anim.lerpColor(baseBorder, SpotlightTheme.color(0xFF81B8FF), hover.value)
-        graphics.renderOutline(this.x, this.y + dy, this.width, this.height, fade(border))
-        if (selected) graphics.fill(this.x, this.y + dy, this.x + 2, bottom + dy, fade(SpotlightTheme.color(0xFF81B8FF)))
+        graphics.renderOutline(this.x, this.y, this.width, this.height, fade(border))
+        if (selected) graphics.fill(this.x, this.y, this.x + 2, bottom, fade(SpotlightTheme.color(0xFF81B8FF)))
         val font = Minecraft.getInstance().font
-        graphics.enableScissor(this.x, this.y + dy, right, bottom + dy)
-        graphics.themeText(font, message, this.x + (this.width - font.width(message)) / 2,
-            this.y + dy + (this.height - font.lineHeight) / 2,
+        graphics.enableScissor(this.x, this.y, right, bottom)
+        val maxTextWidth = (this.width - 8).coerceAtLeast(0)
+        val label = if (font.width(message) <= maxTextWidth) message else {
+            val raw = message.string
+            val clipped = if (maxTextWidth <= font.width("…")) "" else
+                font.plainSubstrByWidth(raw, (maxTextWidth - font.width("…")).coerceAtLeast(0)) + "…"
+            catalogText(clipped)
+        }
+        graphics.themeText(font, label, this.x + (this.width - font.width(label)) / 2,
+            this.y + (this.height - font.lineHeight) / 2,
             fade(if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF91A0B5)))
         graphics.disableScissor()
+        if (animDy != 0f) graphics.pose().translate(0f, -animDy)
     }
 }
 

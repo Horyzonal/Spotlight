@@ -20,6 +20,9 @@ public final class HeadlessInputClient implements AutoCloseable {
         Field input = Minecraft.class.getDeclaredField("lastInputType");
         input.setAccessible(true);
         input.set(client, InputType.MOUSE);
+        Field gui = Minecraft.class.getDeclaredField("gui");
+        gui.setAccessible(true);
+        gui.set(client, ((Unsafe) access.get(null)).allocateInstance(net.minecraft.client.gui.Gui.class));
         instance.set(null, client);
     }
 

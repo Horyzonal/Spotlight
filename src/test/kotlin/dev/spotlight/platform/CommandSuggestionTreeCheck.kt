@@ -79,9 +79,11 @@ object CommandSuggestionTreeCheck {
         check(expand("/target me  tail", 11) == "/target @s  tail" to 11)
         check(expand("/target  me ")?.first == "/target  @s ")
         check(expand("/profile me ")?.let { expand(it.first, it.second) } == null)
-        check(CommandSuggestions.executionText("/give 2   ") == "/give 2   ")
-        check(CommandSuggestions.executionText("/say hi\r\n ") == "/say hi\r\n ")
-                check(CommandSuggestions.executionText("/say don't change  spaces ") == "/say don't change  spaces ")
+        check(commandExecutionText(dispatcher, false, "/give  2   ") == "/give 2")
+        check(commandExecutionText(dispatcher, false, "/alias   2 ") == "/alias 2")
+        check(commandExecutionText(aliases, false, "/say don't change  spaces ") == "/say don't change  spaces ")
+        check(commandExecutionText(aliases, false, "/say  A   B  ") == "/say A   B  ")
+        check(commandExecutionText(aliases, false, "/say hi\r\n ") == "/say hi\r\n ")
         for (text in listOf("/target me", "/target @s ", "/target \"me\" ", "/target @e[name=me ",
             "/target {name:me ", "/say me ", "/say hello me ", "/unknown me ", "/locked me ",
             "/target nope me ", "/target me\n ")) {
@@ -90,23 +92,46 @@ object CommandSuggestionTreeCheck {
         check(expand("/target me trailing", 11) == null)
         check(expand("/target me ", -1) == null)
         check(expand("/target me ", 100) == null)
-        val completion = CommandDispatcher<Boolean>()
-        completion.register(literal<Boolean>("tp").then(argument("who", StringArgumentType.word())))
-        completion.register(literal<Boolean>("target").then(argument("who", EntityArgument.player())))
-        completion.register(literal<Boolean>("profile").then(argument("who", GameProfileArgument.gameProfile())))
-        completion.register(literal<Boolean>("say").then(argument("message", StringArgumentType.greedyString())))
-        completion.register(literal<Boolean>("quote").then(argument("message", StringArgumentType.string())))
-        completion.register(literal<Boolean>("message").then(argument("message", net.minecraft.commands.arguments.MessageArgument.message())))
-        completion.register(literal<Boolean>("component").then(argument("value", net.minecraft.commands.arguments.ComponentArgument.textComponent(
-            CommandBuildContext.simple(VanillaRegistries.createLookup(), FeatureFlags.DEFAULT_FLAGS)))))
-        completion.register(literal<Boolean>("mode").then(literal<Boolean>("creative")))
-        completion.register(literal<Boolean>("bool").then(argument("value", BoolArgumentType.bool())))
-        completion.register(literal<Boolean>("number").then(argument("value", IntegerArgumentType.integer())))
-        completion.register(literal<Boolean>("locked").requires { it }.then(argument("who", StringArgumentType.word())))
+        val selectorSource = java.lang.reflect.Proxy.newProxyInstance(
+            net.minecraft.commands.SharedSuggestionProvider::class.java.classLoader,
+            arrayOf(net.minecraft.commands.SharedSuggestionProvider::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "permissions" -> net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS
+                else -> error("Unexpected source access: ${method.name}")
+            }
+        } as net.minecraft.commands.SharedSuggestionProvider
+        val completion = CommandDispatcher<net.minecraft.commands.SharedSuggestionProvider>()
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("tp").then(argument("who", StringArgumentType.word())))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("target").then(argument("who", EntityArgument.player())))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("profile").then(argument("who", GameProfileArgument.gameProfile())))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("say").then(argument("message", StringArgumentType.greedyString())))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("quote").then(argument("message", StringArgumentType.string())))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("message").then(argument("message", net.minecraft.commands.arguments.MessageArgument.message())))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("component").then(argument("value", net.minecraft.commands.arguments.ComponentArgument.textComponent(net.minecraft.commands.CommandBuildContext.simple(net.minecraft.data.registries.VanillaRegistries.createLookup(), net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS)))))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("mode").then(literal<net.minecraft.commands.SharedSuggestionProvider>("creative")))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("bool").then(argument("value", BoolArgumentType.bool())))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("number").then(argument("value", IntegerArgumentType.integer())))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("tell").then(argument<net.minecraft.commands.SharedSuggestionProvider, String>("target", StringArgumentType.word())
+            .then(argument<net.minecraft.commands.SharedSuggestionProvider, String>("message", StringArgumentType.greedyString()))))
+        completion.register(literal<net.minecraft.commands.SharedSuggestionProvider>("locked").requires { false }.then(argument("who", StringArgumentType.word())))
+        for ((raw, expected) in listOf(
+            "/mode  creative " to "/mode creative",
+            "/number   12  " to "/number 12",
+            "/quote  \"two  words\"   " to "/quote \"two  words\"",
+            "/tell  Alex   A  B  " to "/tell Alex A  B  ",
+            "/message  hello  @s  " to "/message hello  @s  ",
+            "/target   @s  " to "/target @s",
+        )) {
+            val normalized = commandExecutionText(completion, selectorSource, raw)
+            check(normalized == expected) { "$raw became $normalized" }
+            val parsed = completion.parse(com.mojang.brigadier.StringReader(normalized).also { it.cursor = 1 }, selectorSource)
+            check(!parsed.reader.canRead()) { "Unparsed whitespace: $normalized" }
+        }
         fun complete(text: String, value: String = "Player778", cursor: Int = text.length): Pair<String, Int>? {
             val end = cursor - 1
             val start = commandTokenStart(text.substring(0, end))
-            return completeCommandOnSpace(completion, false, text, cursor,
+            return completeCommandOnSpace(completion, selectorSource, text, cursor,
                 listOf(CommandSuggestion(value, value, start = start, end = end)))
         }
         check(complete("/tp Pl ") == "/tp Player778 " to 14)
@@ -128,11 +153,11 @@ object CommandSuggestionTreeCheck {
         check(complete("/tp zzz ") == null)
         check(complete("/tp Pl ", "Player778 extra") == null)
         check(complete("/tp Pl ", "Player778[foo]") == null)
-        check(completeCommandOnSpace(completion, false, "/tp Pl ", 7,
+        check(completeCommandOnSpace(completion, selectorSource, "/tp Pl ", 7,
             listOf(CommandSuggestion("Player778", "Player778", start = 4, end = 5))) == null)
-        check(completeCommandOnSpace(completion, false, "/tp Pl ", 7,
+        check(completeCommandOnSpace(completion, selectorSource, "/tp Pl ", 7,
             listOf(CommandSuggestion("Player778", "Player778", start = 0, end = 0))) == null)
-        check(completeCommandOnSpace(completion, false, "/tp Pl ", 7) { query ->
+        check(completeCommandOnSpace(completion, selectorSource, "/tp Pl ", 7) { query ->
             check(query == "/tp Pl")
             listOf(CommandSuggestion("Player778", "Player778", start = 4, end = 6))
         }?.first == "/tp Player778 ")
