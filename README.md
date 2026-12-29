@@ -1,3 +1,4 @@
+# THIS BRANCH IS DEPRECATED, use main instead
 # Spotlight
 
 The minecraft equivilant of MacOS' spotlight, Windows' Powertools, Raycast, Alfred and Vicinae.
