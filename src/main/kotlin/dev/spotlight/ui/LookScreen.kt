@@ -33,7 +33,7 @@ internal class LookScreen(parent: Screen?) : StorageScreen(parent, "Look · rota
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
-        if (event.modifiers() == 0) when (event.key()) {
+        if (HotkeyCapture.hasNoModifiers(event.modifiers())) when (event.key()) {
             InputConstants.KEY_C -> { attempt { coordinates() }; return true }
             InputConstants.KEY_L -> { minecraft.setScreen(LookLocationsScreen(this)); return true }
             InputConstants.KEY_H -> { minecraft.setScreen(LookHeadsScreen(this)); return true }

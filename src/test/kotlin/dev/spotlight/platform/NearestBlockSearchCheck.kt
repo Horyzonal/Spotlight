@@ -28,6 +28,7 @@ internal object NearestBlockSearchCheck {
             }
             val expected = targets.minOf(::distance)
             check(search.result?.distanceSquared == expected) { "Nearest mismatch: ${search.result}, expected $expected" }
+            check(search.results == listOf(search.result))
         }
         var probes = 0
         val empty = NearestBlockSearch(0.0, 0.0, 0.0, -512, -64, -512, 527, 319, 527,
@@ -55,8 +56,100 @@ internal object NearestBlockSearchCheck {
         }
         check(tie() == tie())
         check(leaves == 2)
+        topN()
         persistentSearch()
         println("NearestBlockSearch checks passed")
+    }
+
+    private fun topN() {
+        data class Pos(val x: Int, val y: Int, val z: Int)
+        fun verify(targets: Set<Pos>, x: Double, y: Double, z: Double, count: Int) {
+            val expected = targets.map { p ->
+                val dx = p.x + 0.5 - x
+                val dy = p.y + 0.5 - y
+                val dz = p.z + 0.5 - z
+                NearestBlockSearch.Hit(p.x, p.y, p.z, dx * dx + dy * dy + dz * dz)
+            }.sortedWith(compareBy<NearestBlockSearch.Hit> { it.distanceSquared }
+                .thenBy { it.x }.thenBy { it.y }.thenBy { it.z }).take(count)
+            val sections = targets.map { Pos(it.x shr 4, it.y shr 4, it.z shr 4) }.toSet()
+            val checkedSections = mutableSetOf<Pos>()
+            val checkedPoints = mutableSetOf<Pos>()
+            var calls = 0
+            var hits = 0
+            val search = NearestBlockSearch(x, y, z, -17, -5, -17, 17, 5, 17,
+                { sx, sy, sz ->
+                    calls++
+                    check(checkedSections.add(Pos(sx, sy, sz))) { "Section rescanned" }
+                    Pos(sx, sy, sz) in sections
+                },
+                { bx, by, bz ->
+                    calls++
+                    val point = Pos(bx, by, bz)
+                    check(checkedPoints.add(point)) { "Point rescanned" }
+                    (point in targets).also { if (it) hits++ }
+                }, limit = count)
+            val initial = search.results
+            search.advance(0, Long.MAX_VALUE)
+            search.advance(deadline = 0)
+            check(calls == 0 && !search.done && search.results.isEmpty() && search.result == null)
+            val snapshots = mutableListOf<Pair<List<NearestBlockSearch.Hit>, List<NearestBlockSearch.Hit>>>()
+            while (!search.done) {
+                val before = calls
+                val previous = search.results
+                search.advance(7, Long.MAX_VALUE)
+                check(calls - before <= 7)
+                check(search.results == expected.take(search.results.size)) {
+                    "Top-$count mismatch: ${search.results}, expected $expected"
+                }
+                check(search.result == search.results.firstOrNull())
+                if (search.results !== previous) snapshots.add(search.results to search.results.toList())
+                if (search.results.size == count) check(search.done)
+            }
+            check(initial.isEmpty())
+            check(search.results == expected && hits == expected.size)
+            for ((snapshot, copy) in snapshots) check(snapshot == copy) { "Snapshot changed" }
+            if (search.results.isNotEmpty()) {
+                check(runCatching { (search.results as MutableList<NearestBlockSearch.Hit>).clear() }.isFailure)
+                check(search.results == expected)
+            }
+            val before = calls
+            val completed = search.results
+            search.advance(100, Long.MAX_VALUE)
+            check(search.done && calls == before && search.results === completed)
+        }
+
+        val random = Random(4019)
+        repeat(24) {
+            val targets = List(random.nextInt(1, 101)) {
+                Pos(random.nextInt(-17, 18), random.nextInt(-5, 6), random.nextInt(-17, 18))
+            }.toSet()
+            val x = random.nextDouble(-25.0, 25.0)
+            val y = random.nextDouble(-10.0, 10.0)
+            val z = random.nextDouble(-25.0, 25.0)
+            for (count in listOf(1, 2, 20, 64)) verify(targets, x, y, z, count)
+        }
+        val ties = buildSet {
+            for (x in -3..2) for (y in -3..2) for (z in -3..2) add(Pos(x, y, z))
+        }
+        for (count in listOf(1, 2, 20, 64)) {
+            verify(ties, 0.0, 0.0, 0.0, count)
+            verify(emptySet(), 0.0, 0.0, 0.0, count)
+            verify(setOf(Pos(-17, -5, -17)), 0.5, 0.5, 0.5, count)
+            verify(setOf(Pos(-1, 0, 0), Pos(0, 0, 0), Pos(1, 0, 0)), 0.0, 0.5, 0.5, count)
+        }
+        var emptyProbes = 0
+        val unprunedEmpty = NearestBlockSearch(0.0, 0.0, 0.0, -1, 0, 0, 1, 0, 0,
+            { _, _, _ -> true }, { _, _, _ -> emptyProbes++; false }, limit = 64)
+        while (!unprunedEmpty.done) unprunedEmpty.advance(1, Long.MAX_VALUE)
+        check(emptyProbes == 3 && unprunedEmpty.results.isEmpty() && unprunedEmpty.result == null)
+
+        for (limit in listOf(Int.MIN_VALUE, -1, 0, 65, Int.MAX_VALUE)) {
+            check(runCatching {
+                NearestBlockSearch(0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0,
+                    { _, _, _ -> error("Unexpected section probe") },
+                    { _, _, _ -> error("Unexpected point probe") }, limit = limit)
+            }.exceptionOrNull() is IllegalArgumentException)
+        }
     }
 
     private fun persistentSearch() {

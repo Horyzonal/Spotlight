@@ -27,6 +27,7 @@ object ClientItemStorage {
     }
     fun initialize() { try { vault.revision() } catch (e: Exception) { failure = "Vault unavailable: ${e.message}. Original preserved." } }
     private fun store(): ItemVault { check(failure == null) { failure.orEmpty() }; return vault }
+    internal fun templateVault(): ItemVault = store()
     fun revision() = store().revision()
     private fun ops() = requireNotNull(client.connection) { "Join a world first" }.registryAccess().createSerializationContext(NbtOps.INSTANCE)
     fun encode(stack: ItemStack): CompoundTag {
@@ -161,13 +162,17 @@ object ClientItemStorage {
         incoming.forEach { stack -> creativePlan(planned, stack, stack.count, limit).forEach { (slot, result) -> planned[slot] = result } }
         return planned
     }
+    internal fun creativeInventoryReady(active: net.minecraft.world.inventory.AbstractContainerMenu, inventory: net.minecraft.world.inventory.InventoryMenu): Boolean =
+        (active === inventory || active is net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen.ItemPickerMenu) &&
+            active.carried.isEmpty && inventory.carried.isEmpty
+
     fun give(raw: Collection<CompoundTag>) {
         check(client.isSameThread) { "Client thread required" }
         val player = requireNotNull(client.player) { "Join a world first" }
         val gameMode = requireNotNull(client.gameMode)
         check(gameMode.playerMode == GameType.CREATIVE && player.abilities.instabuild) { "Creative mode required" }
         check(client.connection?.connection?.isConnected == true) { "Connection unavailable" }
-        check(player.containerMenu === player.inventoryMenu) { "Close container first" }
+        check(creativeInventoryReady(player.containerMenu, player.inventoryMenu)) { "Close container and clear carried stack first" }
         val inventory = player.inventory
         val original = (0 until 36).map { inventory.getItem(it).copy() }
         check(player.inventoryMenu.carried.isEmpty) { "Clear carried stack first" }
@@ -175,7 +180,7 @@ object ClientItemStorage {
         incoming.forEach { require(it.isItemEnabled(requireNotNull(client.level).enabledFeatures())) { "Item disabled in this world" } }
         val planned = planKit(original, incoming) { inventory.getMaxStackSize(it) }
         planned.forEach { if (!it.isEmpty) ItemStack.validateStrict(it).getOrThrow { message -> IllegalArgumentException(message) } }
-        check(client.player === player && player.containerMenu === player.inventoryMenu) { "Inventory changed" }
+        check(client.player === player && creativeInventoryReady(player.containerMenu, player.inventoryMenu)) { "Inventory changed" }
         planned.forEachIndexed { slot, stack ->
             if (!ItemStack.matches(stack, original[slot])) {
                 inventory.setItem(slot, stack.copy())
@@ -192,7 +197,7 @@ object ClientItemStorage {
         val level = requireNotNull(client.level)
         check(mode.playerMode == GameType.CREATIVE && player.abilities.instabuild) { "Creative mode required" }
         check(client.connection?.connection?.isConnected == true) { "Connection unavailable" }
-        check(player.containerMenu === player.inventoryMenu && player.inventoryMenu.carried.isEmpty) { "Close container and clear carried stack first" }
+        check(creativeInventoryReady(player.containerMenu, player.inventoryMenu)) { "Close container and clear carried stack first" }
         val stack = decode(raw)
         val target = player.inventoryMenu.getSlot(kitMenuSlot(slot))
         require(target.mayPlace(stack) && stack.count <= target.getMaxStackSize(stack) && stack.isItemEnabled(level.enabledFeatures())) { "Item cannot occupy inventory slot" }
@@ -316,7 +321,10 @@ object ClientItemStorage {
                 }
                 val entry = entries.get(key)
                 require(entry is CompoundTag) { "Invalid $section entry" }
-                if (section == "Archive") validateStack(entry) else {
+                if (section == "Pages") {
+                    // Pages also hold opaque recovery/import data; decode only when obtaining items.
+                    TemplateCollections.items(entry)
+                } else if (section == "Archive") validateStack(entry) else {
                     require(entry.get("Items") is ListTag) { "$section Items must be a list" }
                     items(entry).values.forEach(::validateStack)
                 }

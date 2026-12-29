@@ -4,6 +4,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.OptionInstance
+
 import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 import java.nio.file.Files
@@ -12,6 +13,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Properties
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 internal fun parseExtendedFov(text: String): Int = requireNotNull(text.toIntOrNull()) {
     "FOV must be an integer between -2147483648 and 2147483647"
@@ -42,6 +44,35 @@ internal class ExtendedOptionsStore(private val path: Path) {
         }
     }
 
+    // Only one option can be previewed. Background resets must use the saved pair, never this overlay.
+    @Volatile private var preview: Number? = null
+    val effectiveGamma get() = preview as? Double ?: gamma
+    val effectiveFov get() = preview as? Int ?: fov
+
+    fun previewGamma(current: Double, direction: Int) {
+        check(!SafeMode.active) { "Extended options are disabled in safe mode" }
+        require(current.isFinite() && (direction == -1 || direction == 1))
+        preview = (current * 100 + direction * 5).roundToInt().coerceIn(0, 100) / 100.0
+    }
+
+    fun previewFov(current: Int, direction: Int) {
+        check(!SafeMode.active) { "Extended options are disabled in safe mode" }
+        require(direction == -1 || direction == 1)
+        preview = (current.toLong() + direction * 5).coerceIn(30L, 110L).toInt()
+    }
+
+    fun cancelPreview() { preview = null }
+
+    @Synchronized
+    fun confirmPreview() {
+        try {
+            check(!SafeMode.active) { "Extended options are disabled in safe mode" }
+            if (preview != null) save(effectiveGamma, effectiveFov)
+        } finally {
+            cancelPreview()
+        }
+    }
+
     @Synchronized
     fun save(gamma: Double?, fov: Int?) {
         gamma?.let { parseExtendedGamma(it.toString()) }
@@ -64,7 +95,8 @@ internal class ExtendedOptionsStore(private val path: Path) {
 }
 
 object ExtendedOptions {
-    @Volatile private var store: ExtendedOptionsStore? = null
+    @Volatile internal var store: ExtendedOptionsStore? = null
+        private set
     @Volatile private var loadFailure: Exception? = null
     @Volatile private var initialized = false
     private val vanillaRead = ThreadLocal.withInitial { false }
@@ -103,50 +135,45 @@ object ExtendedOptions {
     }
 
     fun setGamma(text: String) {
+        check(!SafeMode.active) { "Extended options are disabled in safe mode" }
         val value = parseExtendedGamma(text)
         val settings = settings()
         try { synchronized(settings) { settings.save(value, settings.fov) } } catch (failure: Exception) {
             error("Cannot save gamma: ${failure.message}. Previous value preserved.")
         }
-        warnIfReadbackInactive()
     }
 
     fun setFov(text: String) {
+        check(!SafeMode.active) { "Extended options are disabled in safe mode" }
         val value = parseExtendedFov(text)
         val settings = settings()
         try { synchronized(settings) { settings.save(settings.gamma, value) } } catch (failure: Exception) {
             error("Cannot save FOV: ${failure.message}. Previous value preserved.")
         }
-        warnIfReadbackInactive()
     }
 
-    private var readbackWarned = false
-    private fun warnIfReadbackInactive() {
-        if (!readbackWarned && !dev.spotlight.mixin.VanillaOptionReadsMixin.applied) {
-            readbackWarned = true
-            LoggerFactory.getLogger("spotlight").warn(
-                "VanillaOptionReadsMixin did not apply (Options$3 target shifted); extended gamma/FOV may be written into options.txt")
-        }
-    }
 
     @JvmStatic
-    fun gammaActive(): Boolean = store?.gamma != null
+    fun gammaActive(): Boolean = !SafeMode.active && store?.effectiveGamma != null
 
     @JvmStatic
     fun value(option: OptionInstance<*>): Any? {
-        if (vanillaRead.get()) return null
+        if (SafeMode.active || vanillaRead.get()) return null
         val settings = store ?: return null
-        if (settings.gamma == null && settings.fov == null) return null
+        val gamma = settings.effectiveGamma
+        val fov = settings.effectiveFov
+        if (gamma == null && fov == null) return null
         val options = Minecraft.getInstance()?.options ?: return null
         return when {
-            option === options.gamma() -> settings.gamma
-            option === options.fov() -> settings.fov
+            option === options.gamma() -> gamma
+            option === options.fov() -> fov
             else -> null
         }
     }
 
     @JvmStatic
     fun clear(option: OptionInstance<*>) {
+        if (SafeMode.active) return
         val settings = store ?: return
         val options = Minecraft.getInstance()?.options ?: return
         val isGamma = option === options.gamma()

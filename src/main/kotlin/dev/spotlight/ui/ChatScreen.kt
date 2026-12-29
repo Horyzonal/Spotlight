@@ -18,9 +18,7 @@ import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.components.PlayerFaceExtractor
 import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.world.entity.player.PlayerSkin
 import net.minecraft.client.input.CharacterEvent
-
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.util.FormattedCharSequence
@@ -78,7 +76,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     private var supportTicks = 0
     private val tabButtons = mutableListOf<Button>()
     private val emojiCells = mutableListOf<Button>()
-    private val avatars = mutableMapOf<UUID, java.util.function.Supplier<PlayerSkin>>()
+    private val avatars = mutableMapOf<UUID, java.util.function.Supplier<net.minecraft.world.entity.player.PlayerSkin>>()
     private var emojiOpen = false
     private var emojiQuery = ""
     private var emojiSelected = 0
@@ -114,7 +112,9 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         addRenderableWidget(catalogButton("Public", left + 10, top + 12, sidebarWidth - 20, 32) { select(null) })
         addRenderableWidget(catalogButton("+ Create chat", left + 10, top + 52, sidebarWidth - 20) { createChat() })
         addRenderableWidget(catalogButton("×", left + panelWidth - 34, top + 12, 24) { onClose() })
-        encryptButton = addRenderableWidget(catalogButton("Encrypted", left + panelWidth - 160, top + 14, 118) {
+        val encryptWidth = minOf(118, (contentWidth - 52).coerceAtLeast(1))
+        val encryptX = maxOf(contentLeft + 12, left + panelWidth - 42 - encryptWidth)
+        encryptButton = addRenderableWidget(catalogButton("Encrypted", encryptX, top + 14, encryptWidth) {
             val player = selected ?: return@catalogButton
             ChatHistory.cycleEncryption(player)
             updateEncryptionButton()
@@ -556,7 +556,7 @@ private class CreateChatScreen(
         rows.forEach(::removeWidget)
         rows.clear()
         val matches = matches()
-        page = page.coerceIn(0, ((matches.size - 1) / count).coerceAtLeast(0))
+        page = clampedPage(page, matches.size, count)
         matches.drop(page * count).take(count).forEachIndexed { index, player ->
             val self = player.equals(minecraft.player?.name?.string, ignoreCase = true)
             rows += addRenderableWidget(catalogButton(if (self) "• $player · YOU" else player,

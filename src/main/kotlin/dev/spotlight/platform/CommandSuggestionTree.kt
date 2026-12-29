@@ -20,6 +20,28 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 
+internal fun commandArgument(type: ArgumentType<*>): Any = type
+
+internal fun net.minecraft.client.multiplayer.ClientPacketListener.commandDispatcher(): CommandDispatcher<net.minecraft.client.multiplayer.ClientSuggestionProvider> = commands
+
+internal fun <S> commandExecutionText(dispatcher: CommandDispatcher<S>, source: S, text: String): String =
+    commandExecutionText(text) { normalized ->
+        val parsed = dispatcher.parse(StringReader(normalized).also { it.cursor = 1 }, source)
+        var context: com.mojang.brigadier.context.CommandContextBuilder<S>? = parsed.context
+        var greedyStart: Int? = null
+        while (context != null) {
+            for (node in context.nodes) {
+                val argument = (node.node as? ArgumentCommandNode<S, *>)?.type?.let(::commandArgument)
+                if (argument is MessageArgument ||
+                    (argument is StringArgumentType && argument.type == StringArgumentType.StringType.GREEDY_PHRASE)) {
+                    greedyStart = minOf(greedyStart ?: Int.MAX_VALUE, node.range.start)
+                }
+            }
+            context = context.child
+        }
+        greedyStart
+    }
+
 internal fun <S> commandSuggestionChildren(
     dispatcher: CommandDispatcher<S>, source: S, text: String, start: Int
 ): List<CommandNode<S>> {
@@ -87,7 +109,7 @@ internal fun <S> completeCommandOnSpace(
     val end = cursor - 1
     val queryText = text.substring(0, end)
     val start = commandTokenStart(queryText)
-    if (start <= 1) return null 
+    if (start <= 1) return null
     val query = queryText.substring(start)
     if (!plainCommandToken(query)) return null
     val children = commandSuggestionChildren(dispatcher, source, queryText, start)
