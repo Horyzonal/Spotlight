@@ -14,4 +14,7 @@ internal fun registerCommand(
     unavailable: () -> String? = { null },
     access: CommandAccess = CommandAccess(),
     action: (CommandContext) -> Unit,
-) = Spotlight.register(SpotlightCommand("spotlight:$id", title, description, input, unavailable, access, action))
+) {
+    if (dev.spotlight.platform.FeatureCapabilities.supportsCommand("spotlight:$id"))
+        Spotlight.register(SpotlightCommand("spotlight:$id", title, description, input, unavailable, access, action))
+}

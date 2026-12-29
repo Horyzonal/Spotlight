@@ -2,6 +2,9 @@ package dev.spotlight.ui
 
 object MenuLayoutCheck {
     @JvmStatic fun main(args: Array<String>) {
+        for (size in 0..25) for (pageSize in 1..10) for (page in -1..30) {
+            check(clampedPage(page, size, pageSize) == page.coerceIn(0, ((size - 1) / pageSize).coerceAtLeast(0)))
+        }
         check(menuRows(emptyList()).isEmpty())
         check(menuOffset(emptyList(), 0, 0, 1) == 0)
         check(menuRows(listOf("", "")).map { it.actionIndex } == listOf(0, 1))

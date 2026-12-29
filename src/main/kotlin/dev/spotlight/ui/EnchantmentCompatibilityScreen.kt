@@ -68,7 +68,8 @@ internal data class EnchantmentCardLayout(val width: Int) {
     fun y(index: Int) = index / columns * 78
 }
 
-class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalogText("Enchantment compatibility")) {
+class EnchantmentCompatibilityScreen @JvmOverloads constructor(private val parent: Screen, private val target: ItemStack? = null) :
+    Screen(catalogText("Enchantment compatibility")) {
     private var held = ItemStack.EMPTY
     private var holders = emptyList<Holder.Reference<Enchantment>>()
     private var cards = emptyList<EnchantmentCard>()
@@ -97,7 +98,7 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
 
     private fun refresh(force: Boolean = false) {
         val access = minecraft!!.connection?.registryAccess()
-        val stack = minecraft!!.player?.mainHandItem ?: ItemStack.EMPTY
+        val stack = target ?: minecraft!!.player?.mainHandItem ?: ItemStack.EMPTY
         if (!force && access === registryAccess && ItemStack.matches(held, stack)) return
         registryAccess = access
         held = stack.copy()
@@ -130,8 +131,7 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
         return super.keyPressed(event.key(), event.scancode(), event.modifiers())
     }
 
-    override fun renderBackground(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
-        super.renderBackground(g, mouseX, mouseY, delta)
+    override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         g.fill(0, 0, width, height, color(ThemeColor.SCREEN_BACKGROUND))
         menuBegin(g)
         val left = search.x
@@ -144,13 +144,9 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
         }
         g.themeText(font, catalogClip(font, if (held.isEmpty) "Hold an item" else held.hoverName.string,
             (available - 32).coerceAtLeast(0)), left + 28, 28, color(ThemeColor.TEXT))
-        g.themeText(font, catalogClip(font, "Held-item rules · read only", (available - 32).coerceAtLeast(0)), left + 28, 40, color(ThemeColor.TEXT_MUTED))
-    }
-
-    override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
+        val rules = if (target == null) "Held-item rules" else "Selected item · default components"
+        g.themeText(font, catalogClip(font, "$rules · read only", (available - 32).coerceAtLeast(0)), left + 28, 40, color(ThemeColor.TEXT_MUTED))
         super.render(g, mouseX, mouseY, delta)
-        val left = search.x
-        val available = search.width
         if (failure != null || grid.children().isEmpty()) {
             g.themeText(font, catalogClip(font, failure ?: if (cards.isEmpty()) "No loaded enchantments" else "No matching enchantments", available),
                 left, 86, color(if (failure != null) ThemeColor.ERROR else ThemeColor.TEXT_MUTED))
@@ -192,7 +188,7 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
             else if (top + 74 > scrollAmount() + height) setScrollAmount((top + 74 - height).toDouble())
         }
         override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
-        val event = KeyEvent(keyCode, scanCode, modifiers)
+            val event = KeyEvent(keyCode, scanCode, modifiers)
             val offset = when (event.key()) {
                 GLFW.GLFW_KEY_LEFT -> -1
                 GLFW.GLFW_KEY_RIGHT -> 1
@@ -231,7 +227,7 @@ class EnchantmentCompatibilityScreen(private val parent: Screen) : Screen(catalo
             init { setTooltip(Tooltip.create(message)) }
             override fun onClick(mouseX: Double, mouseY: Double) { selected = card.holder }
             override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
-        val event = KeyEvent(keyCode, scanCode, modifiers)
+                val event = KeyEvent(keyCode, scanCode, modifiers)
                 if (event.key() != GLFW.GLFW_KEY_ENTER && event.key() != GLFW.GLFW_KEY_SPACE) return false
                 selected = card.holder
                 return true

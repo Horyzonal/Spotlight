@@ -531,3 +531,42 @@ tasks.check {
         "serverPluginsCheck", "customCommandsCheck",
     )
 }
+
+// Section 8 compatibility checks
+listOf("animationTimingCheck" to "dev.spotlight.ui.AnimationTimingCheck", "renderingCompatibilityCheck" to "dev.spotlight.ui.RenderingCompatibilityCheck", "screenSmokeCheck" to "dev.spotlight.ui.ScreenSmokeCheck").forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
+mapOf(
+    "inventoryIndexCheck" to "dev.spotlight.core.InventoryIndexCheck",
+    "inventoryIndexFilesCheck" to "dev.spotlight.platform.InventoryIndexFilesCheck",
+    "inventorySearchIndexCheck" to "dev.spotlight.platform.InventorySearchIndexCheck",
+    "inventorySearchScreenCheck" to "dev.spotlight.ui.InventorySearchScreenCheck",
+    "clientChestLibraryCheck" to "dev.spotlight.platform.ClientChestLibraryCheck",
+    "miningEstimateCheck" to "dev.spotlight.core.MiningEstimateCheck",
+    "regionMaterialsCheck" to "dev.spotlight.core.RegionMaterialsCheck",
+    "blockPaletteMathCheck" to "dev.spotlight.core.BlockPaletteMathCheck",
+    "blockPaletteCheck" to "dev.spotlight.platform.BlockPaletteCheck",
+    "blockDropsCheck" to "dev.spotlight.platform.BlockDropsCheck",
+    "localNotesCheck" to "dev.spotlight.core.LocalNotesCheck",
+    "noteMarkdownCheck" to "dev.spotlight.core.NoteMarkdownCheck",
+    "utilityCalculatorsCheck" to "dev.spotlight.core.UtilityCalculatorsCheckKt",
+    "developerToolsCheck" to "dev.spotlight.platform.DeveloperToolsCheck",
+    "diagnosticToolsCheck" to "dev.spotlight.platform.DiagnosticToolsCheck",
+).forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}

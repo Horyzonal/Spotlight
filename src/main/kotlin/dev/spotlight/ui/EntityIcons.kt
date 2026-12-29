@@ -21,8 +21,11 @@ internal object EntityIcons {
         return dummies.getOrPut(typeId) {
             runCatching {
                 val id = ResourceLocation.tryParse(typeId) ?: return@runCatching null
-                BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null)
-                    ?.create(level, EntitySpawnReason.COMMAND) as? LivingEntity
+                val preview = BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null)
+                    ?.create(level, EntitySpawnReason.COMMAND) as? LivingEntity ?: return@runCatching null
+                // Previews never join the level, but the item renderer requires a nonzero entity ID.
+                preview.setId(-1 - dummies.size)
+                preview
             }.getOrNull()
         }
     }

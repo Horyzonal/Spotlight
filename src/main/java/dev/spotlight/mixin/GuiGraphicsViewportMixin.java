@@ -1,0 +1,49 @@
+package dev.spotlight.mixin;
+
+import net.minecraft.client.gui.GuiGraphics;
+import dev.spotlight.GuiGraphicsAccessor;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Mutable;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+@Mixin(GuiGraphics.class)
+abstract class GuiGraphicsViewportMixin implements GuiGraphicsAccessor {
+    @Unique private float spotlight$scale;
+    @Unique private int spotlight$width;
+    @Unique private int spotlight$height;
+
+    @Override public void spotlight$viewport(float scale, int width, int height) {
+        spotlight$scale = scale;
+        spotlight$width = width;
+        spotlight$height = height;
+    }
+
+    @Inject(method = "guiWidth", at = @At("HEAD"), cancellable = true)
+    private void spotlight$guiWidth(CallbackInfoReturnable<Integer> result) {
+        if (spotlight$scale > 0) result.setReturnValue(spotlight$width);
+    }
+
+    @Inject(method = "guiHeight", at = @At("HEAD"), cancellable = true)
+    private void spotlight$guiHeight(CallbackInfoReturnable<Integer> result) {
+        if (spotlight$scale > 0) result.setReturnValue(spotlight$height);
+    }
+
+    @Inject(method = "containsPointInScissor", at = @At("HEAD"), cancellable = true)
+    private void spotlight$scissor(int x, int y, CallbackInfoReturnable<Boolean> result) {
+        if (spotlight$scale > 0) {
+            float scale = spotlight$scale;
+            spotlight$scale = 0;
+            try {
+                result.setReturnValue(((GuiGraphics) (Object) this).containsPointInScissor(
+                    Math.round(x * scale), Math.round(y * scale)));
+            } finally {
+                spotlight$scale = scale;
+            }
+        }
+    }
+}

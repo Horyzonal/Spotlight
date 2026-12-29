@@ -8,6 +8,32 @@ import net.minecraft.network.chat.Component
 class SpotlightEditBox(font: Font, x: Int, y: Int, width: Int, height: Int, label: Component) :
     EditBox(font, x, y, width.coerceAtLeast(1), height.coerceAtLeast(1), label) {
     private var extractingText = false
+    private var deleting = false
+    private var pendingChange: String? = null
+    private var changeListener: java.util.function.Consumer<String>? = null
+
+    override fun setResponder(responder: java.util.function.Consumer<String>) {
+        changeListener = responder
+        super.setResponder { text ->
+            if (deleting) pendingChange = text else changeListener?.accept(text)
+        }
+    }
+
+    override fun deleteCharsToPos(position: Int) {
+        // 26.4 calls the responder before fixing highlightPos, which the responder might read or replace
+        deleting = true
+        try {
+            super.deleteCharsToPos(position)
+        } catch (failure: Exception) {
+            pendingChange = null
+            throw failure
+        } finally {
+            deleting = false
+        }
+        val changed = pendingChange
+        pendingChange = null
+        if (changed != null) changeListener?.accept(changed)
+    }
 
     init {
         setFormatter { text, _ -> catalogText(text).visualOrderText }

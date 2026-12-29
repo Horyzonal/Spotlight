@@ -119,13 +119,25 @@ object RegionSelection {
     }
 
     private fun message(text: String) {
-        Minecraft.getInstance().player?.displayClientMessage(Component.literal(text), true)
+        Minecraft.getInstance().gui.setOverlayMessage(Component.literal(text), false)
+    }
+
+    private fun materialHint(state: RegionSelectionState): String {
+        val (a, b) = state.bounds() ?: return ""
+        val block = state.blockId?.let { ResourceLocation.tryParse(it) }?.let { BuiltInRegistries.BLOCK.getValue(it) }
+        val stack = block?.asItem()?.let { net.minecraft.world.item.ItemStack(it) }
+        val maxStack = stack?.takeUnless { it.isEmpty }?.maxStackSize ?: 64
+        val count = dev.spotlight.core.regionMaterialCount(b.x.toLong() - a.x + 1, b.y.toLong() - a.y + 1,
+            b.z.toLong() - a.z + 1, maxStack, state.mode in setOf("hollow", "outline"))
+        return if (state.blockId == null) " | ${count.blocks} clone blocks; equivalent ${count.stacks} stacks + ${count.remainder}, ${count.shulkers} boxes at 64/stack (not consumed)"
+            else " | ${count.blocks} placed; ${count.stacks} stacks + ${count.remainder}; ${count.shulkers} shulkers (capacity estimate, fill consumes none)" +
+                if (state.mode == "keep" || state.replaceBlockId != null) " · upper bound; filter/air dependent" else ""
     }
 
     private fun hint() {
         val state = session?.state ?: return
         fun RegionPoint?.label() = this?.coordinates() ?: "unset"
-        val volume = runCatching { state.volume() }.getOrNull()?.let { " | $it blocks" }.orEmpty()
+        val volume = runCatching { materialHint(state) }.getOrDefault(" | region exceeds count range")
         val clone = state.blockId == null
         message("${if (clone) "Clone" else "Fill"}: LMB ${if (clone && state.second != null) "destination" else "first"}, RMB second | " +
             "1: ${state.first.label()} | 2: ${state.second.label()}" +

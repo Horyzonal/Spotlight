@@ -7,9 +7,9 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Locale
 import java.util.Properties
 
-data class Entry(val id: String, val title: String, val detail: String = "", val itemId: String? = null) {
+data class Entry(val id: String, val title: String, val detail: String = "", val itemId: String? = null, val searchMetadata: List<String> = emptyList()) {
     internal val searchFields by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        listOf(title, id, itemId.orEmpty(), detail).filter { it.isNotBlank() }
+        (listOf(title, id, itemId.orEmpty(), detail) + searchMetadata).filter { it.isNotBlank() }
             .map { SearchField(it.lowercase(Locale.ROOT).trim()) }
     }
 }

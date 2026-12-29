@@ -3,12 +3,13 @@ package dev.spotlight.ui
 import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
-import net.minecraft.client.gui.screens.inventory.InventoryScreen
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen
+import net.minecraft.world.level.GameType
 
 object InventoryStorageButtons {
-
+    /** Attach after Creative inventory initialization; never add survival inventory controls. */
     fun attach(screen: Screen) {
-        if (screen !is InventoryScreen) return
+        if (screen !is CreativeModeInventoryScreen || Minecraft.getInstance().gameMode?.playerMode != GameType.CREATIVE) return
         val buttons = Screens.getButtons(screen)
         val labels = listOf("Client chest", "Saved kits", "Item archive")
         if (buttons.any { it.message.string == labels.first() }) return
