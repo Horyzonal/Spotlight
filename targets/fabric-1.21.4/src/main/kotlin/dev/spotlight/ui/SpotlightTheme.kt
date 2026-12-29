@@ -1,0 +1,121 @@
+package dev.spotlight.ui
+
+import dev.spotlight.core.Theme
+import dev.spotlight.core.ThemeConfig
+import dev.spotlight.core.ThemeEntry
+import dev.spotlight.core.ThemeLibrary
+import dev.spotlight.core.ThemeReport
+import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.resources.ResourceLocation
+import net.minecraft.client.gui.Font
+import net.minecraft.client.gui.GuiGraphics
+import net.minecraft.network.chat.Component
+import net.minecraft.util.FormattedCharSequence
+import org.slf4j.LoggerFactory
+
+
+internal fun ThemeLibrary.orderedThemes(currentLast: Boolean = false) = list().sortedBy {
+    when {
+        it.id == "default" -> 0
+        it.id == "current" -> if (currentLast) 4 else 1
+        it.builtin -> 2
+        else -> 3
+    }
+}
+
+object SpotlightTheme {
+    private val logger = LoggerFactory.getLogger("spotlight-theme")
+    @Volatile internal var config: ThemeConfig = Theme.defaults
+        private set
+    private var original: ThemeConfig? = null
+    @Volatile private var fontId: ResourceLocation? = null
+    @Volatile private var shadow: Boolean = Theme.defaults.textShadow()
+
+    private val themeLibrary by lazy { ThemeLibrary(FabricLoader.getInstance().configDir) }
+
+    fun library(): ThemeLibrary = themeLibrary
+
+    private fun display(theme: ThemeConfig) {
+        config = theme
+        shadow = theme.textShadow()
+        fontId = theme.font?.let(ResourceLocation::tryParse)
+    }
+
+    @Synchronized
+    internal fun preview(entry: ThemeEntry) {
+        if (original == null) original = config
+        display(entry.config)
+    }
+
+    @Synchronized
+    internal fun cancelPreview() {
+        original?.let(::display)
+        original = null
+    }
+
+    fun apply(id: String): ThemeReport = apply(id, library())
+
+    @Synchronized
+    internal fun apply(id: String, library: ThemeLibrary): ThemeReport {
+        val report = library.apply(id)
+        if (report.warnings.isNotEmpty()) {
+            cancelPreview()
+            return report.copy(config = config)
+        }
+        original = null
+        display(report.config)
+        return report
+    }
+
+    fun isDefault(): Boolean = dev.spotlight.platform.SafeMode.active || config == Theme.defaults
+
+    @Volatile private var entranceAlpha = 1f
+
+    internal fun setEntranceAlpha(alpha: Float) { entranceAlpha = alpha }
+
+    fun color(defaultArgb: Long): Int {
+        val argb = if (dev.spotlight.platform.SafeMode.active) defaultArgb.toInt() else config.color(defaultArgb)
+        val a = entranceAlpha
+        return if (a >= 1f) argb else Anim.lerpColor(argb and 0x00FFFFFF, argb, a)
+    }
+
+    fun textShadow(): Boolean = if (dev.spotlight.platform.SafeMode.active) Theme.defaults.textShadow() else shadow
+
+    fun metric(name: String, default: Int, min: Int = 1, max: Int = 4096): Int =
+        if (dev.spotlight.platform.SafeMode.active) default.coerceIn(min, max) else config.metric(name, default, min, max)
+
+
+    fun font(): ResourceLocation? = if (dev.spotlight.platform.SafeMode.active) null else fontId
+
+    fun open(): ThemeReport = reload()
+
+    @Synchronized
+    fun reload(): ThemeReport {
+        if (dev.spotlight.platform.SafeMode.active) return ThemeReport(Theme.defaults)
+        // SpotlightScreen.init also runs when a preview changes layout.
+        if (original != null) return ThemeReport(config)
+        val report = try {
+            Theme.load(FabricLoader.getInstance().configDir.resolve("spotlight-theme.properties"))
+        } catch (failure: Exception) {
+            ThemeReport(Theme.defaults, listOf("Cannot resolve theme config: ${failure.message ?: failure.javaClass.simpleName}"))
+        }
+        display(report.config)
+        report.warnings.forEach { logger.warn("Spotlight theme: {}", it) }
+        return report
+    }
+}
+
+internal fun GuiGraphics.themeText(font: Font, text: String, x: Int, y: Int, color: Int) =
+    drawString(font, text, x, y, color, SpotlightTheme.textShadow())
+
+internal fun GuiGraphics.themeText(font: Font, text: Component, x: Int, y: Int, color: Int) =
+    drawString(font, text, x, y, color, SpotlightTheme.textShadow())
+
+internal fun GuiGraphics.themeText(font: Font, text: FormattedCharSequence, x: Int, y: Int, color: Int) =
+    drawString(font, text, x, y, color, SpotlightTheme.textShadow())
+
+internal fun GuiGraphics.themeCenteredText(font: Font, text: Component, x: Int, y: Int, color: Int) =
+    themeText(font, text, x - font.width(text) / 2, y, color)
+
+internal fun GuiGraphics.themeCenteredText(font: Font, text: FormattedCharSequence, x: Int, y: Int, color: Int) =
+    themeText(font, text, x - font.width(text) / 2, y, color)

@@ -1,0 +1,82 @@
+package dev.spotlight.platform
+
+import com.mojang.blaze3d.platform.InputConstants
+import dev.spotlight.ui.SpotlightScreen
+import net.fabricmc.api.ClientModInitializer
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper
+import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.client.KeyMapping
+
+
+class SpotlightClient : ClientModInitializer {
+    companion object {
+        internal var openKeyMapping: KeyMapping? = null
+        @JvmStatic
+        fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun matchesOpenKey(event: dev.spotlight.ui.KeyEvent): Boolean = openKeyMapping?.matches(event.key(), event.scancode()) == true
+    }
+    override fun onInitializeClient() {
+
+        net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register { graphics, _ ->
+            val client = net.minecraft.client.Minecraft.getInstance()
+            if (client.screen == null)
+                dev.spotlight.ui.ToastManager.render(graphics, client.font, client.window.guiScaledWidth, client.window.guiScaledHeight)
+        }
+        net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
+            dev.spotlight.ui.InventoryStorageButtons.attach(screen)
+            net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterRender(screen).register { s, graphics, _, _, _ ->
+                dev.spotlight.ui.ToastManager.render(graphics, net.minecraft.client.Minecraft.getInstance().font, s.width, s.height)
+            }
+            net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.allowKeyPress(screen).register { s, key, scancode, modifiers ->
+                val client = net.minecraft.client.Minecraft.getInstance()
+                if (client.player == null && s !is SpotlightScreen &&
+                    s.focused !is net.minecraft.client.gui.components.EditBox &&
+                    openKeyMapping?.matches(key, scancode) == true) {
+                    Spotlight.open(openedByKey = true)
+                    false
+                } else {
+                    CommandHotkeys.onScreenKeyPress(dev.spotlight.ui.KeyEvent(key, scancode, modifiers))
+                }
+            }
+        }
+
+        val key = KeyBindingHelper.registerKeyBinding(KeyMapping(
+            "key.spotlight.open", InputConstants.Type.KEYSYM, InputConstants.KEY_GRAVE,
+            "key.category.spotlight.controls",
+        ))
+        openKeyMapping = key
+        ClientTickEvents.END_CLIENT_TICK.register { client ->
+            LocationActions.tick()
+            FindTargets.tick()
+            BackgroundTasks.tick()
+            RegionSelection.tick()
+            CommandHotkeys.tick()
+            ClientItemStorage.tick()
+            InventorySearchIndex.tick()
+            CustomCommands.tick()
+            LocalUtilities.tick()
+
+            while (key.consumeClick()) {
+                if (client.screen !is SpotlightScreen) Spotlight.open(openedByKey = true)
+            }
+        }
+
+        val log = org.slf4j.LoggerFactory.getLogger("spotlight")
+        listOf<Pair<String, () -> Unit>>(
+            "ExtendedOptions" to { ExtendedOptions.initialize() },
+            "BlockHitActions" to { BlockHitActions.initialize() },
+            "ChatHistory" to { ChatHistory.initialize() },
+            "InventorySearchIndex" to { InventorySearchIndex.initialize() },
+            "BuiltInCommands" to { registerBuiltIns() },
+            "SpotlightSettings" to { Spotlight.initializeSpotlightSettings() },
+            "Settings" to { Spotlight.settings() },
+            "Locations" to { Spotlight.locations() },
+            "FindTargets" to { FindTargets.initialize() },
+            "RegionSelection" to { RegionSelection.initialize() },
+            "Extensions" to { FabricLoader.getInstance().getEntrypoints("spotlight", SpotlightExtension::class.java).forEach { it.registerCommands() } },
+        ).forEach { (name, init) ->
+            runCatching(init).onFailure { log.error("Spotlight init step {} failed; remaining steps continue", name, it) }
+        }
+    }
+}

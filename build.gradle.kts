@@ -542,3 +542,6 @@ listOf("animationTimingCheck" to "dev.spotlight.ui.AnimationTimingCheck", "rende
     }
     tasks.check { dependsOn(taskName) }
 }
+
+// Identical loader-independent code is compiled from one source tree.
+kotlin.sourceSets.named("main") { kotlin.srcDir("core/src/main/kotlin") }

@@ -1,0 +1,65 @@
+# Spotlight
+
+The minecraft equivilant of MacOS' spotlight, Windows' Powertools, Raycast, Alfred and Vicinae.
+
+With a shit ton of unrelated things.
+
+## How use
+The default hotkey is `` ` ``. Type in your command to use.
+
+Though most features can be used by the keyboard, there are a few commands for the mouse.
+
+## Features
+- Replaces chat for minecraft /commands (Improvements to the original)
+- Text editor (With gradients)
+- Banner editor (GUI)
+- Crafting recipes (kinda pointless)
+- Alternative method of /fill and /clone
+- Locations, like waypoints (syncs with map mods)
+- UUID grabber
+- Alias commands like gmc, gms
+- Quickly displaying F3 informations
+- Music player
+- Games (like uh snake and the dino from chrome)
+
+## FAQ
+Q: It's ugli, how fix.
+
+A: Change themes
+
+
+Q: What's the purpose of this, I can just use other mods and the chat for commands?
+
+A: idk
+
+
+## Build and install
+
+Requires Minecraft Java **1.21.4**, **Java 21**, Fabric Loader, Fabric API and Fabric Language Kotlin. Exact dependency versions are pinned in `gradle.properties`.
+
+```sh
+scripts/dev build
+```
+
+Production artifact: `build/libs/spotlight-mc1.21.4-1.3.0.jar`.
+
+
+```sh
+scripts/dev build check --offline
+scripts/dev remoteHeadsCheck --offline -PliveHeads
+```
+
+## Attributions
+
+[![Minecraft Heads](docs/images/minecraft-heads.webp)](https://minecraft-heads.com/)
+
+When I don't have inspiration, I just steal from other mods.
+
+thank you
+- [ClientCommands](https://github.com/Earthcomputer/clientcommands)
+- [FZMM](https://github.com/Zailer43/FZMM-Mod)
+- [Mod Menu](https://modrinth.com/mod/modmenu)
+- [Hey Wiki](https://modrinth.com/mod/hey-wiki)
+- [NBT Editor](https://modrinth.com/mod/nbt-editor)
+
+For ideas, concepts and inspiration.

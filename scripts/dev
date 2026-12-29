@@ -1,36 +1,200 @@
-#!/bin/sh
-set -eu
-if [ ! -f settings.gradle ]; then
-    echo 'Run scripts/dev from spotlight root.' >&2
-    exit 1
-fi
-if [ -z "${JAVA_HOME:-}" ]; then
-    for home in .jdk/Contents/Home .jdk "$HOME/Library/Application Support/PrismLauncher/java/java-runtime-epsilon/jre.bundle/Contents/Home"; do
-        if [ -x "$home/bin/javac" ]; then
-            JAVA_HOME="$home"
-            break
-        fi
-    done
-fi
-: "${JAVA_HOME:?Set JAVA_HOME to JDK 25 or newer; /usr/bin/java has no default runtime.}"
-export JAVA_HOME
-PATH="$JAVA_HOME/bin:$PATH"
-export PATH
-GRADLE_USER_HOME="${GRADLE_USER_HOME:-$PWD/.gradle-user-home}"
-export GRADLE_USER_HOME
-mkdir -p "$GRADLE_USER_HOME/tmp"
-JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -Djava.io.tmpdir=$GRADLE_USER_HOME/tmp"
-export JAVA_TOOL_OPTIONS
-if [ "$#" -eq 0 ]; then
-    set -- runClient -PclientDebug
-fi
-visual_ping=false
-for arg do
-    case "$arg" in -PvisualPing=*) visual_ping=true ;; esac
-done
-if [ "$visual_ping" = true ]; then
-    case " $* " in
-        *" runClient "*) set -- --parallel "$@" runClient2 ;;
-    esac
-fi
-exec ./gradlew "$@"
+#!/usr/bin/env python3
+"""Run Gradle or HotSwap for one supported target, from any directory."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import re
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def environment(target):
+    env = os.environ.copy()
+    version = target["java"]
+    home = env.get(f"JAVA{version}_HOME") or env.get("JAVA_HOME")
+    if not home:
+        candidates = [ROOT / ".jdk/Contents/Home", ROOT / ".jdk"]
+        if sys.platform == "darwin":
+            found = subprocess.run(["/usr/libexec/java_home", "-v", str(version)], capture_output=True, text=True)
+            if found.returncode == 0:
+                candidates.insert(0, Path(found.stdout.strip()))
+        home = next((str(p) for p in candidates if (p / "bin/java").is_file()), None)
+    if not home or not (Path(home) / "bin/java").is_file():
+        raise ValueError(f"Set JAVA{version}_HOME (or JAVA_HOME) to a JDK for {target['id']}")
+    env["JAVA_HOME"] = str(Path(home).resolve())
+    env["PATH"] = str(Path(home) / "bin") + os.pathsep + env.get("PATH", "")
+    cache = Path(env.get("GRADLE_USER_HOME", ROOT / ".gradle-user-home")).resolve()
+    (cache / "tmp").mkdir(parents=True, exist_ok=True)
+    env["GRADLE_USER_HOME"] = str(cache)
+    env["JAVA_TOOL_OPTIONS"] = env.get("JAVA_TOOL_OPTIONS", "") + " -Djava.io.tmpdir=" + str(cache / "tmp")
+    return env
+
+
+TOOLCHAINS = "-Porg.gradle.java.installations.fromEnv=JAVA17_HOME,JAVA21_HOME,JAVA25_HOME"
+
+
+def command(target, arguments):
+    tasks = list(arguments) or ["runClient", "-PclientDebug"]
+    if any(arg.startswith("-PvisualPing=") for arg in tasks) and "runClient" in tasks and "runClient2" not in tasks:
+        tasks += ["--parallel", "runClient2"]
+    return [str(ROOT / target["directory"] / "gradlew"), *tasks]
+
+
+def inventory(directory):
+    files = list((directory / "src/main").rglob("*.kt")) + list((ROOT / "core/src/main").rglob("*.kt"))
+    text = "\n".join(p.read_text() for p in files)
+    props = dict(line.split("=", 1) for line in (directory / "gradle.properties").read_text().splitlines() if "=" in line and not line.startswith("#"))
+    return {
+        "minecraft": props.get("minecraft_version"),
+        "java": props.get("java_version"),
+        "commands": sorted(set(re.findall(r'registerCommand\(\s*"([^"$]+)"', text))),
+        "screens": sorted(p.stem for p in files if p.name.endswith("Screen.kt")),
+        "settings": sorted(set(re.findall(r'(?:getProperty|metric)\("([^"\n]+)"', "\n".join(p.read_text() for p in files if "Settings" in p.name or "Theme" in p.name)))),
+    }
+
+
+
+def batch_build(selected, tasks, args):
+    failures = []
+    for target in selected:
+        try:
+            env = environment(target)
+        except ValueError as error:
+            parser.error(str(error))
+        directory = ROOT / target["directory"]
+        log = directory / "build/target-build.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        print(target["id"] + ": " + str(log), flush=True)
+        try:
+            with log.open("w") as output:
+                result = subprocess.run(
+                    [str(directory / "gradlew"), *(tasks), TOOLCHAINS, "--offline", "--console=plain"],
+                    cwd=directory, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=args.timeout,
+                )
+            if result.returncode:
+                failures.append(target["id"])
+        except subprocess.TimeoutExpired:
+            failures.append(target["id"] + " (timeout)")
+    if failures:
+        raise SystemExit("Failed: " + ", ".join(failures))
+    print("Passed: " + ", ".join(t["id"] for t in selected))
+
+
+
+def self_check(targets):
+    assert len(targets) == 10
+    assert len({target["id"] for target in targets}) == len(targets)
+    shared = list((ROOT / "core/src/main/kotlin").rglob("*.kt"))
+    assert shared
+    for target in targets:
+        directory = (ROOT / target["directory"]).resolve()
+        assert directory.is_relative_to(ROOT)
+        assert (directory / "gradlew").is_file(), target["id"]
+        assert "core/src/main/kotlin" in (directory / "build.gradle.kts").read_text()
+        for source in shared:
+            relative = source.relative_to(ROOT / "core")
+            assert not (directory / relative).exists(), (target["id"], relative)
+    for target in targets:
+        default = command(target, [])
+        assert default[1:] == ["runClient", "-PclientDebug"]
+        explicit = command(target, ["runClient", "--offline", "-PvisualPing=50"])
+        assert explicit[1:] == ["runClient", "--offline", "-PvisualPing=50", "--parallel", "runClient2"]
+        assert command(target, ["classes"])[1:] == ["classes"]
+        assert command(target, ["runClient", "runClient2", "-PvisualPing=50"]).count("runClient2") == 1
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([str(ROOT / "scripts/dev"), "--target", target["id"], "runClient", "--offline", "--dry-run"], cwd=directory, check=True, capture_output=True, text=True)
+            routed = json.loads(result.stdout)
+            assert Path(routed["directory"]).resolve() == (ROOT / target["directory"]).resolve()
+            assert routed["command"][1:] == ["runClient", "--offline", TOOLCHAINS]
+            if target["directory"] != ".":
+                delegated = subprocess.run([str(ROOT / target["directory"] / "scripts/dev"), "--dry-run"], cwd=directory, check=True, capture_output=True, text=True)
+                assert json.loads(delegated.stdout)["target"] == target["id"]
+    print(f"Passed: {len(targets)} targets; {len(shared)} shared core files; routing and shared source checks")
+
+
+def parity(selected):
+    baseline = inventory(ROOT)
+    results = {}
+    for target in selected:
+        item = inventory(ROOT / target["directory"])
+        for field in ("commands", "screens", "settings"):
+            item["missing_" + field] = sorted(set(baseline[field]) - set(item[field]))
+            item["extra_" + field] = sorted(set(item[field]) - set(baseline[field]))
+        results[target["id"]] = item
+    output = ROOT / "build/compatibility"
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "parity.json").write_text(json.dumps(results, indent=2) + "\n")
+    print("Source inventory only; not feature/visual parity: " + str(output / "parity.json"))
+
+
+def main():
+    targets = json.loads((ROOT / "targets/manifest.json").read_text())
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Examples: scripts/dev --target fabric-26.2; scripts/dev --all build; scripts/dev --check")
+    parser.add_argument("--target", choices=[t["id"] for t in targets], default="fabric-26.4")
+    parser.add_argument("--all", action="store_true", help="Run bounded offline Gradle tasks across all targets")
+    parser.add_argument("--targets", nargs="+", choices=[t["id"] for t in targets], help="Subset for bounded offline builds; put Gradle tasks before this option")
+    parser.add_argument("--timeout", type=int, default=900, help="Seconds per target with --all")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--hotswap", action="store_true")
+    parser.add_argument("--check", action="store_true", help="Run tool routing and source wiring checks; no client")
+    parser.add_argument("--parity", action="store_true", help="Inventory commands, screens and settings")
+    parser.add_argument("--benchmark", choices=["fuzzy", "synthetic"])
+    args, remaining = parser.parse_known_args()
+    if remaining[:1] == ["--"]:
+        remaining = remaining[1:]
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    if sum([args.list, args.check, args.parity, args.hotswap, bool(args.benchmark)]) > 1:
+        parser.error("Choose one of --list, --check, --parity, --hotswap, --benchmark")
+    if args.list:
+        for target in targets:
+            print(target["id"])
+        return
+    if args.check:
+        self_check(targets)
+        return
+    target = next(t for t in targets if t["id"] == args.target)
+    selected = [t for t in targets if not args.targets or t["id"] in args.targets]
+    if args.parity:
+        parity(selected if args.all or args.targets else [target])
+        return
+    if args.all or args.targets:
+        if args.hotswap or args.benchmark or args.dry_run:
+            parser.error("--all supports Gradle tasks or --parity")
+        if any(t in remaining for t in ("runClient", "runClient2")):
+            parser.error("Launch clients individually with --target")
+        batch_build(selected, remaining or ["build"], args)
+        return
+    directory = ROOT / target["directory"]
+    cmd = command(target, ["classes"] if args.hotswap else remaining)
+    cmd.append(TOOLCHAINS)
+    if args.dry_run:
+        print(json.dumps({"target": target["id"], "directory": str(directory), "java": target["java"], "command": cmd}))
+        return
+    try:
+        env = environment(target)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.benchmark:
+        if remaining:
+            parser.error("Benchmarks accept no Gradle arguments")
+        script = "fuzzy-benchmark.sh" if args.benchmark == "fuzzy" else "run-synthetic-benchmark.sh"
+        directory = ROOT
+        cmd = ["sh", str(ROOT / "scripts/lib" / script)]
+    elif args.hotswap:
+        if remaining:
+            parser.error("HotSwap accepts only --target")
+        subprocess.run(cmd, cwd=directory, env=env, check=True)
+        cmd = [str(Path(env["JAVA_HOME"]) / "bin/java"), "--add-modules", "jdk.jdi", str(ROOT / "scripts/lib/HotSwap.java"),
+               str(directory / "build/classes/kotlin/main"), str(directory / "build/classes/java/main")]
+    os.chdir(directory)
+    os.execvpe(cmd[0], cmd, env)
+
+
+if __name__ == "__main__":
+    main()

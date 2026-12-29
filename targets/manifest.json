@@ -1,0 +1,72 @@
+[
+  {
+    "id": "fabric-26.4",
+    "branch": "mc/26.4",
+    "directory": ".",
+    "java": 25,
+    "sourceRevision": "c1d32e739af05e7ce265ddaa66c44c62705f2589"
+  },
+  {
+    "id": "fabric-1.20.1",
+    "branch": "mc/1.20.1",
+    "directory": "targets/fabric-1.20.1",
+    "java": 25,
+    "sourceRevision": "68b1834856b4480563799bd410f24aec82451551"
+  },
+  {
+    "id": "fabric-1.21.1",
+    "branch": "mc/1.21.1",
+    "directory": "targets/fabric-1.21.1",
+    "java": 25,
+    "sourceRevision": "9683c3f01e9aa87d087ce426c4260cfa52e074b7"
+  },
+  {
+    "id": "fabric-1.21.11",
+    "branch": "mc/1.21.11",
+    "directory": "targets/fabric-1.21.11",
+    "java": 25,
+    "sourceRevision": "7242a5f2f4bd0c4690773b000d555435529d2110"
+  },
+  {
+    "id": "fabric-1.21.4",
+    "branch": "mc/1.21.4",
+    "directory": "targets/fabric-1.21.4",
+    "java": 25,
+    "sourceRevision": "a8d9671fdfad8171a059293436d15a0ee5e432d0"
+  },
+  {
+    "id": "fabric-26.1",
+    "branch": "mc/26.1",
+    "directory": "targets/fabric-26.1",
+    "java": 25,
+    "sourceRevision": "68dafb1eaed5791512cf509299285142de377f31"
+  },
+  {
+    "id": "fabric-26.2",
+    "branch": "mc/26.2",
+    "directory": "targets/fabric-26.2",
+    "java": 25,
+    "sourceRevision": "0f2828f4ee6aca06e41509777a69bf411b52e8a3"
+  },
+  {
+    "id": "fabric-26.3",
+    "branch": "mc/26.3",
+    "directory": "targets/fabric-26.3",
+    "java": 25,
+    "sourceRevision": "c029697af7df476297c99402e836046b2cd5dc89"
+  },
+  {
+    "id": "forge-1.20.1",
+    "branch": "forge/1.20.1",
+    "directory": "targets/forge-1.20.1",
+    "java": 17,
+    "sourceRevision": "ac3956887488db34cd0a46c47ae69e7094dc9056"
+  },
+  {
+    "id": "neoforge-1.21.1",
+    "branch": "neoforge/1.21.1",
+    "directory": "targets/neoforge-1.21.1",
+    "java": 25,
+    "sourceRevision": "1540ac117916f4a1d8d9b319596ab4cefc4136f0"
+  }
+]

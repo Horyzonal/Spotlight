@@ -1,0 +1,41 @@
+ClientCommands C2C encrypted-chat protocol
+Source: https://github.com/Earthcomputer/clientcommands/tree/fabric/src/main/java/net/earthcomputer/clientcommands/c2c
+Copyright (c) 2021 Earthcomputer
+License: GNU Lesser General Public License v3.0 or later
+Adapted in src/main/kotlin/dev/spotlight/platform/EncryptedChat.kt; protocol format and BaseUTF8 conversion retained, Minecraft integration and bounded decoding modified for Spotlight.
+Full license: docs/licenses/clientcommands-LICENSE.txt
+
+Minecraft Heads API data and attribution banner
+Provider: Minecraft Heads
+Website: https://minecraft-heads.com/
+API v1: https://minecraft-heads.com/scripts/api.php
+Terms: https://minecraft-heads.com/terms-of-use
+Attribution banners: https://minecraft-heads.com/support-us
+
+Spotlight is not affiliated with or endorsed by Minecraft Heads.
+
+Catppuccin color palettes
+Source: https://github.com/catppuccin/catppuccin
+License verified against: https://raw.githubusercontent.com/catppuccin/catppuccin/main/LICENSE
+
+MIT License
+
+Copyright (c) 2021 Catppuccin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

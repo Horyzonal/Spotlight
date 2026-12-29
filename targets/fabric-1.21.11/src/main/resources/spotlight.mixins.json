@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.spotlight.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["GuiGraphicsViewportMixin", "SpotlightInputMixin", "OptionInstanceMixin", "OptionSliderMixin", "LightmapMixin", "RegionSelectionMouseMixin", "RegionSelectionAttackMixin", "SoundManagerAccessor", "SoundEngineAccessor", "MusicManagerMixin", "VisualPingTestingMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

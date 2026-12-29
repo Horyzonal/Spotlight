@@ -32,6 +32,26 @@ Q: What's the purpose of this, I can just use other mods and the chat for comman
 
 A: idk
 
+## Development
+```sh
+scripts/dev --list
+scripts/dev --all assemble
+scripts/dev build --targets fabric-26.4 fabric-26.3
+scripts/dev --check
+```
+
+```sh
+scripts/dev --list
+scripts/dev --target fabric-1.21.1
+scripts/dev --target neoforge-1.21.1 runClient -PclientDebug
+scripts/dev --target forge-1.20.1 runClient
+scripts/dev --target fabric-26.3 runClient --dry-run
+scripts/dev --hotswap --target fabric-1.21.1
+scripts/dev --all --parity
+scripts/dev --benchmark fuzzy
+scripts/dev --benchmark synthetic
+```
+
 ## Attributions
 
 [![Minecraft Heads](docs/images/minecraft-heads.webp)](https://minecraft-heads.com/)

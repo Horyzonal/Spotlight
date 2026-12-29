@@ -116,7 +116,6 @@ object BlockPalette {
         return (fallback.ifEmpty { listOf(id.toString()) }) to "Vanilla-name fallback (not a native family)"
     }
 
-    // ponytail: fallback covers exact vanilla wood sets only; other namespaces require native providers.
     internal fun fallbackFamily(id: String): List<String> {
         if (!id.startsWith("minecraft:")) return emptyList()
         val path = id.substringAfter(':')

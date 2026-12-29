@@ -1,0 +1,47 @@
+{
+    "name": "EssentialsX",
+    "description": "EssentialsX-style command bundle. These forward to the server, so they work where EssentialsX (or a compatible plugin) is installed. Drop more .json bundles in config/spotlight/commands/ — they hot-reload, no restart needed.",
+    "commands": [
+        { "name": "home", "aliases": ["h"], "description": "Teleport to one of your homes", "template": "/home {args}" },
+        { "name": "sethome", "description": "Set a home at your current position", "template": "/sethome {args}" },
+        { "name": "delhome", "aliases": ["delh"], "description": "Delete a home", "template": "/delhome {args}" },
+        { "name": "homes", "description": "List your homes", "template": "/homes {args}" },
+
+        { "name": "warp", "aliases": ["w"], "description": "Teleport to a warp", "template": "/warp {args}" },
+        { "name": "setwarp", "description": "Create a warp at your position", "template": "/setwarp {args}", "permission": 2 },
+        { "name": "delwarp", "description": "Delete a warp", "template": "/delwarp {args}", "permission": 2 },
+        { "name": "warps", "description": "List warps", "template": "/warps {args}" },
+
+        { "name": "spawn", "description": "Teleport to the spawn point", "template": "/spawn {args}" },
+        { "name": "setspawn", "description": "Set the spawn point", "template": "/setspawn {args}", "permission": 2 },
+        { "name": "back", "aliases": ["return"], "description": "Return to your previous location", "template": "/back {args}" },
+
+        { "name": "tpa", "description": "Request to teleport to a player", "template": "/tpa {args}" },
+        { "name": "tpahere", "description": "Request a player teleport to you", "template": "/tpahere {args}" },
+        { "name": "tpaccept", "aliases": ["tpyes"], "description": "Accept a teleport request", "template": "/tpaccept {args}" },
+        { "name": "tpdeny", "aliases": ["tpno"], "description": "Deny a teleport request", "template": "/tpdeny {args}" },
+
+        { "name": "heal", "description": "Heal yourself or a player", "template": "/heal {args}", "permission": 2 },
+        { "name": "feed", "aliases": ["eat"], "description": "Restore hunger", "template": "/feed {args}", "permission": 2 },
+        { "name": "fly", "description": "Toggle flight", "template": "/fly {args}", "permission": 2 },
+        { "name": "god", "aliases": ["tgm"], "description": "Toggle invulnerability", "template": "/god {args}", "permission": 2 },
+        { "name": "hat", "description": "Wear the held item as a hat", "template": "/hat {args}" },
+        { "name": "near", "description": "List nearby players", "template": "/near {args}" },
+        { "name": "speed", "description": "Change walk/fly speed", "template": "/speed {args}", "permission": 2 },
+
+        { "name": "kit", "description": "Claim a kit", "template": "/kit {args}" },
+        { "name": "kits", "description": "List available kits", "template": "/kits {args}" },
+        { "name": "invsee", "aliases": ["inv"], "description": "View a player's inventory", "template": "/invsee {args}", "permission": 2 },
+        { "name": "endersee", "aliases": ["ec"], "description": "View an ender chest", "template": "/endersee {args}", "permission": 2 },
+
+        { "name": "msg", "aliases": ["tell", "m", "t", "whisper"], "description": "Send a private message", "template": "/msg {args}" },
+        { "name": "reply", "aliases": ["r"], "description": "Reply to the last private message", "template": "/reply {args}" },
+
+        { "name": "balance", "aliases": ["bal", "money"], "description": "Show your balance", "template": "/balance {args}" },
+        { "name": "pay", "description": "Pay a player", "template": "/pay {args}" },
+        { "name": "afk", "description": "Toggle away-from-keyboard", "template": "/afk {args}" },
+        { "name": "getpos", "aliases": ["coords", "pos"], "description": "Show your coordinates", "template": "/getpos {args}" },
+        { "name": "depth", "description": "Show height above/below sea level", "template": "/depth {args}" },
+        { "name": "compass", "description": "Point the compass at a target", "template": "/compass {args}" }
+    ]
+}

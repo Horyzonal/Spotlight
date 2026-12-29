@@ -42,7 +42,6 @@ private typealias DropRoll = (BlockDropMode, Random) -> Map<String, Int>?
 private typealias DropCondition = (BlockDropMode, Random) -> Boolean
 
 internal fun sampleBlockDrops(table: JsonElement, predicate: (String) -> JsonElement): BlockDropsPreview {
-    // ponytail: strict static subset; extend only with context-free rules, never execute unknown loot code.
     val compiler = DropCompiler(predicate)
     val root = table.asJsonObject
     compiler.fields(root, "type", "pools", "random_sequence")
