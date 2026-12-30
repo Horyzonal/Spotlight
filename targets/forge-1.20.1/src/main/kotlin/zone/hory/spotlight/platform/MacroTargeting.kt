@@ -38,7 +38,7 @@ internal object MacroTargeting {
             override fun getFluidState(pos: BlockPos) = getBlockState(pos).fluidState
         }
         val context = ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, camera)
-        val trace = trace(from, to, ::loaded) { pos ->
+        val trace = trace(from, to, ::loaded, { !level.isOutsideBuildHeight(it) }) { pos ->
             val state = blocks.getBlockState(pos)
             blocks.clipWithInteractionOverride(from, to, pos, context.getBlockShape(state, blocks, pos), state)
         }
@@ -63,6 +63,7 @@ internal object MacroTargeting {
         from: Vec3,
         to: Vec3,
         loaded: (BlockPos) -> Boolean,
+        inHeight: (BlockPos) -> Boolean = { true },
         hit: (BlockPos) -> BlockHitResult?,
     ): Trace {
         require(from.x.isFinite() && from.y.isFinite() && from.z.isFinite() &&
@@ -71,7 +72,7 @@ internal object MacroTargeting {
             "Invalid macro targeting ray"
         }
         return BlockGetter.traverseBlocks(from, to, Unit, { _, pos ->
-            if (!loaded(pos)) {
+            if (!inHeight(pos)) null else if (!loaded(pos)) {
                 val entry = AABB(pos).clip(from, to).orElse(from)
                 Trace(null, from.distanceToSqr(entry))
             } else {

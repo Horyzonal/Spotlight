@@ -29,8 +29,6 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.Executors
-
 
 internal fun indexedInventoryItem(slot: Int, stack: ItemStack,
     registries: net.minecraft.core.HolderLookup.Provider? = Minecraft.getInstance().connection?.registryAccess(),
@@ -38,7 +36,7 @@ internal fun indexedInventoryItem(slot: Int, stack: ItemStack,
     if (stack.isEmpty) return null
     fun canonical(tag: Tag): String = when (tag) {
         is CompoundTag -> tag.allKeys.sorted().joinToString(prefix = "{", postfix = "}") {
-            "$it:${canonical(requireNotNull(tag.get(it)))}"
+            "${net.minecraft.nbt.StringTag.valueOf(it)}:${canonical(requireNotNull(tag.get(it)))}"
         }
         is net.minecraft.nbt.ListTag -> tag.joinToString(prefix = "[", postfix = "]") { canonical(it) }
         else -> tag.toString()
@@ -77,84 +75,6 @@ internal fun indexedInventoryItems(
 }
 
 
-private val legacyInventoryCacheName = Regex("[0-9a-f]{64}\\.bin")
-
-private fun checkInventoryCachePath(path: Path, directory: Boolean = false) {
-    val target = path.toAbsolutePath()
-    var part = target.root
-    for (element in target) {
-        part = part.resolve(element)
-        require(!Files.isSymbolicLink(part)) { "Refusing symlink cache path: $part" }
-        if (Files.exists(part, NOFOLLOW_LINKS)) {
-            require(if (part == target && !directory) Files.isRegularFile(part, NOFOLLOW_LINKS) else Files.isDirectory(part, NOFOLLOW_LINKS)) {
-                "Invalid inventory cache path: $part"
-            }
-        }
-    }
-}
-
-private fun legacyInventoryCaches(root: Path): List<Path> {
-    checkInventoryCachePath(root, directory = true)
-    if (!Files.exists(root, NOFOLLOW_LINKS)) return emptyList()
-    return Files.newDirectoryStream(root).use { entries ->
-        buildList {
-            for (path in entries) if (legacyInventoryCacheName.matches(path.fileName.toString())) {
-
-                checkInventoryCachePath(path)
-                add(path)
-            }
-        }.sortedBy { it.fileName.toString() }
-    }
-}
-
-/** Publish only after every legacy cache validates. Existing world.bin is authoritative after a crash. */
-internal fun inventoryWorldStore(root: Path): InventoryIndexStore {
-    val path = root.resolve("world.bin")
-    val legacy = legacyInventoryCaches(root)
-    val store = InventoryIndexStore(path)
-    val exists = Files.exists(path, NOFOLLOW_LINKS) || Files.exists(root.resolve("world.bin.gz"), NOFOLLOW_LINKS)
-    val merged = linkedMapOf<String, InventorySource>()
-    var enabled = false
-    for (file in legacy) {
-        if (!exists) {
-            val old = InventoryIndexStore(file)
-            enabled = enabled || old.enabled
-            for (source in old.sources) {
-                val previous = merged[source.key]
-                if (previous == null || source.observedAt > previous.observedAt) merged[source.key] = source
-            }
-
-        }
-    }
-    if (!exists && legacy.isNotEmpty()) {
-
-        Files.createDirectories(root)
-        checkInventoryCachePath(root, directory = true)
-        val staging = Files.createTempDirectory(root, ".spotlight-inventory-migration-")
-        val stagedPath = staging.resolve("world.bin")
-        try {
-            val staged = InventoryIndexStore(stagedPath)
-            if (enabled) {
-                staged.setEnabled(true)
-                staged.replace(merged.values.toList())
-            } else staged.clear()
-            checkInventoryCachePath(path)
-            // Publish the complete, fsynced file atomically without replacing a concurrent world.bin.
-            Files.createLink(path, stagedPath)
-            java.nio.channels.FileChannel.open(root, java.nio.file.StandardOpenOption.READ).use { it.force(true) }
-        } finally {
-            Files.deleteIfExists(stagedPath)
-            Files.deleteIfExists(staging)
-        }
-    }
-    // Commit precedes cleanup; otherwise off/clear could resurrect dimension-private history.
-    for (file in legacy) {
-        checkInventoryCachePath(file)
-        Files.delete(file)
-    }
-    return if (!exists && legacy.isNotEmpty()) InventoryIndexStore(path) else store
-}
-
 internal object InventorySearchIndex {
 
     const val SLOT_LIMIT = 256
@@ -169,9 +89,9 @@ internal object InventorySearchIndex {
         status = "Basic item search available; metadata unavailable for $id in slot $slot. See latest.log."
         if (reportedItems.add(id)) log.warn("Cannot index metadata for {} in slot {}; keeping ID/count searchable", id, slot, failure)
     }
-    private val writer = Executors.newSingleThreadExecutor { task -> Thread(task, "spotlight-inventory-cache").apply { isDaemon = true } }
-    private val lock = Any()
-    @Volatile private var epoch = 0L
+
+    private val writer = InventoryWriter(::sameInventoryContainerLocation)
+    private var lastObservation: InventorySource? = null
     private var store: InventoryIndexStore? = null
     @Volatile private var storePath: Path? = null
     private var configRoot: Path? = null
@@ -179,6 +99,9 @@ internal object InventorySearchIndex {
     private var context: Pair<String, String>? = null
     private var connection: Any? = null
     private var failed = false
+    private var worldRoot: Path? = null
+    private var legacyRoots = emptyList<Path>()
+    private var hasLegacy = false
 
     private var live = emptyList<InventorySource>()
     private var remembered = emptyList<InventorySource>()
@@ -195,8 +118,7 @@ internal object InventorySearchIndex {
         initialized = true
         val root = net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve("spotlight/inventory-index")
         configRoot = root
-        try { inventoryPrepareConfig(root); compressInactive(root) }
-        catch (failure: Exception) { log.warn("Cannot prepare inventory index config; retrying on world join", failure) }
+
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener { event: net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickBlock ->
             if (event.level === client.level) pendingPosition = event.pos.immutable() to System.currentTimeMillis()
         }
@@ -205,10 +127,16 @@ internal object InventorySearchIndex {
         }
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener { event: net.neoforged.neoforge.client.event.ScreenEvent.Init.Post -> observe(event.screen) }
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener { _: net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut -> reset() }
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener { _: net.neoforged.neoforge.event.GameShuttingDownEvent -> writer.stop() }
+    }
+
+    private fun invalidateWrites() {
+        writer.invalidate()
+        lastObservation = null
     }
 
     private fun reset() {
-        epoch++
+        invalidateWrites()
         context = null
         connection = null
         store = null
@@ -219,17 +147,11 @@ internal object InventorySearchIndex {
         clearLiveSources()
         status = null
         reportedItems.clear()
-        configRoot?.let(::compressInactive)
+        worldRoot = null
+        legacyRoots = emptyList()
+        hasLegacy = false
     }
 
-    private fun compressInactive(root: Path) {
-        writer.execute {
-            synchronized(lock) {
-                try { inventoryCompressInactive(root, storePath?.parent?.fileName?.toString()) }
-                catch (failure: Exception) { log.warn("Inactive inventory compression failed; originals preserved", failure) }
-            }
-        }
-    }
 
     private fun clearLiveSources() {
         live = emptyList()
@@ -237,6 +159,7 @@ internal object InventorySearchIndex {
         openScreen = null
         openMenu = null
         openSource = null
+        lastObservation = null
         pendingPosition = null
         previous = emptyList()
     }
@@ -258,17 +181,30 @@ internal object InventorySearchIndex {
                     context = next
                     connection = client.connection
                     val root = net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve("spotlight/inventory-index")
-                    val legacy = client.singleplayerServer?.getWorldPath(LevelResource.ROOT)?.resolve("spotlight-inventory")
                     configRoot = root
-                    synchronized(lock) {
-                        storePath = root.resolve(next.first).resolve("world.bin")
-                        store = inventoryConfigStore(root, next.first, legacy)
-                        remembered = store!!.sources
+                    worldRoot = client.singleplayerServer?.getWorldPath(LevelResource.ROOT)?.toAbsolutePath()?.normalize()
+                    legacyRoots = listOfNotNull(root.resolve(next.first), worldRoot?.resolve("spotlight-inventory"))
+
+                    val scope = worldRoot?.let { readInventoryWorldId(it)?.let(::inventoryWorldScope) }
+                        ?: if (worldRoot == null) inventoryServerScope(next.first) else null
+                    synchronized(writer) {
+                        storePath = scope?.let { root.resolve(it).resolve("world.bin") }
+                        store = storePath?.let { path ->
+                            inventoryFilePath(path)
+                            if (Files.exists(path, NOFOLLOW_LINKS) || Files.exists(path.resolveSibling("world.bin.gz"), NOFOLLOW_LINKS))
+                                InventoryIndexStore(path) else null
+                        }
+                        remembered = store?.sources.orEmpty()
                     }
-                    compressInactive(root)
+                    try {
+                        hasLegacy = legacyRoots.any(::inventoryLegacyAvailable)
+                    } catch (failure: Exception) {
+                        status = "Legacy import unavailable: ${failure.message}. Current history is unaffected."
+                        log.warn("Cannot inspect legacy inventory history", failure)
+                    }
                 }
             }
-            if (!failed) synchronized(lock) { store?.takeUnless { it.enabled }?.setEnabled(true) }
+
         } catch (failure: Exception) {
             failed = true
             status = "World/server inventory cache unavailable (all dimensions): ${failure.message}. Cache data preserved; live search only."
@@ -297,6 +233,7 @@ internal object InventorySearchIndex {
             target?.x, target?.y, target?.z, observedAt = System.currentTimeMillis(), items = emptyList(), live = true)
         openMenu = menu
         openScreen = screen
+        lastObservation = null
         previous = emptyList()
         tick()
     }
@@ -304,6 +241,7 @@ internal object InventorySearchIndex {
     fun tick() {
         try {
             ensureContext()
+            acceptWrites()
             if (client.player != null) capture()
             if (status?.startsWith("Inventory update failed:") == true) status = null
         } catch (failure: Exception) {
@@ -333,6 +271,7 @@ internal object InventorySearchIndex {
             openScreen = null
             openMenu = null
             openSource = null
+            lastObservation = null
         }
         live = sources
         previous = raw.map { it.copy() }
@@ -345,25 +284,22 @@ internal object InventorySearchIndex {
         val inventory = client.player?.inventory ?: return null
         val items = snapshot(menu.slots.filter { it.container !== inventory }.take(SLOT_LIMIT).map { it.index to it.item })
         val source = openSource?.copy(items = items, observedAt = System.currentTimeMillis()) ?: return null
-        if (store?.enabled == true && !failed && menu !== suppressedMenu) {
-            val replaced = remembered.any { it.key != source.key && sameInventoryContainerLocation(it, source) }
-            if (replaced || remembered.firstOrNull { it.key == source.key }?.items != items) {
-                val saved = source.copy(live = false)
-                try {
-                    synchronized(lock) {
-                        val target = requireNotNull(store)
-                        if (replaced) target.replace(target.sources.filterNot { it.key == saved.key || sameInventoryContainerLocation(it, saved) } + saved)
-                        else target.upsert(saved)
-                    }
-                    remembered = requireNotNull(store).sources
-                } catch (failure: Exception) {
-                    failed = true
-                    status = "Inventory cache save failed: ${failure.message}. Previous committed data preserved; reconnect to retry."
-                    log.warn("Cannot persist inventory observation", failure)
-                }
+        val target = store
+        if (target?.enabled == true && !failed && menu !== suppressedMenu && lastObservation?.items != items) {
+            // A new menu always records one observation, even if its stacks match an earlier visit.
+            val saved = source.copy(live = false)
+            if (writer.submit(target, saved)) lastObservation = saved
+            else {
+                status = "Inventory writer busy. Reopen this container to save it; earlier snapshots are unchanged."
             }
         }
         return source
+    }
+
+    private fun acceptWrites() {
+        val result = writer.poll() ?: return
+        remembered = result.sources
+        if (result.error != null) status = result.error
     }
 
 
@@ -379,32 +315,92 @@ internal object InventorySearchIndex {
     private fun removeLegacyCaches() {
         val files = legacyInventoryCaches(requireNotNull(storePath).parent)
         for (file in files) {
-            checkInventoryCachePath(file)
+            inventoryFilePath(file)
             Files.delete(file)
         }
     }
 
-    fun clear() {
+    fun needsRecovery(): Boolean = failed && storePath != null
+
+    fun clear(recover: Boolean = false) {
         ensureContext()
         check(context != null) { "Join a world first" }
-        epoch++
-        synchronized(lock) {
-            val path = requireNotNull(storePath).toAbsolutePath()
-            checkInventoryCachePath(path)
+        check(!failed || recover && needsRecovery()) { "Cannot clear an unavailable cache. Check its path and reconnect." }
+        check(!recover || needsRecovery()) { "Cache state changed; confirm again" }
+        invalidateWrites()
+        synchronized(writer) {
+            val path = storePath?.toAbsolutePath()
+            if (path == null) {
+                remembered = emptyList()
+                suppressedMenu = openMenu
+                status = "No remembered snapshots; recording remains off. Legacy history is unchanged."
+                return
+            }
+            inventoryFilePath(path)
+            if (recover) {
+                val backup = inventoryQuarantine(requireNotNull(configRoot), path)
+                store = null
+                failed = false
+                remembered = emptyList()
+                suppressedMenu = openMenu
+                status = "Recording off. Unreadable history preserved in ${backup.fileName} under spotlight/inventory-index."
+                return
+            }
             removeLegacyCaches()
-            if (failed) {
-                store = InventoryIndexStore(path)
-            }
-            requireNotNull(store).apply {
-                clear()
-                if (!enabled) setEnabled(true)
-            }
+            store?.clear()
             failed = false
         }
         remembered = emptyList()
         suppressedMenu = openMenu
-        status = "Remembered snapshots cleared for this world/server across all dimensions; reopen containers to remember again."
+        status = if (store?.enabled == true)
+            "Remembered snapshots cleared across all dimensions; reopen containers to remember again."
+        else "Remembered snapshots cleared across all dimensions; recording remains off. Legacy history is unchanged."
     }
+    fun historyEnabled(): Boolean { ensureContext(); return !failed && store?.enabled == true }
+
+    fun legacyAvailable(): Boolean { ensureContext(); return hasLegacy }
+
+    private fun consentPath(): Path {
+        check(context != null && !failed) { "Inventory cache unavailable; reconnect before changing recording" }
+        storePath?.let { return it }
+        val root = requireNotNull(configRoot)
+        val scope = worldRoot?.let { inventoryWorldScope(createInventoryWorldId(it)) }
+            ?: inventoryServerScope(requireNotNull(context).first)
+        return root.resolve(scope).resolve("world.bin").also { storePath = it }
+    }
+
+    fun setHistoryEnabled(enabled: Boolean) {
+        ensureContext()
+        check(context != null && !failed) { "Join a world with an available inventory cache first" }
+        invalidateWrites()
+        synchronized(writer) {
+            if (enabled) {
+                val path = consentPath()
+                val target = store ?: InventoryIndexStore(path)
+                target.setEnabled(true)
+                store = target
+            } else store?.setEnabled(false)
+            remembered = store?.sources.orEmpty()
+        }
+        previous = emptyList()
+        suppressedMenu = null
+        status = if (enabled) "Recording enabled for this world/server; only opened containers are remembered."
+            else "Recording off; existing history retained and searchable. Use Clear to delete snapshots."
+    }
+
+    fun importLegacy() {
+        ensureContext()
+        check(!historyEnabled()) { "Disable recording before importing legacy history" }
+        check(hasLegacy) { "No legacy inventory history found" }
+        invalidateWrites()
+        synchronized(writer) {
+            val path = consentPath()
+            store = inventoryImportLegacy(requireNotNull(configRoot), path.parent.fileName.toString(), legacyRoots)
+            remembered = requireNotNull(store).sources
+        }
+        status = "Legacy snapshots imported; recording remains off. Originals retained; enable recording separately."
+    }
+
     fun scopeToken(): Any? { ensureContext(); return context?.let { it.first to connection } }
     fun open(source: InventorySource, parent: Screen) {
         val current = sources().firstOrNull { it.key == source.key && it.live }

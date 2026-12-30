@@ -5,8 +5,20 @@ import zone.hory.spotlight.core.InventorySource
 object InventorySearchScreenCheck {
     @JvmStatic
     fun main(args: Array<String>) {
-        for (height in listOf(240, 270, 360, 480)) check(inventoryResultsHeight(height, 82) >= 40)
-        check(inventoryResultsHeight(240, 82) == 116)
+        for (height in listOf(240, 270, 360, 480)) check(inventoryResultsHeight(height, 106) >= 40)
+        check(inventoryResultsHeight(240, 106) == 92)
+        check(inventoryHistoryLabel(false) == "History: Off")
+        check(inventoryHistoryLabel(true) == "History: On")
+        check(inventoryHistoryStatus(false) == "Persistence off · retained history searchable")
+        check(inventoryHistoryStatus(true) == "Persistence on · local history retained")
+        check(INVENTORY_HISTORY_CONSENT.contains("previously opened containers for this world/server"))
+        check(INVENTORY_HISTORY_CONSENT.contains("persisted locally only"))
+        check(INVENTORY_HISTORY_CONSENT.contains("live inventory search is always available"))
+        check(INVENTORY_HISTORY_CONSENT.contains("retains searchable history; use Clear… separately"))
+        check(INVENTORY_LEGACY_CONSENT.contains("ownership cannot be verified"))
+        check(INVENTORY_LEGACY_CONSENT.contains("same path may be different"))
+        check(INVENTORY_LEGACY_CONSENT.contains("Original files are retained; nothing is executed"))
+        check(INVENTORY_LEGACY_CONSENT.contains("stays disabled until you explicitly enable History"))
         for (width in listOf(24, 144, 304, 480, 900)) {
             val grid = InventoryGridLayout(width)
             check(grid.columns in 1..4)

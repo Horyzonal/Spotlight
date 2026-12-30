@@ -18,6 +18,8 @@ import net.minecraft.client.Minecraft
 
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.locale.Language
+import net.minecraft.world.item.BlockItem
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
@@ -38,7 +40,7 @@ internal class RegistryEntriesCache<T> {
     fun size(): Int = rows?.size ?: 0
 
     @Synchronized
-    fun get(context: List<Any?>, values: List<Pair<Any, Any>>, valuesByEquality: Boolean = false, build: () -> List<T>): List<T> {
+    fun get(context: List<Any?>, values: List<Pair<Any, Any>> = emptyList(), valuesByEquality: Boolean = false, build: () -> List<T>): List<T> {
         val previous = this.context
         if (previous != null && previous.size == context.size && previous.indices.all { previous[it] === context[it] } &&
             this.values.size == values.size && values.indices.all {
@@ -91,17 +93,82 @@ object Spotlight {
         registeredCommands.add(command)
     }
 
+    // Only the revision is written by loader callbacks. Registry and holder reads stay on the client thread.
+    @Volatile private var revision = Any()
+    internal fun invalidateRegistry() { revision = Any() }
+
+    private class RegistryGeneration(val revision: Any, val resources: Long, val language: Language, val connection: Any?)
+    private var currentRegistry: RegistryGeneration? = null
+
+    private fun registryGeneration(): RegistryGeneration {
+        val event = revision
+        val epoch = BlockPalette.generation()
+        val language = Language.getInstance()
+        val client: Minecraft? = Minecraft.getInstance()
+        val connection = client?.connection
+        currentRegistry?.let {
+            if (it.revision === event && it.resources == epoch && it.language === language && it.connection === connection) return it
+        }
+        return RegistryGeneration(event, epoch, language, connection).also { currentRegistry = it }
+    }
+
+    private class OperatorCatalog(val registry: RegistryGeneration, val colors: Map<String, String>?) {
+        val token = Any()
+        val items by lazy {
+            Collections.unmodifiableList(Spotlight.items().map { entry ->
+                val holder = BuiltInRegistries.ITEM.getHolderOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.ITEM, ResourceLocation(entry.detail)))
+                val item = holder.value()
+                val color = if (colors != null && item is BlockItem) colors[BuiltInRegistries.BLOCK.getKey(item.block).toString()] else null
+                entry.copy(searchMetadata = ItemFacts.operatorMetadata(ItemFacts.searchMetadata(ItemStack(item)), holder, color))
+            })
+        }
+        val blocks by lazy {
+            Collections.unmodifiableList(Spotlight.blocks().map { entry ->
+                val holder = BuiltInRegistries.BLOCK.getHolderOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.BLOCK, ResourceLocation(entry.detail)))
+                entry.copy(searchMetadata = ItemFacts.operatorMetadata(entry.searchMetadata, holder, colors?.get(entry.detail)))
+            })
+        }
+        val entries by lazy { items + blocks }
+        val byId by lazy { entries.associateBy { it.id } }
+        val ordinaryById by lazy { (Spotlight.items() + Spotlight.blocks()).associateBy { it.id } }
+        val suggestions by lazy {
+            val values = listOf("mod", "tag", "tier", "tool", "color").associateWith { sortedSetOf<String>() }
+            for (entry in items.asSequence() + blocks.asSequence()) {
+                values.getValue("mod").add(entry.detail.substringBefore(':', "minecraft"))
+                for (token in entry.searchMetadata) values[token.substringBefore(':')]?.add(token.substringAfter(':'))
+            }
+            // Both predicates also run on live stacks, not only on registry defaults.
+            values.filterValues { it.isNotEmpty() }.mapValues { it.value.toList() } + ("is" to listOf("enchanted", "food"))
+        }
+    }
+
+    private var currentOperators: OperatorCatalog? = null
+    private fun operators(): OperatorCatalog {
+        val registry = registryGeneration()
+        val colors = BlockPalette.operatorColors
+        currentOperators?.let { if (it.registry === registry && it.colors === colors) return it }
+        return OperatorCatalog(registry, colors).also { currentOperators = it }
+    }
+
+    fun operatorGeneration(): Any = operators().token
+    fun operatorItems(): List<Entry> = operators().items
+    fun operatorBlocks(): List<Entry> = operators().blocks
+    internal fun operatorEntries(): List<Entry> = operators().entries
+    internal fun catalogEntry(id: String, filtered: Boolean): Entry? =
+        if (filtered) operators().byId[id] else operators().ordinaryById[id]
+    fun operatorSuggestions(): Map<String, List<String>> = operators().suggestions
+    fun requestOperatorColors() = BlockPalette.requestOperatorColors()
+    fun operatorColorStatus(): String? = BlockPalette.operatorColorStatus()
+
     internal fun registryCacheSummary(): String = "Registry caches: ${itemCache.size()} items / ${blockCache.size()} blocks"
     private val itemCache = RegistryEntriesCache<Entry>()
     fun items(): List<Entry> {
         val registry = BuiltInRegistries.ITEM
-        val client: Minecraft? = Minecraft.getInstance()
-        return itemCache.get(listOf(registry, net.minecraft.locale.Language.getInstance(), client?.resourceManager, client?.connection),
-            registry.entrySet().map { it.key to it.value }) {
+        return itemCache.get(listOf(registry, registryGeneration())) {
             registry.filter { it != Items.AIR }.map { item ->
                 val id = registry.getKey(item).toString()
                 val stack = ItemStack(item)
-                Entry("item:$id", stack.hoverName.string, id, id, ItemFacts.searchMetadata(stack))
+                Entry("item:$id", stack.hoverName.string, id, id, ItemFacts.stackMetadata(stack, includeStored = false))
             }
         }
     }
@@ -147,9 +214,7 @@ object Spotlight {
     private val blockCache = RegistryEntriesCache<Entry>()
     fun blocks(): List<Entry> {
         val registry = BuiltInRegistries.BLOCK
-        val client: Minecraft? = Minecraft.getInstance()
-        return blockCache.get(listOf(registry, net.minecraft.locale.Language.getInstance(), client?.resourceManager, client?.connection),
-            registry.entrySet().map { it.key to it.value }) {
+        return blockCache.get(listOf(registry, registryGeneration())) {
             registry.map { block ->
                 val id = registry.getKey(block).toString()
                 Entry("block:$id", block.name.string, id, id, ItemFacts.searchMetadata(id, block))
@@ -245,8 +310,8 @@ object Spotlight {
     }
 
     @JvmOverloads
-    fun open(parent: Screen? = Minecraft.getInstance().screen, openedByKey: Boolean = false) {
-        Minecraft.getInstance().setScreen(SpotlightScreen(parent, openedByKey))
+    fun open(parent: Screen? = Minecraft.getInstance().screen, openedByKey: Boolean = false, suppressOpeningCharacter: Boolean = false) {
+        Minecraft.getInstance().setScreen(SpotlightScreen(parent, openedByKey, suppressOpeningCharacter = suppressOpeningCharacter))
     }
 
     private var serverCommandConnection: Any? = null

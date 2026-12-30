@@ -23,14 +23,22 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import java.util.concurrent.CancellationException
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.Future
 
 private const val INVENTORY_VISIBLE_LIMIT = 1024
 private const val INVENTORY_QUERY_LIMIT = 32768
 
 internal fun inventoryResultsHeight(height: Int, listTop: Int) = (height - listTop - 42).coerceAtLeast(1)
+
+internal fun inventoryHistoryLabel(enabled: Boolean) = "History: ${if (enabled) "On" else "Off"}"
+internal fun inventoryHistoryStatus(enabled: Boolean) = if (enabled)
+    "Persistence on · local history retained" else "Persistence off · retained history searchable"
+
+internal const val INVENTORY_HISTORY_CONSENT = "Remember previously opened containers for this world/server, across all dimensions? Snapshots are persisted locally only. Only containers you open are recorded; live inventory search is always available. Disabling persistence retains searchable history; use Clear… separately to delete it."
+internal const val INVENTORY_LEGACY_CONSENT = "Legacy history ownership cannot be verified. A replacement world/server at the same path may be different from the original. Import only if you trust this history. Original files are retained; nothing is executed. Import does not enable history persistence: it stays disabled until you explicitly enable History. Live search remains available."
 
 internal data class InventoryGridLayout(val width: Int) {
     val columns = ((width - 8).coerceAtLeast(1) / 144).coerceIn(1, 4)
@@ -89,12 +97,16 @@ class InventorySearchScreen(
 
     @Volatile private var generation = 0
     private var pending: Future<*>? = null
-    private var worker: ExecutorService? = null
+    private var worker: ThreadPoolExecutor? = null
     private var left = 0
     private var panelWidth = 1
     private lateinit var search: SpotlightEditBox
     private lateinit var list: HitList
     private lateinit var duplicates: Button
+    private lateinit var history: Button
+    private lateinit var importLegacy: Button
+    private var historyEnabled = false
+    private var legacyAvailable = false
 
     private lateinit var open: Button
 
@@ -127,15 +139,30 @@ class InventorySearchScreen(
         duplicates = addRenderableWidget(catalogButton("Duplicates", left, searchY + 24, quarter - 2) { toggle("is:duplicate") })
         duplicates.setTooltip(Tooltip.create(catalogText("Toggle is:duplicate; live slots only, matching item and variant")))
         addRenderableWidget(catalogButton("Clear…", left + quarter, searchY + 24, quarter - 2) {
+            val scope = InventorySearchIndex.scopeToken()
+            val recover = InventorySearchIndex.needsRecovery()
+            val title = if (recover) "Set unreadable history aside?" else "Clear remembered inventories?"
+            val details = if (recover) "Move this world/server's entire unreadable cache to a recovery folder. Recording will be off. The backup stays on disk until you remove it manually."
+                else "Deletes remembered snapshots across all dimensions in this world/server only. Keeps your history persistence choice. Does not remove items or change containers; live search remains available."
             minecraft.setScreen(ConfirmScreen({ confirmed ->
                 minecraft.setScreen(this)
-                if (confirmed) action("Clear remembered inventories") { InventorySearchIndex.clear() }
-            }, catalogText("Clear remembered inventories?"), catalogText("Deletes remembered snapshots across all dimensions in this world/server only. Does not remove items or change containers.")))
+                if (confirmed) action(if (recover) "Set aside unreadable history" else "Clear remembered inventories") {
+                    check(InventorySearchIndex.scopeToken() == scope) { "World/server changed; confirm again" }
+                    InventorySearchIndex.clear(recover)
+                }
+            }, catalogText(title), catalogText(details)))
         })
         open = addRenderableWidget(catalogButton("Result actions", left + quarter * 2, searchY + 24, quarter - 2) { openSelected() })
         open.setTooltip(Tooltip.create(catalogText("Find / glow containers with the selected item; highlight, look, save/copy location, or open an already-live source.")))
         addRenderableWidget(catalogButton("Back", left + quarter * 3, searchY + 24, panelWidth - quarter * 3) { onClose() })
-        val listY = searchY + 48
+        val third = panelWidth / 3
+        history = addRenderableWidget(catalogButton(inventoryHistoryLabel(historyEnabled), left, searchY + 48, third - 2) { toggleHistory() })
+        importLegacy = addRenderableWidget(catalogButton("Import legacy…", left + third, searchY + 48, third - 2) { confirmLegacyImport() })
+        addRenderableWidget(catalogButton("Compare kits", left + third * 2, searchY + 48, panelWidth - third * 2) {
+            openInventoryKitComparison(this)
+        }).setTooltip(Tooltip.create(catalogText("Read only: compare a saved kit with your player inventory, including components.")))
+        importLegacy.setTooltip(Tooltip.create(catalogText("Import legacy history only while persistence is off. Ownership cannot be verified; original files are retained. Import does not enable persistence or execute anything.")))
+        val listY = searchY + 72
         list = addRenderableWidget(HitList(inventoryResultsHeight(height, listY), listY).also { it.x = left })
         list.show(hits)
         refresh(true)
@@ -153,6 +180,36 @@ class InventorySearchScreen(
         if (!::open.isInitialized || !::list.isInitialized) return
         duplicates.message = catalogText("Duplicates: ${if (inventoryHasToken(query, "is:duplicate")) "On" else "Off"}")
         open.active = !searching && !dirty && list.selected != null
+        history.message = catalogText(inventoryHistoryLabel(historyEnabled))
+        history.setTooltip(Tooltip.create(catalogText("${inventoryHistoryStatus(historyEnabled)}. ${if (historyEnabled) "Disable immediately; history stays searchable. Clear… deletes it separately." else INVENTORY_HISTORY_CONSENT}")))
+        importLegacy.active = !historyEnabled && legacyAvailable
+    }
+
+    private fun toggleHistory() {
+        if (historyEnabled) {
+            action("Disable history persistence; retained history stays searchable") { InventorySearchIndex.setHistoryEnabled(false) }
+            return
+        }
+        val scope = InventorySearchIndex.scopeToken()
+        minecraft.setScreen(ConfirmScreen({ confirmed ->
+            minecraft.setScreen(this)
+            if (confirmed) action("Enable history persistence") {
+                check(InventorySearchIndex.scopeToken() == scope) { "World/server changed; confirm again" }
+                InventorySearchIndex.setHistoryEnabled(true)
+            }
+        }, catalogText("Enable local inventory history?"), catalogText(INVENTORY_HISTORY_CONSENT)))
+    }
+
+    private fun confirmLegacyImport() {
+        val scope = InventorySearchIndex.scopeToken()
+        minecraft.setScreen(ConfirmScreen({ confirmed ->
+            minecraft.setScreen(this)
+            if (confirmed) action("Import legacy history; persistence stays off") {
+                check(InventorySearchIndex.scopeToken() == scope) { "World/server changed; confirm again" }
+                check(!InventorySearchIndex.historyEnabled()) { "Disable history persistence before importing" }
+                InventorySearchIndex.importLegacy()
+            }
+        }, catalogText("Import legacy inventory history?"), catalogText(INVENTORY_LEGACY_CONSENT)))
     }
 
     private fun action(label: String, operation: () -> Unit) {
@@ -189,10 +246,12 @@ class InventorySearchScreen(
                 list.show(hits)
                 dirty = true
             }
+            historyEnabled = InventorySearchIndex.historyEnabled()
+            legacyAvailable = !historyEnabled && InventorySearchIndex.legacyAvailable()
             platformStatus = InventorySearchIndex.status.orEmpty()
             val all = InventorySearchIndex.sources()
             bounded = all.any { it.items.size > InventorySearchIndex.SLOT_LIMIT }
-            sources = all.map { it.copy(items = it.items.take(InventorySearchIndex.SLOT_LIMIT)) }
+            sources = if (bounded) all.map { it.copy(items = it.items.take(InventorySearchIndex.SLOT_LIMIT)) } else all
             if (force || input != sources) {
                 input = sources
                 dirty = true
@@ -213,6 +272,7 @@ class InventorySearchScreen(
     private fun cancelSearch() {
         generation++
         pending?.cancel(true)
+        worker?.queue?.clear()
         pending = null
         searching = false
     }
@@ -234,7 +294,8 @@ class InventorySearchScreen(
         searching = true
         val connection = minecraft.connection
         val level = minecraft.level
-        val executor = worker ?: Executors.newSingleThreadExecutor { task -> Thread(task, "spotlight-inventory-search").apply { isDaemon = true } }.also { worker = it }
+        val executor = worker ?: ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1),
+            java.util.concurrent.ThreadFactory { task -> Thread(task, "spotlight-inventory-search").apply { isDaemon = true } }).also { worker = it }
         pending = executor.submit {
             val outcome = runCatching { InventorySearch.search(text, snapshot) { generation != token || Thread.currentThread().isInterrupted } }
             if (generation == token) minecraft.execute {
@@ -263,19 +324,11 @@ class InventorySearchScreen(
         updateButtons()
     }
 
-    private fun activateSelected() {
-        if (searching || dirty) return
-        val hit = list.selected?.hit ?: return
-        try {
-            if (hit.source.key == "player") InventorySearchIndex.open(hit.source, this)
-            else zone.hory.spotlight.platform.InventoryContainerActions.activate(hit.source, hit.item.id)
-        } catch (failure: Exception) { fail("Find container", failure) }
-    }
-
     private fun openSelected() {
         if (!open.active) return
         val selected = list.selected?.hit ?: return
         try {
+            check(scopeToken == InventorySearchIndex.scopeToken()) { "World/server changed; search again" }
             val current = InventorySearchIndex.sources().firstOrNull { it.key == selected.source.key && it.dimension == selected.source.dimension }
             if (current == null) { notice = "Source no longer indexed; search again"; refresh(true); return }
             val actionScope = InventorySearchIndex.scopeToken()
@@ -293,6 +346,11 @@ class InventorySearchScreen(
                         zone.hory.spotlight.platform.InventoryContainerActions.findItem(selected.item.id)
                         minecraft.player?.closeContainer()
                         minecraft.setScreen(null)
+                    }
+                },
+                PaletteMenuAction("Open nearby container (access not guaranteed)", !current.live && located && sameDimension, group = "Container") {
+                    perform("Open nearby container") {
+                        zone.hory.spotlight.platform.InventoryContainerActions.openNearby(current, selected.item.id)
                     }
                 },
                 PaletteMenuAction("Open live source", current.live, group = "Inventory") {
@@ -341,28 +399,28 @@ class InventorySearchScreen(
                 else -> 0
             }
             if (step != 0) { setFocused(list); list.move(step); return true }
-            if (event.isConfirmation) { activateSelected(); return true }
+            if (event.isConfirmation) { openSelected(); return true }
         }
         return super.keyPressed(event)
     }
 
-    override fun getNarrationMessage(): Component = catalogText("Inventory search. $SCOPE. $total matches. $error $notice")
+    override fun getNarrationMessage(): Component = catalogText("Inventory search. ${inventoryHistoryStatus(historyEnabled)}. $SCOPE. $total matches. $platformStatus $error $notice")
 
     override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         g.fill(0, 0, width, height, SpotlightTheme.color(0xF0101722))
         menuBegin(g)
         super.render(g, mouseX, mouseY, delta)
-        g.themeText(font, catalogClip(font, "Inventory search · Click Find / Open · Right-click Actions", panelWidth), left, 8, SpotlightTheme.color(0xFFF2F5FC))
-        g.themeText(font, catalogClip(font, "This world/server · all dimensions · containers remembered when opened", panelWidth), left, 22, SpotlightTheme.color(0xFF9DADC3))
+        g.themeText(font, catalogClip(font, "Inventory search · Click or Enter for actions", panelWidth), left, 8, SpotlightTheme.color(0xFFF2F5FC))
+        g.themeText(font, catalogClip(font, inventoryHistoryStatus(historyEnabled), panelWidth), left, 22, SpotlightTheme.color(0xFF9DADC3))
         if (mouseX in left until left + panelWidth && mouseY in 20..32)
-            g.setTooltipForNextFrame(catalogText(SCOPE), mouseX, mouseY)
+            g.setTooltipForNextFrame(catalogText("${inventoryHistoryStatus(historyEnabled)}. $SCOPE"), mouseX, mouseY)
         val now = System.currentTimeMillis()
         val live = sources.count { it.live }
         val unknown = sources.count { !it.live && (it.observedAt <= 0 || it.observedAt > now) }
-        val summary = "${hits.size}/$total hits${if (total > INVENTORY_VISIBLE_LIMIT) " · capped at $INVENTORY_VISIBLE_LIMIT" else ""} · $live live / ${sources.size - live - unknown} stale / $unknown unknown sources${if (searching) " · Searching…" else ""}"
+        val summary = "${hits.size}/$total hits${if (total > INVENTORY_VISIBLE_LIMIT) " · capped at $INVENTORY_VISIBLE_LIMIT" else ""} · $live live / ${sources.size - live - unknown} stale / $unknown unknown sources${if (searching) " · Filtering… Back stops filtering only" else ""}"
         footer(g, summary, height - 38, false, mouseX, mouseY)
         footer(g, error.ifEmpty { notice }, height - 26, error.isNotEmpty(), mouseX, mouseY)
-        footer(g, "${sources.size} sources · ${InventorySearchIndex.SLOT_LIMIT} slots per container · refresh 10 ticks${if (bounded) " · slot input capped" else ""}${if (platformStatus.isNotEmpty()) " · $platformStatus" else ""}", height - 14, false, mouseX, mouseY)
+        footer(g, platformStatus.ifEmpty { "${sources.size} sources · ${InventorySearchIndex.SLOT_LIMIT} slots per container · refresh 10 ticks${if (bounded) " · slot input capped" else ""}" }, height - 14, false, mouseX, mouseY)
         menuEnd(g)
     }
 
@@ -373,7 +431,7 @@ class InventorySearchScreen(
     }
 
     private inner class HitList(height: Int, top: Int) : AbstractContainerWidget(
-        left, top, panelWidth, height, catalogText("Inventory results; arrows navigate; Enter finds or opens; right-click actions")) {
+        left, top, panelWidth, height, catalogText("Inventory results; arrows navigate; click or Enter for actions")) {
         private val cards = mutableListOf<Card>()
         private val layout get() = InventoryGridLayout(width)
         val columns get() = layout.columns
@@ -459,12 +517,13 @@ class InventorySearchScreen(
             override fun onClick(event: MouseButtonEvent, doubleClick: Boolean) {
                 selected = this
                 updateButtons()
-                if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) openSelected() else activateSelected()
+                openSelected()
             }
             override fun keyPressed(event: KeyEvent): Boolean {
                 if (!event.isConfirmation) return false
                 selected = this
-                activateSelected()
+                updateButtons()
+                openSelected()
                 return true
             }
             override fun renderWidget(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
@@ -493,6 +552,6 @@ class InventorySearchScreen(
     }
 
     private companion object {
-        const val SCOPE = "This world/server, all dimensions: player + open container + snapshots remembered automatically when containers are opened. Only opened containers are indexed; no chunk loading. Click highlights and opens nearby visible containers. No restore / give operations."
+        const val SCOPE = "This world/server, all dimensions: live player inventory and open containers are always searchable. Optional local persistence remembers containers when opened. Disabling retains searchable history; Clear… deletes history without changing your persistence choice. No chunk loading. Click or Enter shows actions; only Open nearby container attempts interaction. Back cancels result filtering, not recording. No restore / give operations."
     }
 }

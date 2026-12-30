@@ -19,6 +19,7 @@ class SpotlightClient(modEventBus: IEventBus) {
         internal var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun isOpenKeyDown(): Boolean = openKeyMapping?.isDown == true
         fun matchesOpenKey(keyCode: Int, scanCode: Int): Boolean = openKeyMapping?.matches(keyCode, scanCode) == true
     }
     private val key by lazy {
@@ -27,6 +28,17 @@ class SpotlightClient(modEventBus: IEventBus) {
     }
 
     init {
+        NeoForge.EVENT_BUS.addListener { _: net.neoforged.neoforge.event.TagsUpdatedEvent -> Spotlight.invalidateRegistry() }
+        modEventBus.addListener { event: net.neoforged.neoforge.registries.RegisterEvent ->
+            if (event.registryKey == net.minecraft.core.registries.Registries.ITEM) Spotlight.invalidateRegistry()
+            if (event.registryKey == net.minecraft.core.registries.Registries.BLOCK) BlockPalette.invalidateRegistry()
+        }
+        modEventBus.addListener { event: net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent ->
+            event.registerReloadListener(object : net.minecraft.server.packs.resources.SimplePreparableReloadListener<Unit>() {
+                override fun prepare(resources: net.minecraft.server.packs.resources.ResourceManager, profiler: net.minecraft.util.profiling.ProfilerFiller) { BlockPalette.invalidateRegistry() }
+                override fun apply(value: Unit, resources: net.minecraft.server.packs.resources.ResourceManager, profiler: net.minecraft.util.profiling.ProfilerFiller) { BlockPalette.invalidateRegistry() }
+            })
+        }
         // Open-path hooks/keybinds/ticks register FIRST so a bad config in initialize() cannot leave the mod half-armed.
         modEventBus.addListener { event: RegisterKeyMappingsEvent -> openKeyMapping = key; event.register(key) }
         modEventBus.addListener { event: FMLClientSetupEvent -> event.enqueueWork { initialize() } }
@@ -38,7 +50,7 @@ class SpotlightClient(modEventBus: IEventBus) {
             if (client.player == null && event.screen !is SpotlightScreen &&
                 event.screen.focused !is net.minecraft.client.gui.components.EditBox &&
                 openKeyMapping?.matches(event.keyCode, event.scanCode) == true) {
-                Spotlight.open(openedByKey = true)
+                Spotlight.open(openedByKey = true, suppressOpeningCharacter = true)
                 event.isCanceled = true
             } else if (!CommandHotkeys.onScreenKeyPress(zone.hory.spotlight.ui.KeyEvent(event.keyCode, event.scanCode, event.modifiers))) {
                 event.isCanceled = true
@@ -78,6 +90,7 @@ class SpotlightClient(modEventBus: IEventBus) {
         LocationActions.tick()
         FindTargets.tick()
         BackgroundTasks.tick()
+        BlockPalette.tick()
         RegionSelection.tick()
         CommandHotkeys.tick()
         ClientItemStorage.tick()

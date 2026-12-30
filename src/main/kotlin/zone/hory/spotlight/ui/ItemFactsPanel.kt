@@ -13,7 +13,7 @@ import java.util.Locale
 
 internal data class FactCard(val label: String, val value: String, val light: Int? = null)
 
-internal fun itemFactCards(value: ItemStack, blockInfo: ItemFacts.BlockInfo?): List<FactCard> = buildList {
+internal fun itemFactCards(value: ItemStack, blockInfo: ItemFacts.BlockInfo?, blockId: String? = null): List<FactCard> = buildList {
     if (blockInfo != null) {
         add(FactCard("Hardness", if (blockInfo.hardness < 0) "Unbreakable" else blockInfo.hardness.toString()))
         add(FactCard("Blast resistance", blockInfo.blastResistance.toString()))
@@ -25,17 +25,28 @@ internal fun itemFactCards(value: ItemStack, blockInfo: ItemFacts.BlockInfo?): L
         val separator = text.indexOf(": ")
         add(if (separator < 0) FactCard("Item", text) else FactCard(text.substring(0, separator), text.substring(separator + 2)))
     }
+    if (blockInfo != null && blockId != null) ItemFacts.contextFacts(blockId).forEach { fact ->
+        val text = fact.string
+        val split = text.indexOf(": ")
+        add(if (split < 0) FactCard("Assumption", text) else FactCard(text.substring(0, split), text.substring(split + 2)))
+    }
 }
 
 internal fun itemFactsText(value: ItemStack, blockInfo: ItemFacts.BlockInfo?, id: String?): Component =
-    Component.literal(itemFactCards(value, blockInfo).joinToString("\n") { "${it.label}: ${it.value}" } +
+    Component.literal(itemFactCards(value, blockInfo, id).joinToString("\n") { "${it.label}: ${it.value}" } +
         if (id == null) "" else "\n$id")
 
-internal fun itemFactsPreferredHeight(value: ItemStack, width: Int): Int {
-    val block = (value.item as? BlockItem)?.let { ItemFacts.block(BuiltInRegistries.BLOCK.getKey(it.block).toString()) }
-    val count = itemFactCards(value, block).size
-    val columns = if (width >= 300) 2 else 1
+private fun itemFactsColumns(width: Int) = if (width >= 300) 2 else 1
+
+private fun itemFactsHeight(count: Int, width: Int): Int {
+    val columns = itemFactsColumns(width)
     return 56 + ((count + columns - 1) / columns) * 40
+}
+
+internal fun itemFactsPreferredHeight(value: ItemStack, width: Int, blockId: String? = null): Int {
+    val blockKey = blockId ?: (value.item as? BlockItem)?.let { BuiltInRegistries.BLOCK.getKey(it.block).toString() }
+    val block = blockKey?.let(ItemFacts::block)
+    return itemFactsHeight(itemFactCards(value, block, blockKey).size, width)
 }
 
 internal class ItemFactsPanel(private val font: Font, x: Int, y: Int, width: Int, height: Int) :
@@ -45,23 +56,16 @@ internal class ItemFactsPanel(private val font: Font, x: Int, y: Int, width: Int
     private var id = ""
     private var cards = emptyList<FactCard>()
     private var blockInfo: ItemFacts.BlockInfo? = null
-    private var liveSignature = ""
 
-    private fun refreshLiveFacts() {
-        val base = itemFactCards(stack, blockInfo)
-        val live = if (blockInfo == null) emptyList() else ItemFacts.contextFacts(id).map { fact ->
-            val text = fact.string
-            val split = text.indexOf(": ")
-            if (split < 0) FactCard("Assumption", text) else FactCard(text.substring(0, split), text.substring(split + 2))
-        }
-        val signature = live.joinToString()
-        if (signature != liveSignature || cards.isEmpty()) {
-            liveSignature = signature
-            cards = base + live
-            setMessage(Component.empty().append(title).append(". ").append(cards.joinToString("\n") { "${it.label}: ${it.value}" }))
+    private fun refreshLiveFacts(force: Boolean = false) {
+        val updated = itemFactCards(stack, blockInfo, id)
+        if (force || updated != cards) {
+            cards = updated
+            setMessage(Component.empty().append(title).append(". ").append(cards.joinToString("\n") { "${it.label}: ${it.value}" }).append("\n$id"))
         }
     }
-    private val columns get() = if (width >= 300) 2 else 1
+    private val columns get() = itemFactsColumns(width)
+    val preferredHeight get() = itemFactsHeight(cards.size, width)
     private val cardWidth get() = ((width - 22 - (columns - 1) * 6) / columns).coerceAtLeast(1)
     private val cardHeight = 40
 
@@ -70,13 +74,11 @@ internal class ItemFactsPanel(private val font: Font, x: Int, y: Int, width: Int
         val blockKey = blockId ?: (value.item as? BlockItem)?.let { BuiltInRegistries.BLOCK.getKey(it.block).toString() }
         val block = blockKey?.let(ItemFacts::block)
         blockInfo = block
-        liveSignature = ""
-        cards = emptyList()
+
         id = blockKey ?: if (value.isEmpty) "" else BuiltInRegistries.ITEM.getKey(value.item).toString()
         title = if (value.isEmpty) block?.block?.name?.copy() ?: Component.empty() else value.hoverName.copy()
-        refreshLiveFacts()
+        refreshLiveFacts(force = true)
         visible = !value.isEmpty || block != null
-        setMessage(Component.empty().append(title).append(". ").append(itemFactsText(value, block, id)))
         setScrollAmount(0.0)
     }
 
@@ -84,7 +86,7 @@ internal class ItemFactsPanel(private val font: Font, x: Int, y: Int, width: Int
         output.add(net.minecraft.client.gui.narration.NarratedElementType.TITLE, message)
     }
 
-    override fun getInnerHeight(): Int = 48 + ((cards.size + columns - 1) / columns) * cardHeight
+    override fun getInnerHeight(): Int = preferredHeight - 8
 
     private fun clipped(text: String, available: Int): String {
         if (available <= 0) return ""

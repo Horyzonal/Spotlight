@@ -1,6 +1,14 @@
 package zone.hory.spotlight.platform
 
 import zone.hory.spotlight.core.storage.ItemVault
+import zone.hory.spotlight.ui.KitComparisonScreen
+import zone.hory.spotlight.ui.compareKit
+import net.minecraft.client.gui.components.Button
+import net.minecraft.client.gui.components.FittingMultiLineTextWidget
+import net.minecraft.client.multiplayer.MultiPlayerGameMode
+import net.minecraft.network.chat.Component
+import net.minecraft.world.item.ItemStack
+import net.minecraft.world.item.Items
 import net.minecraft.nbt.*
 import java.nio.file.Files
 
@@ -35,6 +43,65 @@ object ClientItemStorageCheck {
             put("Items", ListTag().apply { stacks.forEach { (slot, raw) -> add(raw.copy().apply { putByte("Slot", slot.toByte()) }) } })
         }
         val readStack: (CompoundTag) -> net.minecraft.world.item.ItemStack = { ClientItemStorage.decode(it) }
+
+        InventoryIndexClient().use { fixture ->
+            fixture.client.gameMode = MultiPlayerGameMode(fixture.client, fixture.connection)
+            check(fixture.client.gameMode?.playerMode == net.minecraft.world.level.GameType.SURVIVAL)
+            val player = fixture.player.inventory
+            val chest = fixture.openChest()
+            chest.menu.getSlot(0).set(ItemStack(Items.STONE, 64))
+            check(!ClientItemStorage.canManageKits())
+            fun blocked(action: () -> Unit) = check(runCatching(action).exceptionOrNull()?.message == "Creative mode required")
+            blocked { ClientItemStorage.saveKit("blocked") }
+            blocked { ClientItemStorage.replaceKit("blocked") }
+            blocked { ClientItemStorage.deleteKit("blocked") }
+            blocked { ClientItemStorage.restoreKit("blocked") }
+            blocked { ClientItemStorage.restoreLastKitBackup() }
+            val blocks = kit(mapOf(0 to rawStack(Items.STONE, 64), 40 to rawStack(Items.STONE, 64)))
+            val original = blocks.copy()
+            check(compareKit(kit()).contains("Empty kit"))
+            check(compareKit(blocks).contains("128 ×"))
+            player.setItem(2, ItemStack(Items.STONE, 55))
+            player.setItem(10, ItemStack(Items.STONE, 64))
+            player.setItem(3, ItemStack(Items.DIAMOND_SWORD))
+            val beforeCompare = List(player.containerSize) { player.getItem(it).copy() }
+            val screen = KitComparisonScreen(chest, "Blocks", blocks)
+            fixture.initScreen(screen, 320, 240)
+            fun report() = screen.children().filterIsInstance<FittingMultiLineTextWidget>().single().message.string
+            check(report().contains("9 ×") && report().contains("119/128"))
+            val sword = kit(mapOf(0 to encoded), fullSnapshot = false)
+            check(compareKit(sword).contains("1 ×"))
+            check(runCatching { compareKit(CompoundTag()) }.isFailure)
+            check(runCatching { compareKit(kit(mapOf(41 to encoded))) }.isFailure)
+            check(runCatching { compareKit(kit(mapOf(0 to rawStack(Items.STONE, 65)))) }.isFailure)
+            check(runCatching { compareKit(kit().apply { remove("KitVersion") }) }.isFailure)
+            check(runCatching { compareKit(kit(mapOf(0 to encoded.copy().apply { putInt("Count", 1) }))) }.isFailure)
+            check(runCatching { compareKit(kit(mapOf(0 to encoded.copy().apply { putInt("tag", 1) }))) }.isFailure)
+            check(beforeCompare.indices.all { ItemStack.matches(beforeCompare[it], player.getItem(it)) })
+            check(blocks == original && chest.menu.getSlot(0).item.count == 64)
+            player.setItem(40, stack.copy())
+            check(compareKit(sword).contains("All required items present"))
+            player.setItem(2, ItemStack(Items.STONE, 64))
+            screen.children().filterIsInstance<Button>().single { it.message.string == "Refresh" }.onPress()
+            check(report().contains("All required items present"))
+            player.getItem(2).setHoverName(Component.literal("Named stone"))
+            check(compareKit(blocks).contains("64/128"))
+            fun tagged(data: CompoundTag) = ItemStack(Items.STONE).apply {
+                getOrCreateTag().put("nested", data)
+            }
+            val separate = tagged(CompoundTag().apply { putInt("a", 1); putInt("b", 2) })
+            val joined = tagged(CompoundTag().apply { putInt("a:1, b", 2) })
+            player.setItem(4, joined)
+            val taggedKit = kit(mapOf(0 to ClientItemStorage.encode(separate)))
+            check(compareKit(taggedKit).contains("1 ×"))
+            player.setItem(4, separate)
+            check(compareKit(taggedKit).contains("All required items present"))
+            val display = player.getItem(2).getOrCreateTagElement("display")
+            display.putString("Name", "{")
+            check(runCatching { compareKit(blocks) }.isFailure && display.getString("Name") == "{")
+            player.getItem(2).setHoverName(Component.literal("x".repeat(70000)))
+            check(runCatching { compareKit(blocks) }.exceptionOrNull()?.message?.contains("metadata unavailable") == true)
+        }
 
         zone.hory.spotlight.ui.ClientChestMenuCheck.run({ it.save(CompoundTag()) }, readStack)
                 zone.hory.spotlight.ui.VaultInteractionCheck.run({ it.save(CompoundTag()) }, readStack)

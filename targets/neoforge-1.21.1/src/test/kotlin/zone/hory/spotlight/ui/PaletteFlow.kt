@@ -2,6 +2,15 @@ package zone.hory.spotlight.ui
 
 fun main() {
     SelectorModelCheck.main(emptyArray())
+    val loaded = mapOf("mod" to listOf("create", "minecraft"), "tag" to listOf("example:rocks/smooth"), "tier" to listOf("iron"))
+    fun complete(text: String) = completeSearchOperator(text, text.length, loaded)?.first
+    check(complete("!mo") == "!mod:")
+    check(complete("!-mod:cr") == "!-mod:create ")
+    check(complete("!stone -tag:rocks") == "!stone -tag:example:rocks/smooth ")
+    check(complete("!tier:w") == null && complete("!co") == null)
+    check(complete("!tier:i") == "!tier:iron " && complete("mod:c") == null)
+    check(completeSearchOperator("!mod:crbad stone", 7, loaded) == ("!mod:create stone" to 12))
+    check(completeSearchOperator("!mod:c", 0, loaded) == null)
     val cache = PaletteCandidates()
     val commands = listOf(
         zone.hory.spotlight.platform.SpotlightCommand("one", "One", execute = {}),
@@ -9,6 +18,15 @@ fun main() {
     )
     val items = listOf(zone.hory.spotlight.core.Entry("item:stone", "Stone", itemId = "stone"),
         zone.hory.spotlight.core.Entry("item:dirt", "Dirt", itemId = "dirt"))
+    // Reopening and returning to a blank query must produce rows without a worker/tick/input event.
+    repeat(3) {
+        val initial = checkNotNull(blankPaletteResults("", false, items, emptySet(), emptyList()))
+        check(initial == items && initial.isNotEmpty())
+        check(blankPaletteResults(" ", false, items, setOf(items[1].id), emptyList())?.first() == items[1])
+        check(blankPaletteResults("d", false, items, emptySet(), emptyList()) == null)
+        check(blankPaletteResults("", true, items, emptySet(), emptyList()) == null)
+        check(blankPaletteResults("", false, items, emptySet(), emptyList()) == initial)
+    }
     val context = Any()
     val aliases = mutableMapOf("one" to "first")
     val hotkeys = mutableMapOf<String, String>()

@@ -32,7 +32,7 @@ internal data class SelectorModel(val base: String, val options: List<SelectorOp
     fun text() = base + if (options.isEmpty()) "" else options.joinToString(",", "[", "]") { it.raw }
     fun set(key: String, value: String): SelectorModel {
         require(key.matches(Regex("[a-z_]+"))) { "Invalid selector flag" }
-        require(value.isNotBlank()) { "Enter flag value" }
+        require(value.isNotBlank() || key == "tag" && value.isEmpty()) { "Enter flag value" }
 
         val parsed = parse("$base[$key=$value]")
         require(parsed.options.size == 1) { "Enter one flag value" }
@@ -83,8 +83,9 @@ internal data class SelectorModel(val base: String, val options: List<SelectorOp
 
         private fun option(raw: String): SelectorOption {
             val key = raw.substringBefore('=').trim()
-            require('=' in raw && key.matches(Regex("[a-z_]+")) && raw.substringAfter('=').isNotBlank()) { "Expected flag=value" }
-            if (key == "tag" || key == "tags") require(raw.substringAfter('=').split(',').all { it.isNotBlank() }) { "Empty tag in list" }
+            val value = raw.substringAfter('=')
+            require('=' in raw && key.matches(Regex("[a-z_]+")) && (value.isNotBlank() || key == "tag" && value.isEmpty())) { "Expected flag=value" }
+            if ((key == "tag" || key == "tags") && value.isNotEmpty()) require(value.split(',').all { it.isNotBlank() }) { "Empty tag in list" }
             return SelectorOption(key, raw)
         }
     }

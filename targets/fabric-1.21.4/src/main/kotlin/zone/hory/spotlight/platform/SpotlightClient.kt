@@ -5,6 +5,11 @@ import zone.hory.spotlight.ui.SpotlightScreen
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper
+import net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents
+import net.fabricmc.fabric.api.event.registry.RegistryEntryAddedCallback
+import net.fabricmc.fabric.api.event.registry.RegistryIdRemapCallback
+import net.minecraft.core.Registry
+import net.minecraft.core.registries.BuiltInRegistries
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.KeyMapping
 
@@ -14,9 +19,18 @@ class SpotlightClient : ClientModInitializer {
         private var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun isOpenKeyDown(): Boolean = openKeyMapping?.isDown == true
         internal fun matchesOpenKey(event: zone.hory.spotlight.ui.KeyEvent): Boolean = openKeyMapping?.matches(event.key(), event.scancode()) == true
     }
     override fun onInitializeClient() {
+        CommonLifecycleEvents.TAGS_LOADED.register { _, client -> if (client) Spotlight.invalidateRegistry() }
+        fun <T : Any> watch(registry: Registry<T>, invalidate: () -> Unit) {
+            RegistryEntryAddedCallback.event(registry).register { _, _, _ -> invalidate() }
+            RegistryIdRemapCallback.event(registry).register { invalidate() }
+        }
+        watch(BuiltInRegistries.ITEM, Spotlight::invalidateRegistry)
+        watch(BuiltInRegistries.BLOCK, BlockPalette::invalidateRegistry)
+
         net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register { graphics, _ ->
             val client = net.minecraft.client.Minecraft.getInstance()
             if (client.screen == null)
@@ -32,7 +46,7 @@ class SpotlightClient : ClientModInitializer {
                 if (client.player == null && s !is SpotlightScreen &&
                     s.focused !is net.minecraft.client.gui.components.EditBox &&
                     openKeyMapping?.matches(key, scancode) == true) {
-                    Spotlight.open(openedByKey = true)
+                    Spotlight.open(openedByKey = true, suppressOpeningCharacter = true)
                     false
                 } else {
                     CommandHotkeys.onScreenKeyPress(zone.hory.spotlight.ui.KeyEvent(key, scancode, modifiers))
@@ -49,6 +63,7 @@ class SpotlightClient : ClientModInitializer {
             LocationActions.tick()
             FindTargets.tick()
             BackgroundTasks.tick()
+            BlockPalette.tick()
             RegionSelection.tick()
             CommandHotkeys.tick()
             ClientItemStorage.tick()

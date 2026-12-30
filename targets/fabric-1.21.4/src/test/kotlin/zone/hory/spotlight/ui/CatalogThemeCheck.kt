@@ -22,4 +22,19 @@ internal fun checkCatalogTheme() {
     check(catalogNativeColor(-1, 0xFFF2F5FC) == -1)
     check(!catalogCustomFrame())
     check(catalogText("preview").string == "preview")
+    check(colorPickerArgb(0x123456, null) == 0x123456)
+    for (alpha in listOf(0, 1, 127, 254, 255)) {
+        val color = colorPickerArgb(0xABCDEF, alpha)
+        check(color ushr 24 == alpha)
+        check(color and 0xFFFFFF == 0xABCDEF)
+    }
+    check(colorPickerArgb(0xABCDEF, 0x12345678 ushr 24) == 0x12ABCDEF)
+    check(colorPickerArgb(0xABCDEF, 0) == 0x00ABCDEF)
+    check(colorPickerArgb(0xABCDEF, 255) == 0xFFABCDEF.toInt())
+    listOf(-1, 256).forEach { alpha ->
+        check(runCatching { colorPickerArgb(0, alpha) }.exceptionOrNull() is IllegalArgumentException)
+    }
+    listOf(-1, 0x1000000).forEach { rgb ->
+        check(runCatching { colorPickerArgb(rgb, null) }.exceptionOrNull() is IllegalArgumentException)
+    }
 }

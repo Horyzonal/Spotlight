@@ -78,31 +78,24 @@ internal fun inventoryContainerInReach(distanceSquared: Double, reach: Double): 
     distanceSquared.isFinite() && distanceSquared >= 0 && reach.isFinite() && reach >= 0 && distanceSquared <= reach * reach
 
 internal object InventoryContainerActions {
-    fun activate(source: InventorySource, itemId: String) {
+    fun openNearby(source: InventorySource, itemId: String) {
         val client = Minecraft.getInstance()
         val player = requireNotNull(client.player) { "Join a world first" }
         val target = current(source)
         require(target.items.any { it.id == itemId && it.count > 0 }) { "Item no longer indexed in this container; search again" }
         val pos = loaded(target)
-        FindTargets.highlightBlock(pos)
-        client.gui.chat.addMessage(BlockHitActions.message(
-            "${target.name} · $itemId at ${pos.x}, ${pos.y}, ${pos.z}. Indexed contents may be stale.", pos, "[Look at container]"))
-        if (target.live && target.key != "player") {
-            InventorySearchIndex.open(target, requireNotNull(client.screen))
-            return
-        }
-        val hit = interactionHit(pos)
+        check(!target.live) { "Container is already open; use Open live source" }
+        val hit = requireNotNull(interactionHit(pos)) { "Move within reach and face an unobstructed container" }
         // An empty hand prevents a failed container interaction from placing or using a held item.
-        val hand = net.minecraft.world.InteractionHand.entries.firstOrNull { player.getItemInHand(it).isEmpty }
-        val gameMode = client.gameMode
+        val hand = requireNotNull(net.minecraft.world.InteractionHand.entries.firstOrNull { player.getItemInHand(it).isEmpty }) {
+            "Free one hand before opening the container"
+        }
+        check(!player.isSecondaryUseActive) { "Release sneak before opening the container" }
+        val gameMode = requireNotNull(client.gameMode) { "Join a world first" }
         player.closeContainer()
         client.setScreen(null)
-        if (hit != null && hand != null && !player.isSecondaryUseActive && gameMode != null) {
-            LookActions.at(hit.location.x, hit.location.y, hit.location.z)
-            gameMode.useItemOn(player, hand, hit)
-        } else if (hit != null && hand == null) {
-            notifySpotlight("Container highlighted; free one hand to open it without using a held item")
-        }
+        LookActions.at(hit.location.x, hit.location.y, hit.location.z)
+        gameMode.useItemOn(player, hand, hit)
     }
 
     private fun interactionHit(pos: BlockPos): net.minecraft.world.phys.BlockHitResult? {

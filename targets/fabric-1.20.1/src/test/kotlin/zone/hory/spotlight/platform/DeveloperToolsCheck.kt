@@ -3,6 +3,19 @@ package zone.hory.spotlight.platform
 /** Run main directly; needs Kotlin stdlib only, no game bootstrap or test framework. */
 object DeveloperToolsCheck {
     @JvmStatic fun main(args: Array<String>) {
+        check(!FeatureCapabilities.supports(FeatureCapabilities.Feature.ITEM_COMPONENTS))
+        check(!FeatureCapabilities.supportsCommand("spotlight:components"))
+        listOf("resources", "translations", "keybinds", "sound_manager").forEach {
+            check(FeatureCapabilities.supportsCommand("spotlight:$it")) { "Supported command hidden: $it" }
+        }
+        listOf("blocks", "items", "sounds", "effects").forEach {
+            check(FeatureCapabilities.supportsRegistry(it))
+        }
+        check(!FeatureCapabilities.supportsRegistry("components"))
+        listOf("", "unknown", "Items", " components ").forEach {
+            check(!FeatureCapabilities.supportsRegistry(it)) { "Accepted unknown registry: $it" }
+        }
+
         check(developerMatches("", "anything"))
         check(developerMatches("  STONE polished ", "minecraft:stone", "Polished block"))
         check(developerMatches("世界", "translation.key", "你好世界"))

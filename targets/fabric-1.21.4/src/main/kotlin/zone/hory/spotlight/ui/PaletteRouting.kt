@@ -17,6 +17,11 @@ internal val searchableSettings = listOf(
     zone.hory.spotlight.core.Entry("setting:hotkey", "Spotlight hotkey", "Open keybind keyboard shortcut controls"),
 )
 
+// Blank queries have no fuzzy work: populate initial rows without an asynchronous completion.
+internal fun blankPaletteResults(query: String, filtered: Boolean, entries: List<Entry>,
+    favorites: Set<String>, recent: List<String>): List<Entry>? =
+    if (!filtered && query.isBlank()) zone.hory.spotlight.core.Fuzzy.search(query, entries, favorites, recent, entries.size) else null
+
 internal enum class PaletteStage { ROOT, ITEMS, ACTIONS, QUANTITY, NUMBER, ENTITY, BLOCK, LOCATION, LOCATIONS }
 
 internal fun recommendations(stage: PaletteStage, query: String, held: Boolean, equipment: Boolean, banner: Boolean,

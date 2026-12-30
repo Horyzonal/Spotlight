@@ -15,6 +15,38 @@ object SelectorModelCheck {
             check(runCatching { SelectorModel.parse(bad) }.isFailure) { bad }
         }
         check(runCatching { model.set("tag", "x,limit=1") }.isFailure)
+        for (base in "seaprn") {
+            val selector = "@$base"
+            for (value in listOf("", "!", "test", "!test")) {
+                val text = "$selector[tag=$value]"
+                val parsed = SelectorModel.parse(text)
+                check(parsed.text() == text)
+                check(parsed.options == listOf(SelectorOption("tag", "tag=$value")))
+                check(SelectorModel.parse(selector).set("tag", value).text() == text)
+                check(SelectorModel.parse("$selector[tag=old]").set("tag", value).text() == text)
+                check(model.set("tag", value).text() == raw.dropLast(1) + ",tag=$value]")
+                check(parsed.set("tag", "updated").text() == "$selector[tag=updated]")
+                val command = "/execute as $text run say hello"
+                val span = requireNotNull(selectorSpan(command, 13))
+                check(command.substring(span) == text)
+                check(command.replaceRange(span.first, span.last + 1, parsed.text()) == command)
+            }
+        }
+        for (key in listOf("name", "type", "limit", "tags", "future")) {
+            check(runCatching { model.set(key, "") }.isFailure) { key }
+            check(runCatching { SelectorModel.parse("@e[$key=]") }.isFailure) { key }
+        }
+        for (value in listOf(" ", "\t", "\n", ",test", "test,,other", "test,")) {
+            check(runCatching { model.set("tag", value) }.isFailure) { value }
+            check(runCatching { SelectorModel.parse("@e[tag=$value]") }.isFailure) { value }
+        }
+        check(runCatching { model.set("bad-key", "") }.isFailure)
+        check(runCatching { SelectorModel.parse("@x") }.isFailure)
+        check(selectorSpan("/kill @x", 8) == null)
+        check(SelectorModel.parse("@n").text() == "@n")
+        check(selectorSpan("/kill @n", 8) == 6..7)
+        check(selectorSpan("/kill @n[type=", 14) == 6..13)
+        check(selectorSpan("/say \"@n[tag=]\"", 12) == null)
         println("Selector model checks passed")
     }
 }

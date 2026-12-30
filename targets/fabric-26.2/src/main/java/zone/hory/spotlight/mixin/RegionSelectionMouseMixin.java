@@ -5,6 +5,7 @@ import zone.hory.spotlight.platform.RegionSelection;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.input.InputQuirks;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -34,7 +35,10 @@ public abstract class RegionSelectionMouseMixin {
                 !client.isWindowActive() || !client.mouseHandler.isMouseGrabbed() || !RegionSelection.INSTANCE.active()) return;
         if (left) spotlight$leftDown = true;
         else spotlight$rightDown = true;
-        if (!held) RegionSelection.INSTANCE.selectPoint(button);
+        // Track physical buttons so releasing Control before the mouse still clears the press.
+        if (!held) RegionSelection.INSTANCE.selectPoint(
+                InputQuirks.SIMULATE_RIGHT_CLICK_WITH_LONG_LEFT_CLICK && left && (info.modifiers() & InputConstants.MOD_CONTROL) != 0
+                        ? InputConstants.MOUSE_BUTTON_RIGHT : button);
         ci.cancel();
     }
 }

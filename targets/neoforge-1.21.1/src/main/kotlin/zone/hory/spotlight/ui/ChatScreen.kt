@@ -121,11 +121,12 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
             (contentWidth - 106).coerceAtLeast(1), 22, catalogText("Message")))
         input.setMaxLength(256)
         input.value = drafts.value
+        drafts.edit(input.value)
         val currentInput = input
-        input.setResponder { text ->
+        input.setResponder {
             if (currentInput === input && !updatingInput) {
                 if (syncConnection()) return@setResponder
-                drafts.edit(text)
+                drafts.edit(currentInput.value)
             }
         }
         val fontButton = addRenderableWidget(catalogButton("Font: ${chatFont.label}", contentLeft + 12,
@@ -161,6 +162,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
     private fun restoreInput() {
         updatingInput = true
         try { input.value = drafts.value } finally { updatingInput = false }
+        drafts.edit(input.value)
     }
 
     private fun select(player: UUID?) {
@@ -277,6 +279,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
 
     private fun openEmojiPopup() {
         closeEmojiPopup()
+        isDragging = false
         emojiColumns = ((emojiPopupWidth - 24) / 80).coerceAtLeast(1)
         emojiCellWidth = (emojiPopupWidth - 24) / emojiColumns
         emojiRows = ((emojiPopupHeight - 104) / 42).coerceAtLeast(1)
@@ -298,9 +301,9 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         emojiCells.clear()
         if (::emojiSearch.isInitialized) removeWidget(emojiSearch)
         emojiOpen = false
+        isDragging = false
         setFocused(input)
         input.isFocused = true
-        input.setCursorPosition(input.value.length)
     }
 
     private fun emojiMaxOffset(results: List<Entry>): Int =
@@ -355,11 +358,10 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
 
     private fun insertEmoji(id: String?) {
         val emoji = emojiEntries().find { it.id == id }?.detail ?: return
-        input.value = drafts.value + emoji
-        setFocused(input)
-        input.isFocused = true
-        input.setCursorPosition(input.value.length)
+        if (input.value.length + emoji.length > 256) return
+        input.value = input.value + emoji
         closeEmojiPopup()
+        input.moveCursorToEnd(false)
     }
 
     override fun tick() {
@@ -467,6 +469,35 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
         }
     }
 
+    override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
+        if (!emojiOpen) return super.mouseClicked(mouseX, mouseY, button)
+        if (emojiSearch.isMouseOver(mouseX, mouseY)) {
+            emojiSearch.mouseClicked(mouseX, mouseY, button)
+            setFocused(emojiSearch)
+        } else {
+            emojiCells.firstOrNull { it.isMouseOver(mouseX, mouseY) }?.mouseClicked(mouseX, mouseY, button)
+        }
+        return true
+    }
+
+    override fun mouseReleased(mouseX: Double, mouseY: Double, button: Int): Boolean {
+        if (!emojiOpen) return super.mouseReleased(mouseX, mouseY, button)
+        emojiSearch.mouseReleased(mouseX, mouseY, button)
+        return true
+    }
+
+    override fun mouseDragged(mouseX: Double, mouseY: Double, button: Int, dx: Double, dy: Double): Boolean {
+        if (!emojiOpen) return super.mouseDragged(mouseX, mouseY, button, dx, dy)
+        if (emojiSearch.isFocused) emojiSearch.mouseDragged(mouseX, mouseY, button, dx, dy)
+        return true
+    }
+
+    override fun mouseMoved(mouseX: Double, mouseY: Double) {
+        if (!emojiOpen) { super.mouseMoved(mouseX, mouseY); return }
+        emojiSearch.mouseMoved(mouseX, mouseY)
+        emojiCells.forEach { it.mouseMoved(mouseX, mouseY) }
+    }
+
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontal: Double, vertical: Double): Boolean {
         if (emojiOpen && mouseX >= emojiPopupLeft && mouseX < emojiPopupLeft + emojiPopupWidth &&
             mouseY >= emojiPopupTop + 38 && mouseY < emojiPopupTop + emojiPopupHeight - 38) {
@@ -475,6 +506,7 @@ class ChatScreen(private val parent: Screen?) : Screen(catalogText("Chat")) {
             refreshEmoji()
             return true
         }
+        if (emojiOpen) return true
         if (mouseX < contentLeft && mouseY >= top + 88) {
             tabOffset = (tabOffset - vertical.toInt()).coerceIn(0,
                 (ChatHistory.conversations().size - (panelHeight - 100) / 32).coerceAtLeast(0))

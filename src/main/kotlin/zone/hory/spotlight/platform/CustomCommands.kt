@@ -53,6 +53,8 @@ object CustomCommands {
     private var initialized = false
     private var fingerprint: String = ""
     private var ticks = 0
+    @Volatile internal var generation = 0L
+        private set
 
     fun all(): List<CustomCommand> {
         if (!initialized) reload()
@@ -98,6 +100,7 @@ object CustomCommands {
         unavailable = if (c.menuSafe) { { null } } else { ::worldUnavailable },
         access = CommandAccess(menuSafe = c.menuSafe, minPermission = c.permission),
     ) { ctx ->
+        check(all().any { it == c }) { "Custom command changed; select it again" }
         if (ctx.text.isEmpty() && needsArgs(c.template)) {
             // leave the slash command open so the player can add arguments
             Spotlight.requestedCommandId = null
@@ -154,6 +157,7 @@ object CustomCommands {
         val changed = active != loaded
         bundleList = bundles
         loaded = active
+        if (changed) generation++
         fingerprint = fingerprint()
         initialized = true
         if (errors.isNotEmpty()) {

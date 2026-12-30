@@ -17,6 +17,10 @@ class BlockPaletteScreen(private val parent: Screen, private val blockId: String
     private var from = "#202020"
     private var to = "#EEEEEE"
     private var steps = "8"
+    private var similarColor: Int? = null
+    private var fullBlocksOnly = false
+    private var fullBlockColors: List<BlockPaletteColor>? = null
+    private lateinit var fullBlocksToggle: net.minecraft.client.gui.components.Button
     private var result: BlockPalette.Result? = null
     private var status = "Loading loaded-pack textures…"
     private var rows = emptyList<BlockPaletteColor>()
@@ -37,6 +41,7 @@ class BlockPaletteScreen(private val parent: Screen, private val blockId: String
         listOf("family", "similar", "gradient").forEachIndexed { i, name ->
             addRenderableWidget(catalogButton(name.replaceFirstChar { it.uppercase() }, left + i * cell, 28, cell) {
                 mode = name
+                fullBlocksToggle.active = mode == "gradient"
                 updateRows()
             })
         }
@@ -47,11 +52,25 @@ class BlockPaletteScreen(private val parent: Screen, private val blockId: String
                 setResponder { change(it); updateRows() }
             }
         }
-        field(left, cell - 4, "Start sRGB #RRGGBB", from) { from = it }
-        field(left + cell, cell - 4, "End sRGB #RRGGBB", to) { to = it }
+        fun pick(label: String, x: Int, value: String, update: (String) -> Unit) {
+            addRenderableWidget(catalogButton("$label $value", x, 54, (cell - 4).coerceAtLeast(1)) {
+                minecraft.setScreen(ColorPickerScreen(this, BlockPaletteMath.parseHex(value) ?: 0) { rgb ->
+                    update(BlockPaletteMath.hex(rgb))
+                    updateRows()
+                })
+            })
+        }
+        pick("Start", left, from) { from = it }
+        pick("End", left + cell, to) { to = it }
         field(left + 2 * cell, cell, "Gradient steps 2–16", steps) { steps = it }
-        val body = addRenderableWidget(object : AbstractTextAreaWidget(left, 110, panel,
-            (height - 142).coerceAtLeast(1), catalogText("Block palette results"), defaultSettings(6)) {
+        fullBlocksToggle = addRenderableWidget(catalogButton(fullBlocksLabel(), left, 78, panel) {
+            fullBlocksOnly = !fullBlocksOnly
+            fullBlocksToggle.message = catalogText(fullBlocksLabel())
+            updateRows()
+        })
+        fullBlocksToggle.active = mode == "gradient"
+        val body = addRenderableWidget(object : AbstractTextAreaWidget(left, 134, panel,
+            (height - 166).coerceAtLeast(1), catalogText("Block palette results"), defaultSettings(6)) {
             override fun getInnerHeight() = rows.size * 24
             override fun extractContents(g: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
                 rows.forEachIndexed { i, row ->
@@ -77,6 +96,16 @@ class BlockPaletteScreen(private val parent: Screen, private val blockId: String
                                 })
                 defaultButtonNarrationText(output)
             }
+        })
+        addRenderableWidget(catalogButton("Pick similar color", left + minOf(114, panel / 3), (height - 26).coerceAtLeast(0),
+            (panel - minOf(114, panel / 3)).coerceAtLeast(1)) {
+            val initial = similarColor ?: result?.colors?.firstOrNull { it.id == BlockPalette.validId(blockId)?.toString() }?.rgb ?: 0x808080
+            minecraft.setScreen(ColorPickerScreen(this, initial) { rgb ->
+                similarColor = rgb
+                mode = "similar"
+                fullBlocksToggle.active = false
+                updateRows()
+            })
         })
         addRenderableWidget(catalogButton("Back (Esc)", left, (height - 26).coerceAtLeast(0), minOf(110, panel)) { onClose() })
         setInitialFocus(body)
@@ -105,11 +134,14 @@ class BlockPaletteScreen(private val parent: Screen, private val blockId: String
             if (serial == requestSerial) {
                 pending = false
                 result = it
+                fullBlockColors = null
                 updateRows()
             }
         }
         if (!accepted) { pending = false; status = "Texture worker busy; retrying…" }
     }
+
+    private fun fullBlocksLabel() = "Full blocks only: ${if (fullBlocksOnly) "On" else "Off"} · gradient · default collision shape"
 
     private fun updateRows() {
         targets = emptyList()
@@ -119,12 +151,13 @@ class BlockPaletteScreen(private val parent: Screen, private val blockId: String
         rows = when (mode) {
             "similar" -> {
                 val selected = byId[canonical]
-                if (selected == null) {
+                val target = similarColor ?: selected?.rgb
+                if (target == null) {
                     status = "Selected block has no supported representative texture"
                     emptyList()
                 } else {
-                    status = "Nearest Oklab colors · ${BlockPaletteMath.hex(selected.rgb)} · ${data.unavailable} unsupported"
-                    BlockPaletteMath.similar(data.colors.filter { it.id != canonical }, selected.rgb)
+                    status = "Nearest Oklab colors · ${BlockPaletteMath.hex(target)} · ${data.unavailable} unsupported"
+                    BlockPaletteMath.similar(data.colors.filter { similarColor != null || it.id != canonical }, target)
                 }
             }
             "gradient" -> {
@@ -132,12 +165,19 @@ class BlockPaletteScreen(private val parent: Screen, private val blockId: String
                 val b = BlockPaletteMath.parseHex(to)
                 val count = steps.toIntOrNull()
                 if (a == null || b == null || count == null || count !in 2..16) {
-                    status = "Enter two sRGB #RRGGBB colors; steps 2–16"
+                    status = "Choose Start and End colors; steps 2–16"
                     emptyList()
                 } else {
-                    status = "Oklab interpolation / nearest · repeated nearest blocks allowed · ${data.unavailable} unsupported"
-                    targets = BlockPaletteMath.targets(a, b, count)
-                    BlockPaletteMath.gradient(data.colors, a, b, count)
+                    val colors = if (fullBlocksOnly) fullBlockColors ?: data.colors.filter { BlockPalette.isFullBlock(it.id) }
+                        .also { fullBlockColors = it } else data.colors
+                    if (colors.isEmpty()) {
+                        status = "No supported ${if (fullBlocksOnly) "full blocks" else "blocks"} available for this gradient"
+                        emptyList()
+                    } else {
+                        status = "Oklab nearest · ${if (fullBlocksOnly) "full blocks only" else "all shapes"} · repeats allowed · ${data.unavailable} unsupported"
+                        targets = BlockPaletteMath.targets(a, b, count)
+                        BlockPaletteMath.gradient(colors, a, b, count)
+                    }
                 }
             }
             else -> {
@@ -154,8 +194,8 @@ class BlockPaletteScreen(private val parent: Screen, private val blockId: String
         menuBegin(g)
         val available = (width - 16).coerceAtLeast(1)
         g.themeText(font, catalogClip(font, "Block palette · $mode · ${blockId.take(256)}", available), 8, 10, SpotlightTheme.color(0xFFF2F5FC))
-        g.themeText(font, catalogClip(font, status, available), 8, 80, SpotlightTheme.color(0xFFF2F5FC))
-        g.themeText(font, catalogClip(font, "Representative texture mean (sRGB); not exact appearance. No tint, animation, shaders or special renderers.", available), 8, 94, SpotlightTheme.color(0xFFB3BCD0))
+        g.themeText(font, catalogClip(font, status, available), 8, 104, SpotlightTheme.color(0xFFF2F5FC))
+        g.themeText(font, catalogClip(font, "Representative texture mean (sRGB); not exact appearance. No tint, animation, shaders or special renderers.", available), 8, 118, SpotlightTheme.color(0xFFB3BCD0))
         super.extractRenderState(g, mouseX, mouseY, delta)
         menuEnd(g)
     }

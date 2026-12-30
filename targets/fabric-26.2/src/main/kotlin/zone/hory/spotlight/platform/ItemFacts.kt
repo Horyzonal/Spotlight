@@ -8,6 +8,7 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.FireBlock
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.core.BlockPos
+import net.minecraft.core.Holder
 import net.minecraft.core.component.DataComponents
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
@@ -94,11 +95,22 @@ object ItemFacts {
         return BlockInfo(block, state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
             block.explosionResistance, state.lightEmission, state.pistonPushReaction.name, odds[0], odds[1])
     }
-    fun searchMetadata(stack: ItemStack): List<String> = buildList {
+
+    fun searchMetadata(stack: ItemStack): List<String> = stackMetadata(stack, includeStored = true)
+
+    internal fun stackMetadata(stack: ItemStack, includeStored: Boolean): List<String> = buildList {
         add("stack:${stack.maxStackSize}")
         if (stack.maxDamage > 0) add("durability:${stack.maxDamage}")
         if (stack.has(DataComponents.FOOD)) add("is:food")
-        if (!stack.getOrDefault(DataComponents.ENCHANTMENTS, net.minecraft.world.item.enchantment.ItemEnchantments.EMPTY).isEmpty) add("is:enchanted")
+        if (stack.get(DataComponents.ENCHANTMENTS)?.isEmpty == false ||
+            (includeStored && stack.get(DataComponents.STORED_ENCHANTMENTS)?.isEmpty == false)) add("is:enchanted")
+    }
+
+    internal fun operatorMetadata(base: List<String>, holder: Holder<*>, color: String?): List<String> = buildList {
+        // Replace the legacy fuzzy-only logs alias with the actual qualified holder tags.
+        addAll(base.filterNot { it == "tag:logs" })
+        holder.tags().forEach { add("tag:${it.location()}") }
+        if (color != null) add("color:$color")
     }
 
     fun searchMetadata(id: String, block: Block): List<String> {
@@ -109,7 +121,7 @@ object ItemFacts {
             "light:${state.lightEmission}",
             *tools.toTypedArray(),
             tier?.let { "tier:$it" },
-            "stack:${ItemStack(block.asItem()).maxStackSize}",
+            block.asItem().takeIf { it.builtInRegistryHolder().areComponentsBound() }?.let { "stack:${ItemStack(it).maxStackSize}" },
 
             if (state.`is`(net.minecraft.tags.BlockTags.LOGS)) "tag:logs" else null,
         )

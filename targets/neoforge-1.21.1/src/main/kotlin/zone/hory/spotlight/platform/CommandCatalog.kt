@@ -168,7 +168,8 @@ internal object CommandCatalog {
             SelectionKind.ENTITIES -> listOf(
                 entry("@s", "Me", "Executing entity", kind), entry("@a", "Everyone", "All players", kind),
                 entry("@p", "Nearest player", "Nearest player", kind), entry("@r", "Random player", "Random player", kind),
-                entry("@e", "All entities", "Entity selector", kind)
+                entry("@e", "All entities", "Entity selector", kind),
+                entry("@n", "Nearest entity", "Nearest entity", kind)
             )
             SelectionKind.ADVANCEMENTS -> client.connection?.advancements?.tree?.nodes()?.map {
                 val holder = it.holder()

@@ -9,13 +9,11 @@ import net.minecraft.client.Minecraft
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.data.BlockFamilies
 import net.minecraft.resources.ResourceLocation
-import net.minecraft.server.packs.resources.ReloadableResourceManager
 import net.minecraft.server.packs.resources.ResourceManager
-import net.minecraft.server.packs.resources.SimplePreparableReloadListener
-import net.minecraft.util.profiling.ProfilerFiller
 import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -33,39 +31,105 @@ object BlockPalette {
     private val colors = mutableMapOf<String, Int?>()
     private val textures = mutableMapOf<String, Int?>()
 
+    internal fun isFullBlock(id: String): Boolean {
+        val key = validId(id) ?: return false
+        if (!BuiltInRegistries.BLOCK.containsKey(key)) return false
+        val block = BuiltInRegistries.BLOCK.get(key) ?: return false
+        return block.defaultBlockState().isCollisionShapeFullBlock(
+            net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO)
+    }
+
     fun validId(text: String): ResourceLocation? = text.takeIf { it.length in 1..256 && !it.contains("..") && !it.startsWith('/') }
         ?.let(ResourceLocation::tryParse)?.takeIf { !it.path.contains("//") }
 
+    private var snapshotEpoch = -1L
+    private var blockIds: List<ResourceLocation>? = null
+    internal var operatorColors: Map<String, String>? = null
+        private set
+    private enum class ColorRequest { IDLE, QUEUED, BUSY, LOADING }
+    private var requestState = ColorRequest.IDLE
+
+    internal fun invalidateRegistry() { epoch.incrementAndGet() }
+
     /** Call on client thread. Listener invalidates even when the manager object is reused. */
     fun generation(): Long {
-        val next = Minecraft.getInstance().resourceManager
+        val client: Minecraft? = Minecraft.getInstance()
+        val next = client?.resourceManager
         if (manager !== next) {
             manager = next
             epoch.incrementAndGet()
-            if (next is ReloadableResourceManager) next.registerReloadListener(object : SimplePreparableReloadListener<Unit>() {
-                override fun prepare(resources: ResourceManager, profiler: ProfilerFiller) { epoch.incrementAndGet() }
-                override fun apply(value: Unit, resources: ResourceManager, profiler: ProfilerFiller) { epoch.incrementAndGet() }
-            })
         }
-        return epoch.get()
+        val current = epoch.get()
+        if (snapshotEpoch != current) {
+            snapshotEpoch = current
+            blockIds = null
+            operatorColors = null
+            requestState = ColorRequest.IDLE
+        }
+        return current
+    }
+
+    // Representative texture's alpha-weighted sRGB mean, nearest fixed dye RGB by squared
+    // OKLab distance. First anchor wins ties; unsupported textures have no color token.
+    private val anchors = linkedMapOf(
+        "white" to 0xF9FFFE, "orange" to 0xF9801D, "magenta" to 0xC74EBD, "light_blue" to 0x3AB3DA,
+        "yellow" to 0xFED83D, "lime" to 0x80C71F, "pink" to 0xF38BAA, "gray" to 0x474F52,
+        "light_gray" to 0x9D9D97, "cyan" to 0x169C9C, "purple" to 0x8932B8, "blue" to 0x3C44AA,
+        "brown" to 0x835432, "green" to 0x5E7C16, "red" to 0xB02E26, "black" to 0x1D1D21,
+    )
+    internal fun colorName(rgb: Int): String = anchors.minBy { BlockPaletteMath.distance(rgb, it.value) }.key
+
+    internal fun requestOperatorColors() {
+        generation()
+        if (manager != null && operatorColors == null && requestState == ColorRequest.IDLE) requestState = ColorRequest.QUEUED
+    }
+
+    internal fun operatorColorStatus(): String? {
+        generation()
+        return when {
+            manager == null -> "Block colors unavailable: no resource manager"
+            requestState == ColorRequest.BUSY -> "Block palette busy; retrying…"
+            requestState != ColorRequest.IDLE -> "Loading block texture colors…"
+            operatorColors == null -> "Block colors not loaded; use !color: to request them"
+            operatorColors.isNullOrEmpty() -> "Block colors unavailable; check resource packs and reload"
+            else -> null
+        }
+    }
+
+    internal fun tick() {
+        if (requestState != ColorRequest.QUEUED && requestState != ColorRequest.BUSY) return
+        val generation = generation()
+        if (requestState == ColorRequest.IDLE) return // Reload while waiting for a slot.
+        val accepted = submit(generation, { rows, _ -> rows.associate { it.id to colorName(it.rgb) } }) { names ->
+            operatorColors = names.orEmpty()
+            requestState = ColorRequest.IDLE
+        }
+        requestState = if (accepted) ColorRequest.LOADING else ColorRequest.BUSY
     }
 
     /** Callback on client thread; stale reload results are dropped. False means bounded queue busy. */
     fun request(blockId: String, callback: (Result) -> Unit): Boolean {
-        val client = Minecraft.getInstance()
         val generation = generation()
-        val resources = client.resourceManager
         val id = validId(blockId)
         if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) {
             callback(Result(emptyList(), emptyList(), "None", 0, "Invalid or unknown block ID"))
             return true
         }
-        val canonical = id.toString()
-        val family = family(canonical)
-        val ids = BuiltInRegistries.BLOCK.keySet().map { it.toString() }.sorted().take(8192)
+        val family = family(id.toString())
+        return submit(generation, { rows, count ->
+            Result(rows, family.first, family.second, count - rows.size,
+                "Representative model texture; variants, tint, animation, shaders and special renderers not reproduced. Registry scan capped at 8192 blocks.")
+        }) { callback(it ?: Result(emptyList(), family.first, family.second, 0, "Block texture analysis failed")) }
+    }
+
+    private fun <T : Any> submit(generation: Long, finish: (List<BlockPaletteColor>, Int) -> T, callback: (T?) -> Unit): Boolean {
+        val client = Minecraft.getInstance()
+        val resources = client.resourceManager
+        val snapshot = blockIds ?: BuiltInRegistries.BLOCK.keySet().toList().also { blockIds = it }
         return try {
-            worker.execute {
-                if (epoch.get() != generation) return@execute
+            CompletableFuture.supplyAsync<T?>({
+                if (epoch.get() != generation) return@supplyAsync null
+                val ids = snapshot.map { it.toString() }.sorted().take(8192)
                 if (cachedEpoch != generation) {
                     colors.clear()
                     textures.clear()
@@ -73,7 +137,7 @@ object BlockPalette {
                 }
                 val rows = ArrayList<BlockPaletteColor>()
                 for (key in ids) {
-                    if (epoch.get() != generation) return@execute
+                    if (epoch.get() != generation) return@supplyAsync null
                     val rgb = if (colors.containsKey(key)) colors[key] else {
                         val resolver = PaletteTextureResolver { path, cap ->
                             resources.getResource(path).orElse(null)?.open()?.use { stream ->
@@ -93,10 +157,14 @@ object BlockPalette {
                     }
                     if (rgb != null) rows += BlockPaletteColor(key, rgb)
                 }
-                client.execute {
-                    if (epoch.get() == generation) callback(Result(rows.toList(), family.first, family.second,
-                        ids.size - rows.size, "Representative model texture; variants, tint, animation, shaders and special renderers not reproduced. Registry scan capped at 8192 blocks."))
-                }
+                finish(rows, ids.size)
+            }, worker).whenComplete { result, failure ->
+                client.tell(Runnable {
+                    if (generation == generation()) {
+                        if (failure != null) org.slf4j.LoggerFactory.getLogger("spotlight").warn("Block palette worker failed", failure)
+                        callback(result)
+                    }
+                })
             }
             true
         } catch (_: java.util.concurrent.RejectedExecutionException) { false }

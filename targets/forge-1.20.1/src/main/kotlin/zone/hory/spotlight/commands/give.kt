@@ -21,6 +21,8 @@ internal fun registerGive() {
 private fun commandGive(context: CommandContext) {
     worldUnavailable()?.let { error(it) }
     val id = requireNotNull(context.itemId) { "Choose an item" }
+    val limit = Spotlight.stack(id).maxStackSize * 100
+    require(context.quantity in 1..limit) { "Quantity must be between 1 and $limit" }
     Spotlight.executeSlash("/give @s $id ${context.quantity}")
     notifySpotlight("Requested ${context.quantity} × $id via /give")
 }

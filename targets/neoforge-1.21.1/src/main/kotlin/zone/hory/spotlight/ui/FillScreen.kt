@@ -88,6 +88,7 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
     private var filterTarget = false
     private var chosenBlock: String? = initialBlock
     private var replaceBlock: String? = null
+    private var filterPending = false
     private val queries = arrayOf("", "")
     private val selections = intArrayOf(0, 0)
     private val offsets = intArrayOf(0, 0)
@@ -125,11 +126,15 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
         search.setMaxLength(32768)
         search.setHint(catalogText("Search blocks or registry IDs"))
         search.value = query
-        search.setResponder { query = it; selected = 0; offset = 0; error = null; refresh() }
+        search.setResponder {
+            query = it; selected = 0; offset = 0; error = null; focusStartPending = false
+            if (filterTarget) { replaceBlock = null; filterPending = true }
+            refresh()
+        }
         lateinit var modeButton: Button
         modeButton = addRenderableWidget(catalogButton("Mode: $mode", left, height - 128, panelWidth * 2 / 3 - 2) {
             val next = modes[(modes.indexOf(mode) + 1) % modes.size]
-            if (replaceBlock != null && next != "replace") {
+            if ((replaceBlock != null || filterPending) && next != "replace") {
                 error = "Clear Replace only with Any block before changing mode"
                 refresh()
                 triggerImmediateNarration(true)
@@ -143,6 +148,7 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
         anyBlockButton = addRenderableWidget(catalogButton("Any block", left + panelWidth * 2 / 3 + 2,
             height - 128, panelWidth / 3 - 2) {
             replaceBlock = null
+            filterPending = false
             error = null
             refresh()
         })
@@ -155,7 +161,7 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
 
     override fun tick() {
         super.tick()
-        if (focusStartPending) { focusStartPending = false; setFocused(startButton) }
+        if (focusStartPending) { focusStartPending = false; if (!filterPending) setFocused(startButton) }
         if (++ticks % 20 != 0) return
         val current = Spotlight.blocks()
         if (current != entries) {
@@ -179,7 +185,11 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
         offset = offsets[next]
         search.setResponder { }
         search.value = query
-        search.setResponder { query = it; selected = 0; offset = 0; error = null; refresh() }
+        search.setResponder {
+            query = it; selected = 0; offset = 0; error = null; focusStartPending = false
+            if (filterTarget) { replaceBlock = null; filterPending = true }
+            refresh()
+        }
         error = null
         refresh()
         setFocused(search)
@@ -187,7 +197,7 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
 
     private fun choose() {
         val block = results.getOrNull(selected)?.detail ?: return
-        if (filterTarget) replaceBlock = block else chosenBlock = block
+        if (filterTarget) { replaceBlock = block; filterPending = false } else chosenBlock = block
         error = null
     }
 
@@ -208,16 +218,17 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
                 choose()
                 refresh()
                 setFocused(search)
-                focusStartPending = chosenBlock != null
+                focusStartPending = chosenBlock != null && !filterPending
             })
         }
         markSelected(rows, offset, selected)
         fillTargetButton.message = catalogText(
             "${if (!filterTarget) "• " else ""}Fill with: ${chosenBlock ?: if (!filterTarget) results.getOrNull(selected)?.detail ?: "Choose block" else "Choose block"}")
         filterTargetButton.message = catalogText(
-            "${if (filterTarget) "• " else ""}Replace only: ${replaceBlock ?: "Any block"}")
+            "${if (filterTarget) "• " else ""}Replace only: ${replaceBlock ?: if (filterPending) "Choose matching block" else "Any block"}")
         filterTargetButton.active = mode == "replace"
-        anyBlockButton.active = replaceBlock != null
+        anyBlockButton.active = replaceBlock != null || filterPending
+        startButton.active = !filterPending
         search.message = catalogText("${if (filterTarget) "Replace only" else "Fill with"}. Search blocks or registry IDs. " +
             "${results.getOrNull(selected)?.let { "${it.title}, ${it.detail}" } ?: "No matches"}. ${error.orEmpty()}")
         if (hadRowFocus) setFocused(search)
@@ -232,6 +243,7 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
 
     private fun start() {
         try {
+            require(!filterPending) { "Choose a matching replacement block or clear with Any block" }
             regionCommandUnavailable("fill")?.let { error(it) }
             val block = requireNotNull(chosenBlock ?: results.getOrNull(selected)?.detail.takeUnless { filterTarget }) {
                 "Choose a matching fill block first"
@@ -241,6 +253,7 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
             require(replaceBlock == null || available.any { it.detail == replaceBlock }) { "Replacement block no longer available" }
             RegionSelection.startFill(block, mode, replaceBlock)
         } catch (failure: Exception) {
+            if (filterPending) setFocused(search)
             error = failure.message ?: "Cannot start fill selection"
             search.message = catalogText("Search blocks. $error")
             triggerImmediateNarration(true)
@@ -252,14 +265,14 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
         if (event.isEscape) {
             when {
                 filterTarget -> target(false)
-                replaceBlock != null -> { replaceBlock = null; error = null; refresh() }
+                replaceBlock != null || filterPending -> { replaceBlock = null; filterPending = false; error = null; refresh() }
                 chosenBlock != null -> { chosenBlock = null; error = null; refresh(); setFocused(search) }
                 else -> onClose()
             }
             return true
         }
         if (event.isConfirmation && !event.hasAltDown() && (search.isFocused || primaryModifier(event))) {
-            if (filterTarget && !primaryModifier(event)) { choose(); refresh(); focusStartPending = chosenBlock != null } else start()
+            if (filterTarget && !primaryModifier(event)) { choose(); refresh(); focusStartPending = chosenBlock != null && !filterPending } else start()
             return true
         }
         if (search.isFocused && !primaryModifier(event) && !event.hasAltDown() && (event.isDown || event.isUp)) {
@@ -283,7 +296,7 @@ class FillScreen(private val parent: Screen?, initialBlock: String? = null) : Sc
         icons.forEachIndexed { index, icon -> icon.render(graphics, left + 3, 86 + index * rowStep) }
         val help = listOf(
             error ?: results.getOrNull(selected)?.detail ?: "No matching blocks",
-            if (mode == "replace") "Replace only: ${replaceBlock ?: "Any block"} · Any block clears filter" else fillModeHelp(mode),
+            if (mode == "replace") "Replace only: ${replaceBlock ?: if (filterPending) "Choose matching block" else "Any block"} · Any block clears filter" else fillModeHelp(mode),
             "LMB first corner · RMB second · Enter send · Esc cancels",
             "Selection uses existing flight mode only; server checks permissions.",
         )

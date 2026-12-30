@@ -7,6 +7,7 @@ import net.minecraft.tags.FluidTags
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.FireBlock
 import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.core.Holder
 import net.minecraft.core.BlockPos
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.ResourceLocation
@@ -94,11 +95,21 @@ object ItemFacts {
         return BlockInfo(block, state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
             block.explosionResistance, state.lightEmission, state.pistonPushReaction.name, odds[0], odds[1])
     }
-    fun searchMetadata(stack: ItemStack): List<String> = buildList {
+    fun searchMetadata(stack: ItemStack): List<String> = stackMetadata(stack, includeStored = true)
+
+    internal fun stackMetadata(stack: ItemStack, includeStored: Boolean): List<String> = buildList {
         add("stack:${stack.maxStackSize}")
         if (stack.maxDamage > 0) add("durability:${stack.maxDamage}")
         if (stack.isEdible) add("is:food")
-        if (stack.isEnchanted) add("is:enchanted")
+        if (stack.isEnchanted ||
+            (includeStored && !net.minecraft.world.item.EnchantedBookItem.getEnchantments(stack).isEmpty())) add("is:enchanted")
+    }
+
+    internal fun operatorMetadata(base: List<String>, holder: Holder<*>, color: String?): List<String> = buildList {
+        // Replace the legacy fuzzy-only logs alias with the actual qualified holder tags.
+        addAll(base.filterNot { it == "tag:logs" })
+        holder.tags().forEach { add("tag:${it.location()}") }
+        if (color != null) add("color:$color")
     }
 
     fun searchMetadata(id: String, block: Block): List<String> {

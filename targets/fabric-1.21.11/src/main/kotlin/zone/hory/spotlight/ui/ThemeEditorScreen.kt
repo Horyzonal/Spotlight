@@ -60,7 +60,7 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
     private var left = 0
     private var panelWidth = 1
     private var validation: String? = null
-    private var notice = "RGB picker preserves alpha; edit #AARRGGBB to change alpha."
+    private var notice = "Color picker includes opacity; hex input is optional."
     private var failed = false
     private var parsed: ThemeConfig? = null
     private var recreateFields = true
@@ -87,7 +87,7 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
                 fields[key] = field
             }
             ThemeColor.entries.forEach { token ->
-                pickers[token] = macroButton("Pick RGB", 0, 0, 70) { pick(token) }
+                pickers[token] = macroButton("Pick color", 0, 0, 70) { pick(token) }
             }
         }
         nameField.setRectangle(panelWidth, 20, left, 32)
@@ -127,15 +127,16 @@ class ThemeEditorScreen(private val parent: Screen, entry: ThemeEntry? = null) :
             save.message = catalogText("${if (entry == null || entry!!.builtin || entry!!.id == "current") "Save copy" else "Save"} · $primaryModifierLabel+Enter")
         }
         pickers.forEach { (token, button) ->
-            button.active = values.getValue("colors.${token.key}").trim().matches(Regex("#[0-9a-fA-F]{8}"))
-            button.message = catalogText("Pick ${token.key} RGB")
+            button.active = true
+            button.message = catalogText("Pick ${token.key} color")
         }
     }
     private fun pick(token: ThemeColor) {
         val key = "colors.${token.key}"
-        val original = values.getValue(key).trim().drop(1).toLongOrNull(16)?.toInt() ?: return
-        minecraft.setScreen(ColorPickerScreen(this, original and 0xFFFFFF) { rgb ->
-            fields.getValue(key).value = argb(themePickerArgb(original, rgb))
+        val original = values.getValue(key).trim().takeIf { it.matches(Regex("#[0-9a-fA-F]{8}")) }
+            ?.drop(1)?.toLong(16)?.toInt() ?: token.defaultArgb.toInt()
+        minecraft.setScreen(ColorPickerScreen(this, original and 0xFFFFFF, initialAlpha = original ushr 24) { color ->
+            fields.getValue(key).value = argb(color)
         })
     }
     private fun commit(apply: Boolean) {

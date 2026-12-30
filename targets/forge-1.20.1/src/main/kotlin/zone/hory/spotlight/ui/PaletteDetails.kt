@@ -3,6 +3,7 @@ package zone.hory.spotlight.ui
 import zone.hory.spotlight.core.Entry
 import zone.hory.spotlight.platform.ItemFacts
 import zone.hory.spotlight.platform.Spotlight
+import zone.hory.spotlight.platform.SpotlightClipboard
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.FittingMultiLineTextWidget
 import net.minecraft.client.gui.screens.Screen
@@ -23,7 +24,6 @@ internal fun paletteDetailsText(entry: Entry, stack: ItemStack?, detail: String,
     val blockId = if (entry.id.startsWith("block:")) entry.id.removePrefix("block:") else
         (item?.item as? BlockItem)?.let { BuiltInRegistries.BLOCK.getKey(it.block).toString() }
     val block = blockId?.let(ItemFacts::block)
-    if (blockId != null) ItemFacts.contextFacts(blockId).forEach { appendLine(it.string) }
     if (item == null) {
         appendLine("${entry.title} · ${entry.id}")
         listOf(detail, entry.detail).distinct().filter { it.isNotBlank() }.forEach { appendLine(it) }
@@ -63,6 +63,9 @@ internal class PaletteDetails(
     private val parent: Screen, private val entry: Entry, stack: ItemStack?, private val detail: String,
 ) : Screen(catalogText("Quick Look · ${entry.title}")) {
     private val stack = stack?.takeUnless { it.isEmpty }?.copy()
+    private val blockId = entry.id.takeIf { it.startsWith("block:") }?.removePrefix("block:")
+    private var textMode = false
+    private var facts: ItemFactsPanel? = null
     private lateinit var body: FittingMultiLineTextWidget
 
     override fun isPauseScreen() = false
@@ -71,21 +74,60 @@ internal class PaletteDetails(
     override fun init() {
         val panelWidth = minOf(560, (width - 16).coerceAtLeast(1))
         val left = (width - panelWidth) / 2
-        val text = paletteDetailsText(entry, stack, detail, minecraft!!.player?.inventory, minecraft!!.connection?.registryAccess())
-        body = addRenderableWidget(catalogDetails(left, 28, panelWidth, (height - 60).coerceAtLeast(1), catalogText(text), font))
+        val visual = stack != null || blockId != null
+        val availableHeight = (height - if (visual) 84 else 60).coerceAtLeast(1)
+        val value = stack ?: ItemStack.EMPTY
+        facts = if (visual) addRenderableWidget(ItemFactsPanel(font, left, 28, panelWidth,
+            minOf(availableHeight, itemFactsPreferredHeight(value, panelWidth, blockId)))).also {
+            it.select(value, blockId)
+            it.visible = !textMode
+            it.active = !textMode
+        } else null
+        val text = if (!visual || textMode) paletteDetailsText(entry, stack, detail, minecraft!!.player?.inventory, minecraft!!.connection?.registryAccess()) else ""
+        body = addRenderableWidget(catalogDetails(left, 28, panelWidth, availableHeight, catalogText(text), font)).also {
+            it.visible = !visual || textMode
+            it.active = it.visible
+        }
+        if (visual) {
+            val toggleWidth = (panelWidth * 2 / 3).coerceAtLeast(1)
+            lateinit var toggle: net.minecraft.client.gui.components.Button
+            toggle = addRenderableWidget(catalogButton(if (textMode) "Fact cards" else "Components / inventory", left, height - 50, toggleWidth) {
+                textMode = !textMode
+                if (textMode) body.message = catalogText(paletteDetailsText(entry, stack, detail, minecraft!!.player?.inventory, minecraft!!.connection?.registryAccess()))
+                body.visible = textMode
+                body.active = textMode
+                facts?.let { it.visible = !textMode; it.active = !textMode }
+                toggle.message = catalogText(if (textMode) "Fact cards" else "Components / inventory")
+                setFocused(if (textMode) body else facts ?: body)
+            })
+            val copyId = blockId ?: BuiltInRegistries.ITEM.getKey(value.item).toString()
+            addRenderableWidget(catalogButton("Copy ID", left + toggleWidth + 4, height - 50,
+                (panelWidth - toggleWidth - 4).coerceAtLeast(1)) { SpotlightClipboard.copy(copyId) })
+        }
         addRenderableWidget(catalogButton("Back (Space / Esc)", left, height - 26, panelWidth) { onClose() })
-        setInitialFocus(body)
+        setInitialFocus(if (body.visible) body else facts ?: body)
     }
 
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
         val event = KeyEvent(keyCode, scanCode, modifiers)
         when (event.key()) {
             GLFW.GLFW_KEY_SPACE -> onClose()
-            GLFW.GLFW_KEY_PAGE_UP -> body.mouseScrolled(body.x + 1.0, body.y + 1.0, body.height / 4.5)
-            GLFW.GLFW_KEY_PAGE_DOWN -> body.mouseScrolled(body.x + 1.0, body.y + 1.0, -body.height / 4.5)
+            GLFW.GLFW_KEY_PAGE_UP -> scrollPage(-1)
+            GLFW.GLFW_KEY_PAGE_DOWN -> scrollPage(1)
             else -> return super.keyPressed(event.key(), event.scancode(), event.modifiers())
         }
         return true
+    }
+
+    private fun scrollPage(direction: Int) {
+        val panel = facts?.takeIf { it.visible }
+        if (panel != null) {
+            setFocused(panel)
+            panel.setScrollAmount(panel.scrollAmount() + direction * panel.height.toDouble())
+        } else {
+            setFocused(body)
+            body.mouseScrolled(body.x + 1.0, body.y + 1.0, -direction * body.height / 4.5)
+        }
     }
 
     override fun render(g: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {

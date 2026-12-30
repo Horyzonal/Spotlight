@@ -3,12 +3,17 @@ package zone.hory.spotlight.platform
 import net.minecraft.SharedConstants
 import net.minecraft.core.component.DataComponents
 import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.core.registries.Registries
+import net.minecraft.resources.ResourceLocation
+import net.minecraft.tags.TagKey
 import net.minecraft.data.registries.VanillaRegistries
 
 import net.minecraft.server.Bootstrap
 import net.minecraft.world.food.FoodProperties
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
+import net.minecraft.world.item.enchantment.Enchantments
+import net.minecraft.world.item.enchantment.ItemEnchantments
 
 object ItemFactsCheck {
     @JvmStatic
@@ -42,7 +47,88 @@ object ItemFactsCheck {
 
         SharedConstants.tryDetectVersion()
         Bootstrap.bootStrap()
+        val registries = VanillaRegistries.createLookup()
+        val sharpness = registries.lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.SHARPNESS)
+        val enchantments = ItemEnchantments.Mutable(ItemEnchantments.EMPTY).also { it.set(sharpness, 1) }.toImmutable()
+        for ((item, component) in listOf(Items.DIAMOND_SWORD to DataComponents.ENCHANTMENTS,
+            Items.ENCHANTED_BOOK to DataComponents.STORED_ENCHANTMENTS)) {
+            val stack = ItemStack(item)
+            check("is:enchanted" !in ItemFacts.searchMetadata(stack))
+            stack.set(component, enchantments)
+            check("is:enchanted" in ItemFacts.searchMetadata(stack))
+            val live = checkNotNull(zone.hory.spotlight.ui.liveOperatorEntry(3, stack))
+            check(live.id.startsWith("item:live/3:") && live.detail.contains("inspect only"))
+            val filters = zone.hory.spotlight.core.SearchOperators.parse("!mod:minecraft is:enchanted").operators
+            check(zone.hory.spotlight.core.SearchOperators.matches(live, filters))
+            check(("is:enchanted" in ItemFacts.stackMetadata(stack, includeStored = false)) == (item == Items.DIAMOND_SWORD))
+            stack.remove(component)
+            check(zone.hory.spotlight.ui.liveOperatorEntry(3, stack) == null)
+            check("is:enchanted" !in ItemFacts.searchMetadata(stack))
+        }
         check(ItemFacts.describe(ItemStack.EMPTY).isEmpty())
+        val stoneBlock = checkNotNull(ItemFacts.block("minecraft:stone"))
+        check(stoneBlock.hardness == 1.5f && stoneBlock.blastResistance == 6f && stoneBlock.light == 0)
+        check(stoneBlock.burnOdds == 0 && stoneBlock.igniteOdds == 0)
+        val oak = checkNotNull(ItemFacts.block("minecraft:oak_planks"))
+        check(oak.burnOdds == 20 && oak.igniteOdds == 5)
+        check(checkNotNull(ItemFacts.block("minecraft:oak_leaves")).burnOdds == 60)
+        check(checkNotNull(ItemFacts.block("minecraft:crimson_planks")).burnOdds == 0)
+        check(ItemFacts.BlockInfo(stoneBlock.block, 1.5f, 6f, 0, "NORMAL").burnOdds == null)
+        // Bootstrap has no datapack tags: bind a fixture, then restore the holder.
+        val holder = stoneBlock.block.builtInRegistryHolder()
+        val previousTags = holder.tags().toList()
+        val itemHolder = Items.STONE.builtInRegistryHolder()
+        val previousItemTags = itemHolder.tags().toList()
+        val bindTags = holder.javaClass.getDeclaredMethod("bindTags", Collection::class.java).also { it.isAccessible = true }
+        try {
+            bindTags.invoke(holder, listOf(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, net.minecraft.tags.BlockTags.NEEDS_STONE_TOOL))
+            val metadata = ItemFacts.searchMetadata("minecraft:stone", stoneBlock.block)
+            check("tool:pickaxe" in metadata && "tier:stone" in metadata)
+            check("tier:diamond" !in metadata) // Suggested diamond tool is not the minimum tier.
+            bindTags.invoke(holder, listOf(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, net.minecraft.tags.BlockTags.NEEDS_IRON_TOOL))
+            check("tier:iron" in ItemFacts.searchMetadata("minecraft:stone", stoneBlock.block))
+            bindTags.invoke(holder, listOf(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, net.minecraft.tags.BlockTags.NEEDS_DIAMOND_TOOL))
+            check("tier:diamond" in ItemFacts.searchMetadata("minecraft:stone", stoneBlock.block))
+            val modTag = ResourceLocation.parse("testmod:needs_netherite_tool")
+            bindTags.invoke(holder, listOf(TagKey.create(Registries.BLOCK, modTag), net.minecraft.tags.BlockTags.LOGS))
+            bindTags.invoke(itemHolder, listOf(TagKey.create(Registries.ITEM, ResourceLocation.parse("other:rocks/smooth"))))
+            val ordinary = ItemFacts.searchMetadata("minecraft:stone", stoneBlock.block)
+            check(ordinary.none { it.startsWith("tier:") } && "tag:logs" in ordinary)
+            val enriched = ItemFacts.operatorMetadata(ordinary, holder, "gray")
+            check("tag:logs" !in enriched && "tag:minecraft:logs" in enriched && "tag:$modTag" in enriched)
+            check("color:gray" in enriched && enriched.none { it.startsWith("tier:") })
+            check(ItemFacts.operatorMetadata(emptyList(), itemHolder, null) == listOf("tag:other:rocks/smooth"))
+        } finally {
+            bindTags.invoke(holder, previousTags)
+            bindTags.invoke(itemHolder, previousItemTags)
+        }
+        val stoneText = zone.hory.spotlight.ui.itemFactsText(ItemStack(Items.STONE), stoneBlock, "minecraft:stone").string
+        check(stoneText.startsWith("Hardness: 1.5"))
+        check("Blast resistance: 6.0" in stoneText && "minecraft:stone" in stoneText)
+        check(zone.hory.spotlight.ui.itemFactsText(ItemStack(Items.STICK), null, "minecraft:stick").string.startsWith("Max stack:"))
+        check(zone.hory.spotlight.ui.itemFactCards(ItemStack(Items.TORCH), ItemFacts.block("minecraft:torch")).any { it.label == "Light emission" && it.light == 14 })
+        for ((stack, blockId) in listOf(ItemStack(Items.STONE) to "minecraft:stone",
+            ItemStack(Items.STICK) to null, ItemStack.EMPTY to "minecraft:water")) {
+            val block = blockId?.let(ItemFacts::block)
+            val baseCards = zone.hory.spotlight.ui.itemFactCards(stack, block)
+            val liveCards = zone.hory.spotlight.ui.itemFactCards(stack, block, blockId)
+            val context = blockId?.let(ItemFacts::contextFacts).orEmpty()
+            check(liveCards.size == baseCards.size + context.size)
+            check(blockId == null || liveCards.size > baseCards.size)
+            val text = zone.hory.spotlight.ui.itemFactsText(stack, block, blockId).string
+            check(liveCards.all { "${it.label}: ${it.value}" in text })
+            for (width in listOf(1, 299, 300, 480)) {
+                val columns = if (width >= 300) 2 else 1
+                val expected = 56 + ((liveCards.size + columns - 1) / columns) * 40
+                check(zone.hory.spotlight.ui.itemFactsPreferredHeight(stack, width, blockId) == expected)
+                if (!stack.isEmpty) check(zone.hory.spotlight.ui.itemFactsPreferredHeight(stack, width) == expected)
+            }
+        }
+        check(zone.hory.spotlight.ui.itemFactsPreferredHeight(ItemStack.EMPTY, 300, "missing:block") == 56)
+        check(checkNotNull(ItemFacts.block("minecraft:torch")).light == 14)
+        check(checkNotNull(ItemFacts.block("minecraft:bedrock")).hardness < 0)
+        check(checkNotNull(ItemFacts.block("minecraft:water")).block.asItem() == Items.AIR)
+        check(ItemFacts.block("missing:block") == null && ItemFacts.block("invalid id") == null)
         val apple = ItemStack(Items.APPLE)
         val food = FoodProperties.Builder().nutrition(4).saturationModifier(0.3f).build()
         check(kotlin.math.abs(food.saturation() - 2.4f) < 0.0001f)
@@ -57,6 +143,9 @@ object ItemFactsCheck {
         check(ItemFacts.summary(ItemStack.EMPTY) == null)
         check(ItemFacts.describe(apple).any { it.string.startsWith("Consume duration:") })
         val sword = ItemStack(Items.DIAMOND_SWORD)
+        sword.damageValue = 12
+        check(ItemFacts.searchMetadata(sword) == listOf("stack:1", "durability:${sword.maxDamage}"))
+        check("stack:64" in ItemFacts.searchMetadata(apple) && "is:food" in ItemFacts.searchMetadata(apple))
         check(ItemFacts.describe(sword).any { it.string.startsWith("Durability:") })
         check(ItemFacts.summary(sword)?.startsWith("Durability ") == true)
         check(ItemFacts.describe(sword).any { it.string.startsWith("Attribute bonus") })

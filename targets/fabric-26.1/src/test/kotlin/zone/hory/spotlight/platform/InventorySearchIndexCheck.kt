@@ -34,10 +34,12 @@ object InventorySearchIndexCheck {
         fun field(name: String) = index.javaClass.getDeclaredField(name).apply { isAccessible = true }
         fun set(name: String, value: Any?) = field(name).set(index, value)
         val reset = index.javaClass.getDeclaredMethod("reset").apply { isAccessible = true }
-        val saved = listOf("epoch", "store", "storePath", "suppressedMenu", "context", "connection", "failed",
-            "live", "remembered", "pendingPosition", "openScreen", "openMenu", "openSource", "previous", "status", "configRoot")
+        val saved = listOf("store", "storePath", "suppressedMenu", "context", "connection", "failed",
+            "live", "remembered", "pendingPosition", "openScreen", "openMenu", "openSource", "previous", "status", "configRoot",
+            "worldRoot", "legacyRoots", "hasLegacy")
             .associateWith { field(it).get(index) }
         InventoryIndexFilesCheck.main(emptyArray())
+        InventoryWorldIdentityCheck.main(emptyArray())
         val directory = Files.createTempDirectory("spotlight-inventory-index-check-").toRealPath()
         val path = directory.resolve("world.bin")
         val failures = mutableListOf<Pair<String, Throwable>>()
@@ -67,7 +69,15 @@ object InventorySearchIndexCheck {
             check(!Files.exists(root.resolve("world.bin")))
             files.forEach { (file, bytes) -> check(Files.readAllBytes(file).contentEquals(bytes)) { "Changed $file" } }
         }
-        fun awaitWrites() { /* Observations are committed synchronously now. */ }
+        val writes = field("writer").get(index) as InventoryWriter
+        val writer = writes.javaClass.getDeclaredField("executor").apply { isAccessible = true }.get(writes) as java.util.concurrent.ThreadPoolExecutor
+        val accept = index.javaClass.getDeclaredMethod("acceptWrites").apply { isAccessible = true }
+        fun awaitWrites() {
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (writer.queue.isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(1)
+            writer.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            accept.invoke(index)
+        }
         try {
             scenario("container target guards: menu types, coordinates, dimensions, unloaded and changed blocks") {
                 check(inventoryContainerInReach(20.25, 4.5))
@@ -111,7 +121,7 @@ object InventorySearchIndexCheck {
                 legacy(root, 4, listOf(source("must-not-resurrect")))
                 val bytes = Files.readAllBytes(root.resolve("world.bin"))
                 val restarted = inventoryWorldStore(root)
-                check(!restarted.enabled && restarted.sources.isEmpty())
+                check(!restarted.enabled && restarted.sources.size == 3 && restarted.sources == store.sources)
                 check(Files.readAllBytes(root.resolve("world.bin")).contentEquals(bytes))
                 check(!Files.exists(root.resolve("4".padStart(64, '0') + ".bin")))
             }
@@ -156,7 +166,7 @@ object InventorySearchIndexCheck {
                 check(!inventoryWorldStore(bounded).enabled)
             }
             InventoryIndexClient().use { fixture ->
-                fun seed() {
+                fun seed(enabled: Boolean = true) {
                     awaitWrites()
                     reset.invoke(index)
                     if (Files.exists(directory.resolve("world.bin.journal"))) Files.walk(directory.resolve("world.bin.journal")).use { entries ->
@@ -172,9 +182,11 @@ object InventorySearchIndexCheck {
                     set("connection", fixture.connection)
                     set("store", InventoryIndexStore(path))
                     set("storePath", path)
+                    if (enabled) index.setHistoryEnabled(true)
                 }
                 fun healthy() {
-                    check(index.status == null) { "status=${index.status}" }
+                    check(index.status == null || index.status ==
+                        "Recording enabled for this world/server; only opened containers are remembered.") { "status=${index.status}" }
                 }
                 fun stoneHit(count: Int) {
                     val hits = InventorySearch.search("minecraft:stone", index.sources())
@@ -183,27 +195,133 @@ object InventorySearchIndexCheck {
                     }
                     healthy()
                 }
-                fun noHistory() {
+                fun noHistory(enabled: Boolean = index.historyEnabled()) {
                     awaitWrites()
-                    check((field("store").get(index) as InventoryIndexStore).enabled)
+                    check(index.historyEnabled() == enabled)
+                    check((field("store").get(index) as InventoryIndexStore).enabled == enabled)
                     check((field("remembered").get(index) as List<*>).isEmpty())
-                    check(InventoryIndexStore(path).let { it.enabled && it.sources.isEmpty() })
+                    check(InventoryIndexStore(path).let { it.enabled == enabled && it.sources.isEmpty() })
                 }
                 val observe = index.javaClass.getDeclaredMethod("observe", Screen::class.java).apply { isAccessible = true }
-                scenario("automatic remembering enables new and disabled cached stores before early return") {
-                    seed()
-                    val store = field("store").get(index) as InventoryIndexStore
-                    check(!store.enabled && !Files.exists(path)) { "Core consent default changed" }
+                scenario("no consent: live search, tick and scope never enable recording or create cache files") {
+                    seed(false)
+                    check(!index.historyEnabled() && !index.legacyAvailable())
+                    fixture.player.inventory.setItem(0, ItemStack(Items.STONE, 12))
                     index.scopeToken()
-                    check(store.enabled && InventoryIndexStore(path).enabled)
-                    store.setEnabled(false)
-                    check(!InventoryIndexStore(path).enabled)
-                    set("store", InventoryIndexStore(path))
+                    repeat(3) { index.tick(); stoneHit(12) }
+                    val screen = fixture.openChest()
+                    screen.menu.getSlot(0).set(ItemStack(Items.DIAMOND, 5))
+                    observe.invoke(index, screen)
+                    check(InventorySearch.search("minecraft:diamond", index.sources()).single().source.live)
+                    noHistory(false)
+                    fixture.closeChest()
                     index.tick()
-                    noHistory()
+                    check(InventorySearch.search("minecraft:diamond", index.sources()).isEmpty())
+                    noHistory(false)
+                    check(Files.list(directory).use { entries -> entries.noneMatch { it.fileName.toString().startsWith("world.bin") } })
+                    healthy()
+                    index.clear()
+                    noHistory(false)
+                    check(index.status?.contains("recording remains off") == true)
+                }
+                scenario("explicit recording: disable retains searchable history through restart, clear preserves consent") {
+                    seed(false)
+                    index.setHistoryEnabled(true)
+                    check(index.historyEnabled() && InventoryIndexStore(path).enabled)
+                    healthy()
+                    val screen = fixture.openChest()
+                    screen.menu.getSlot(0).set(ItemStack(Items.DIAMOND, 5))
+                    observe.invoke(index, screen)
+                    awaitWrites()
+                    val history = InventoryIndexStore(path).sources
+                    check(history.single().items.single().count == 5)
+                    index.setHistoryEnabled(false)
+                    check(!index.historyEnabled())
+                    check(InventoryIndexStore(path).let { !it.enabled && it.sources == history })
+                    val bytes = Files.readAllBytes(path)
+                    screen.menu.getSlot(0).set(ItemStack(Items.DIAMOND, 9))
+                    index.tick()
+                    check(InventorySearch.search("minecraft:diamond", index.sources()).single().let { it.source.live && it.item.count == 9 })
+                    fixture.closeChest()
+                    index.tick()
+                    check(InventorySearch.search("minecraft:diamond", index.sources()).single().let { !it.source.live && it.item.count == 5 })
+                    check(Files.readAllBytes(path).contentEquals(bytes))
+                    fun restart() {
+                        reset.invoke(index)
+                        set("context", Spotlight.scope() to "minecraft:overworld")
+                        set("connection", fixture.connection)
+                        set("storePath", path)
+                        val store = InventoryIndexStore(path)
+                        set("store", store)
+                        set("remembered", store.sources)
+                    }
+                    restart()
+                    check(!index.historyEnabled())
+                    check(InventorySearch.search("minecraft:diamond", index.sources()).single().let { !it.source.live && it.item.count == 5 })
+                    check(Files.readAllBytes(path).contentEquals(bytes))
+                    healthy()
+                    index.clear()
+                    noHistory(false)
+                    restart()
+                    noHistory(false)
+                    healthy()
+                    index.setHistoryEnabled(true)
+                    index.clear()
+                    noHistory(true)
+                    restart()
+                    noHistory(true)
                     healthy()
                 }
-                scenario("native LocalPlayer inventory, sources(), tick() updates, automatic remembering") {
+                scenario("legacy import requires explicit action, retains originals, leaves recording off") {
+                    seed(false)
+                    val config = Files.createDirectory(directory.resolve("import-config"))
+                    val root = Files.createDirectory(directory.resolve("import-legacy"))
+                    val old = legacy(root, 1, listOf(source("imported").copy(items =
+                        listOf(IndexedInventoryItem(0, "minecraft:diamond", "Diamond", 4)))))
+                    val bytes = Files.readAllBytes(old)
+                    val destination = config.resolve("1".padStart(64, '0')).resolve("world.bin")
+                    set("configRoot", config)
+                    set("storePath", destination)
+                    set("store", InventoryIndexStore(destination))
+                    set("legacyRoots", listOf(root))
+                    set("hasLegacy", inventoryLegacyAvailable(root))
+                    check(index.legacyAvailable() && !index.historyEnabled())
+                    index.tick()
+                    check(InventorySearch.search("minecraft:diamond", index.sources()).isEmpty())
+                    check(!Files.exists(destination.parent))
+                    index.setHistoryEnabled(true)
+                    check(runCatching { index.importLegacy() }.isFailure)
+                    index.setHistoryEnabled(false)
+                    index.importLegacy()
+                    check(!index.historyEnabled() && !InventoryIndexStore(destination).enabled)
+                    check(InventorySearch.search("minecraft:diamond", index.sources()).single().let { !it.source.live && it.item.count == 4 })
+                    check(Files.readAllBytes(old).contentEquals(bytes))
+                    index.clear()
+                    check(!index.historyEnabled() && InventoryIndexStore(destination).sources.isEmpty())
+                    check(InventorySearch.search("minecraft:diamond", index.sources()).isEmpty())
+                    check(index.legacyAvailable() && Files.readAllBytes(old).contentEquals(bytes))
+                }
+                scenario("unreadable history requires confirmed recovery and leaves original bytes intact") {
+                    seed(false)
+                    val root = Files.createDirectory(directory.resolve("recovery-config"))
+                    val cache = Files.createDirectory(root.resolve("a".repeat(64)))
+                    val damaged = Files.writeString(cache.resolve("world.bin"), "unreadable")
+                    set("configRoot", root)
+                    set("storePath", damaged)
+                    set("store", null)
+                    set("failed", true)
+                    check(index.needsRecovery() && runCatching { index.clear() }.isFailure)
+                    check(Files.readString(damaged) == "unreadable")
+                    index.clear(recover = true)
+                    check(!index.needsRecovery() && !index.historyEnabled() && Files.notExists(cache))
+                    val backup = Files.list(root).use { it.toList().single() }
+                    check(backup.fileName.toString().startsWith("recovery-"))
+                    check(Files.readString(backup.resolve("world.bin")) == "unreadable")
+                    set("failed", true)
+                    set("storePath", null)
+                    check(runCatching { index.clear() }.isFailure)
+                }
+                scenario("native LocalPlayer inventory, sources(), tick() updates, explicit recording") {
                     seed()
                     check(Minecraft.getInstance() === fixture.client)
                     check(fixture.client.connection === fixture.connection)
@@ -229,7 +347,9 @@ object InventorySearchIndexCheck {
                     index.tick()
                     check(InventorySearch.search("minecraft:diamond", index.sources()).isEmpty()) { "Unobserved menu indexed" }
                     observe.invoke(index, screen)
-                    check((field("remembered").get(index) as List<*>).size == 1) { "Opening did not capture immediately" }
+                    check(InventorySearch.search("minecraft:diamond", index.sources()).single().source.live)
+                    awaitWrites()
+                    check((field("remembered").get(index) as List<*>).size == 1) { "Opening did not persist" }
                     healthy()
                     fun chestHit(count: Int) {
                         val sources = index.sources()
@@ -276,8 +396,66 @@ object InventorySearchIndexCheck {
                     set("openMenu", screen.menu)
                     set("openSource", replacement)
                     index.tick()
+                    awaitWrites()
                     check(store.sources.single().key == replacement.key)
                     check(InventoryIndexStore(path).sources.single().key == replacement.key)
+                }
+                scenario("unchanged reopen refreshes once; idle and player-only changes do not write") {
+                    seed()
+                    val target = field("store").get(index) as InventoryIndexStore
+                    val old = source("block|minecraft:overworld|1|64|2|minecraft:chest")
+                    target.upsert(old)
+                    set("remembered", target.sources)
+                    val screen = fixture.openChest()
+                    set("openMenu", screen.menu)
+                    set("openSource", old.copy(live = true))
+                    index.tick()
+                    awaitWrites()
+                    val refreshed = InventoryIndexStore(path).sources.single()
+                    check(refreshed.observedAt > old.observedAt && refreshed.items == old.items)
+                    val entries = directory.resolve("world.bin.journal")
+                    val records = Files.list(entries).use { it.count() }
+                    repeat(50) { index.tick() }
+                    fixture.player.inventory.setItem(0, ItemStack(Items.STONE, 6))
+                    index.tick()
+                    awaitWrites()
+                    check(InventoryIndexStore(path).sources.single() == refreshed)
+                    check(Files.list(entries).use { it.count() } == records)
+                }
+                scenario("worker is bounded, coalesces edits and rejects completions after reset") {
+                    seed()
+                    val entered = java.util.concurrent.CountDownLatch(1)
+                    val release = java.util.concurrent.CountDownLatch(1)
+                    val screen = fixture.openChest()
+                    InventoryIndexStore.failureInjector = { point ->
+                        if (point == "upsert.beforeReplace") {
+                            check(Thread.currentThread().name == "spotlight-inventory-cache")
+                            entered.countDown()
+                            check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        }
+                    }
+                    try {
+                        screen.menu.getSlot(0).set(ItemStack(Items.DIAMOND, 1))
+                        observe.invoke(index, screen)
+                        check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        for (count in 2..20) {
+                            screen.menu.getSlot(0).set(ItemStack(Items.DIAMOND, count))
+                            index.tick()
+                        }
+                        check(writer.queue.size == 1)
+                        check(InventorySearch.search("minecraft:diamond", index.sources()).single().item.count == 20)
+                        reset.invoke(index)
+                        check(writer.queue.isEmpty())
+                        set("context", "another-server" to "minecraft:overworld")
+                        set("connection", fixture.connection)
+                        set("remembered", listOf(source("new-world")))
+                    } finally {
+                        release.countDown()
+                        awaitWrites()
+                        InventoryIndexStore.failureInjector = null
+                    }
+                    check((field("remembered").get(index) as List<*>).single() == source("new-world"))
+                    check(index.status == null)
                 }
                 scenario("clear suppresses current menu through updates and reinit, remembers reopened menu") {
                     seed()
@@ -332,14 +510,14 @@ object InventorySearchIndexCheck {
                     awaitWrites()
                     val remembered = field("remembered").get(index)
                     val token = index.scopeToken()
-                    val epoch = field("epoch").get(index)
+                    val epoch = writes.generation
 
                     val bytes = Files.readAllBytes(path)
 
                     set("pendingPosition", net.minecraft.core.BlockPos(1, 64, 2) to System.currentTimeMillis())
                     fixture.changeDimension(true)
                     check(index.scopeToken() == token)
-                    check(field("epoch").get(index) == epoch)
+                    check(writes.generation == epoch)
 
                     check(field("store").get(index) === store && field("remembered").get(index) === remembered)
                     check(store.enabled)
@@ -446,8 +624,9 @@ object InventorySearchIndexCheck {
                         check(gridKey(com.mojang.blaze3d.platform.InputConstants.KEY_DOWN))
                         check(list.focused === cards[3])
                         check(gridKey(com.mojang.blaze3d.platform.InputConstants.KEY_PAGEDOWN))
-                        check(list.focused === cards[5] && list.scrollAmount() > 0)
-                        val selectedHit = cards[5].javaClass.getDeclaredField("hit").apply { isAccessible = true }.get(cards[5]) as InventorySearchHit
+                        val selected = list.focused as net.minecraft.client.gui.components.AbstractWidget
+                        check(cards.indexOf(selected) > 3 && selected.x == cards[3].x && list.scrollAmount() > 0)
+                        val selectedHit = selected.javaClass.getDeclaredField("hit").apply { isAccessible = true }.get(selected) as InventorySearchHit
                         fixture.player.inventory.setItem(19, ItemStack(Items.STONE, 21))
                         repeat(10) { index.tick(); screen.tick(); fixture.runTasks() }
                         awaitResults()
@@ -510,6 +689,6 @@ object InventorySearchIndexCheck {
             failures.forEach { (name, cause) -> failure.addSuppressed(IllegalStateException(name, cause)) }
             throw failure
         }
-        println("InventorySearchIndexCheck passed: world migration, automatic remembering, dimension transitions, world-wide clear, native inventory/container search, UI, transient components")
+        println("InventorySearchIndexCheck passed: world identity, world migration, explicit recording consent, retained history, dimension transitions, world-wide clear, native inventory/container search, UI, transient components")
     }
 }

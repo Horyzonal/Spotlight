@@ -14,7 +14,7 @@ internal fun selectorSpan(text: String, cursor: Int): IntRange? {
             else if (c == quote) quote = null
         } else when {
             c == '"' || c == '\'' -> quote = c
-            start < 0 && c == '@' && (i == 0 || text[i - 1].isWhitespace()) && text.getOrNull(i + 1)?.let { it in "seapr" } == true -> start = i
+            start < 0 && c == '@' && (i == 0 || text[i - 1].isWhitespace()) && text.getOrNull(i + 1)?.let { it in "seaprn" } == true -> start = i
             start >= 0 && c == '[' -> depth++
             start >= 0 && c == ']' -> depth--
             start >= 0 && c.isWhitespace() && depth == 0 -> {
@@ -32,7 +32,7 @@ internal data class SelectorModel(val base: String, val options: List<SelectorOp
     fun text() = base + if (options.isEmpty()) "" else options.joinToString(",", "[", "]") { it.raw }
     fun set(key: String, value: String): SelectorModel {
         require(key.matches(Regex("[a-z_]+"))) { "Invalid selector flag" }
-        require(value.isNotBlank()) { "Enter flag value" }
+        require(value.isNotBlank() || key == "tag" && value.isEmpty()) { "Enter flag value" }
         
         val parsed = parse("$base[$key=$value]")
         require(parsed.options.size == 1) { "Enter one flag value" }
@@ -44,7 +44,7 @@ internal data class SelectorModel(val base: String, val options: List<SelectorOp
     companion object {
         fun parse(text: String): SelectorModel {
             require(text.none { it.isISOControl() }) { "Control characters not allowed" }
-            require(text.length >= 2 && text[0] == '@' && text[1] in "seapr") { "Choose vanilla selector" }
+            require(text.length >= 2 && text[0] == '@' && text[1] in "seaprn") { "Choose vanilla selector" }
             if (text.length == 2) return SelectorModel(text, emptyList())
             require(text[2] == '[' && text.last() == ']') { "Close selector brackets" }
             val rawParts = mutableListOf<String>()
@@ -83,8 +83,9 @@ internal data class SelectorModel(val base: String, val options: List<SelectorOp
 
         private fun option(raw: String): SelectorOption {
             val key = raw.substringBefore('=').trim()
-            require('=' in raw && key.matches(Regex("[a-z_]+")) && raw.substringAfter('=').isNotBlank()) { "Expected flag=value" }
-            if (key == "tag" || key == "tags") require(raw.substringAfter('=').split(',').all { it.isNotBlank() }) { "Empty tag in list" }
+            val value = raw.substringAfter('=')
+            require('=' in raw && key.matches(Regex("[a-z_]+")) && (value.isNotBlank() || key == "tag" && value.isEmpty())) { "Expected flag=value" }
+            if ((key == "tag" || key == "tags") && value.isNotEmpty()) require(value.split(',').all { it.isNotBlank() }) { "Empty tag in list" }
             return SelectorOption(key, raw)
         }
     }

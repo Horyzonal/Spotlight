@@ -8,7 +8,7 @@ import zone.hory.spotlight.ui.InventorySearchScreen
 import zone.hory.spotlight.ui.PaletteInventoryScreen
 
 internal fun registerInventory() {
-    registerCommand("inventory_search", "Search inventory and storage", "Local items, open containers, opt-in remembered containers and missing kit materials", unavailable = ::worldUnavailable) {
+    registerCommand("inventory_search", "Search inventory and storage", "Search live inventory and open containers, plus optional locally remembered container history", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         client.setScreen(InventorySearchScreen(client.screen))
     }

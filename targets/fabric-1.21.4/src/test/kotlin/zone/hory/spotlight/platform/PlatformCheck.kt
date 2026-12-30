@@ -30,6 +30,9 @@ import net.minecraft.SharedConstants
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.data.registries.VanillaRegistries
 import net.minecraft.server.Bootstrap
+import net.minecraft.server.packs.PackType
+import net.minecraft.server.packs.resources.MultiPackResourceManager
+import net.minecraft.tags.TagLoader
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 
@@ -121,6 +124,20 @@ internal object PlatformCheck {
         check(player("Steve") !== firstPlayer)
         check(Spotlight.blocks().any { it.detail == "minecraft:stone" })
         check(Spotlight.blocks() === Spotlight.blocks())
+        val beforeTags = Spotlight.operatorGeneration()
+        val ordinaryBlocks = Spotlight.blocks()
+        val ordinaryItems = Spotlight.items()
+        val operatorBlocks = Spotlight.operatorBlocks()
+        val operatorItems = Spotlight.operatorItems()
+        check(ordinaryItems === Spotlight.items() && operatorItems === Spotlight.operatorItems())
+        check(operatorBlocks === Spotlight.operatorBlocks() && beforeTags === Spotlight.operatorGeneration())
+        check(operatorBlocks.map { it.id } == ordinaryBlocks.map { it.id })
+        check(operatorItems.map { it.id } == ordinaryItems.map { it.id })
+        check(Spotlight.catalogEntry(ordinaryItems.first().id, false) === ordinaryItems.first())
+        check(Spotlight.catalogEntry(operatorItems.first().id, true) === operatorItems.first())
+        check(ordinaryItems.none { row -> row.searchMetadata.any { it.startsWith("tag:") || it.startsWith("color:") } })
+        check(Spotlight.operatorColorStatus() != null && "color" !in Spotlight.operatorSuggestions())
+        check(Spotlight.operatorSuggestions() === Spotlight.operatorSuggestions())
         val blocks = listOf(Entry("block:minecraft:dirt", "Dirt"), Entry("block:minecraft:stone", "Stone"), Entry("block:minecraft:grass_block", "Grass"))
         check(promoteBlock(blocks, "", "minecraft:stone") == listOf(blocks[1], blocks[0], blocks[2]))
         check(promoteBlock(blocks, " ", "minecraft:stone").first() == blocks[1])
@@ -358,6 +375,36 @@ internal object PlatformCheck {
         check(matchChatPlayer("Notch", listOf("Steve")) == null)
         check(matchChatPlayer("Steve", emptyList()) == null)
         ClientDebugCheck.run()
+        val vanilla = net.minecraft.server.packs.VanillaPackResourcesBuilder().pushJarResources().exposeNamespace("minecraft")
+            .build(net.minecraft.server.packs.PackLocationInfo("vanilla", net.minecraft.network.chat.Component.literal("vanilla"),
+                net.minecraft.server.packs.repository.PackSource.BUILT_IN, java.util.Optional.empty()))
+        MultiPackResourceManager(PackType.SERVER_DATA, listOf(vanilla)).use { resources ->
+            val catalogs = net.minecraft.core.RegistryAccess.ImmutableRegistryAccess(listOf(BuiltInRegistries.BLOCK, BuiltInRegistries.ITEM))
+            TagLoader.loadTagsForExistingRegistries(resources, catalogs).forEach { it.apply() }
+        }
+        Spotlight.invalidateRegistry()
+        val afterTags = Spotlight.operatorGeneration()
+        check(beforeTags !== afterTags && Spotlight.blocks() !== ordinaryBlocks && Spotlight.items() !== ordinaryItems)
+        check(Spotlight.operatorBlocks() !== operatorBlocks && Spotlight.operatorItems() !== operatorItems)
+        check("tag:logs" in Spotlight.blocks().first { it.detail == "minecraft:oak_log" }.searchMetadata)
+        for (rows in listOf(Spotlight.operatorItems(), Spotlight.operatorBlocks())) {
+            val log = rows.first { it.detail == "minecraft:oak_log" }
+            check("tag:minecraft:logs" in log.searchMetadata && "tag:logs" !in log.searchMetadata)
+        }
+        val suggestions = Spotlight.operatorSuggestions()
+        check(suggestions.values.all { it == it.distinct().sorted() })
+        check("minecraft:logs" in suggestions.getValue("tag") && "minecraft" in suggestions.getValue("mod"))
+        check(suggestions["tier"] == listOf("diamond", "iron", "stone"))
+        check(suggestions["tool"] == listOf("axe", "hoe", "pickaxe", "shovel"))
+        check(suggestions["is"] == listOf("enchanted", "food"))
+        BlockPalette.invalidateRegistry()
+        check(Spotlight.operatorGeneration() !== afterTags && Spotlight.operatorSuggestions() !== suggestions)
+        check(zone.hory.spotlight.ui.itemBlockIcon(stone)?.tool?.item == Items.WOODEN_PICKAXE)
+        check(zone.hory.spotlight.ui.BlockIcon("minecraft:iron_ore").tool?.item == Items.STONE_PICKAXE)
+        check(zone.hory.spotlight.ui.itemBlockIcon(ItemStack(Items.DIAMOND_ORE))?.tool?.item == Items.IRON_PICKAXE)
+        check(zone.hory.spotlight.ui.BlockIcon("minecraft:obsidian").tool?.item == Items.DIAMOND_PICKAXE)
+        check(zone.hory.spotlight.ui.BlockIcon("minecraft:oak_log").tool?.item == Items.WOODEN_AXE)
+        check(zone.hory.spotlight.ui.BlockIcon("minecraft:glass").tool == null)
         println("Platform checks passed")
     }
 }

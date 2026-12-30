@@ -1,20 +1,30 @@
 package zone.hory.spotlight.core
 
+import java.io.DataOutputStream
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.APPEND
+import java.nio.file.StandardOpenOption.WRITE
 import java.util.Locale
 import java.util.concurrent.CancellationException
+import java.util.zip.GZIPOutputStream
+import kotlin.system.measureNanoTime
 
 object InventoryIndexCheck {
     @JvmStatic fun main(args: Array<String>) {
-        searchChecks()
-        missingChecks()
         val directory = Files.createTempDirectory("inventory-index-check-").toRealPath()
         try {
+            if (args.singleOrNull() == "--benchmark") return benchmark(directory.resolve("benchmark.bin"))
+            searchChecks()
+            missingChecks()
             storeChecks(directory)
             cancellationChecks(directory)
             budgetChecks(directory)
+            aggregateChecks(directory)
+            byteLimitChecks(directory)
+            checkpointChecks(directory)
             symlinkChecks(directory)
             journalChecks(directory)
             compressionChecks(directory)
@@ -120,9 +130,11 @@ object InventoryIndexCheck {
 
     private fun storeChecks(directory: Path) {
         val path = directory.resolve("scope/dimension.bin")
-        val store = InventoryIndexStore(path)
+        var store = InventoryIndexStore(path)
         check(!store.enabled && store.sources.isEmpty() && !Files.exists(path))
         fails<IllegalStateException> { store.replace(listOf(source("one", listOf(item())))) }
+        fails<IllegalStateException> { store.upsert(source("one", listOf(item()))) }
+        check(!Files.exists(path))
         store.setEnabled(true)
         check(InventoryIndexStore(path).enabled)
         val enchantments = mutableListOf("sharpness")
@@ -185,14 +197,32 @@ object InventoryIndexCheck {
             check(paths.noneMatch { it.fileName.toString().startsWith(".spotlight-inventory-") && it != orphan })
         }
         store.replace(listOf(one))
+        val retained = store.sources
         store.setEnabled(false)
-        check(!store.enabled && store.sources.isEmpty())
+        check(!store.enabled && store.sources == retained)
+        val disabled = InventoryIndexStore(path)
+        check(!disabled.enabled && disabled.sources == retained)
+        val disabledBytes = Files.readAllBytes(path)
+        fails<IllegalStateException> { disabled.upsert(one.copy(key = "rejected")) }
+        fails<IllegalStateException> { disabled.replace(emptyList()) }
+        check(!disabled.enabled && disabled.sources == retained)
+        check(Files.readAllBytes(path).contentEquals(disabledBytes))
+        InventoryIndexStore.compress(path)
+        val restored = InventoryIndexStore(path)
+        check(!restored.enabled && restored.sources == retained)
+        restored.setEnabled(true)
+        check(restored.enabled && restored.sources == retained)
+        check(InventoryIndexStore(path).let { it.enabled && it.sources == retained })
+        restored.setEnabled(false)
+        restored.clear()
+        check(!restored.enabled && restored.sources.isEmpty())
         check(InventoryIndexStore(path).let { !it.enabled && it.sources.isEmpty() })
-        check(Files.size(path) == 13L)
-        store.clear()
-        check(!InventoryIndexStore(path).enabled)
-        store.setEnabled(true)
-        check(store.sources.isEmpty())
+        check(Files.readAllBytes(path).contentEquals(ByteBuffer.allocate(13)
+            .putInt(0x53504956).putInt(1).put(0.toByte()).putInt(0).array()))
+        restored.setEnabled(true)
+        restored.upsert(one)
+        check(InventoryIndexStore(path).let { it.enabled && it.sources == retained })
+        store = restored
 
         val maxSources = List(128) { index -> source("$index", List(256) { item(it, 99) }) }
         store.replace(maxSources)
@@ -213,7 +243,10 @@ object InventoryIndexCheck {
         corrupt(baseline.copyOf().also { ByteBuffer.wrap(it).putInt(0, 0) })
         corrupt(baseline.copyOf().also { ByteBuffer.wrap(it).putInt(4, 2) })
         corrupt(baseline.copyOf().also { it[8] = 2 })
-        corrupt(baseline.copyOf().also { it[8] = 0 })
+        val disabledBaseline = baseline.copyOf().also { it[8] = 0 }
+        Files.write(path, disabledBaseline)
+        check(InventoryIndexStore(path).let { !it.enabled && it.sources == snapshot })
+        check(Files.readAllBytes(path).contentEquals(disabledBaseline))
         corrupt(baseline.copyOf().also { ByteBuffer.wrap(it).putInt(9, -1) })
         corrupt(baseline.copyOf().also { ByteBuffer.wrap(it).putInt(9, Int.MAX_VALUE) })
         corrupt(baseline.copyOf().also { ByteBuffer.wrap(it).putInt(13, Int.MAX_VALUE) })
@@ -301,6 +334,144 @@ object InventoryIndexCheck {
         check(inventorySnapshotBytes(oversized) > 8L * 1024 * 1024)
     }
 
+    private fun limit(reason: String, block: () -> Unit) {
+        val message = fails<IllegalArgumentException>(block).message.orEmpty()
+        check(reason in message && "Back up" in message) { message }
+    }
+
+    private fun aggregateChecks(directory: Path) {
+        val path = directory.resolve("aggregate.bin")
+        val store = InventoryIndexStore(path)
+        store.setEnabled(true)
+        val full = List(InventoryIndexStore.MAX_SOURCES) { source("key$it", emptyList(), false) }
+        store.replace(full)
+        val refreshed = full.first().copy(observedAt = 5678L)
+        store.upsert(refreshed)
+        val snapshot = store.sources
+        val raw = Files.readAllBytes(path)
+        val extra = source("more", listOf(item()), false)
+        limit("sources") { store.upsert(extra) }
+        limit("sources") { store.replace(full + extra) }
+        limit("characters") { store.replace(listOf(extra.copy(name = "a".repeat(InventoryIndexStore.MAX_CHARS + 1)))) }
+        check(store.sources === snapshot && snapshot.first() == refreshed)
+        check(Files.readAllBytes(path).contentEquals(raw) && InventoryIndexStore(path).sources == snapshot)
+
+        // A valid one-source journal record with a new key cannot bypass the merged cap.
+        val entry = path.resolveSibling("aggregate.bin.journal/00000000000000000001.entry")
+        val saved = Files.readAllBytes(entry)
+        Files.write(entry, saved.copyOf().also { ByteBuffer.wrap(it).putChar(17, 'X') })
+        limit("sources") { InventoryIndexStore(path) }
+        check(Files.readAllBytes(path).contentEquals(raw))
+        Files.write(entry, saved)
+        store.clear()
+        val slots = List(InventoryIndexStore.MAX_SLOTS) { IndexedInventoryItem(it, "a", "b", 1) }
+        val dense = List(InventoryIndexStore.MAX_ITEMS / slots.size) { source("dense$it", slots, false) }
+        limit("items") { store.replace(dense + extra) }
+        store.replace(dense)
+        limit("items") { store.upsert(extra) }
+        check(store.sources.sumOf { it.items.size } == InventoryIndexStore.MAX_ITEMS)
+        // Append a source ending at the slots count: reject the aggregate before reading any slot.
+        FileChannel.open(path, WRITE).use { it.write(ByteBuffer.allocate(4).putInt(0, dense.size + 1), 9) }
+        DataOutputStream(Files.newOutputStream(path, APPEND)).use { out ->
+            repeat(3) { out.writeInt(1); out.writeChar('z'.code) }
+            repeat(3) { out.writeBoolean(false) }
+            out.writeLong(0)
+            out.writeInt(1)
+        }
+        limit("items") { InventoryIndexStore(path) }
+        val fields = List(InventoryIndexStore.MAX_METADATA) { "" }
+        val decorated = slots.map { it.copy(enchantments = fields, components = fields) }
+        val rich = List(InventoryIndexStore.MAX_METADATA_FIELDS / (slots.size * fields.size * 2)) { source("rich$it", decorated) }
+        val richStore = InventoryIndexStore(directory.resolve("rich.bin"))
+        richStore.setEnabled(true)
+        limit("metadata") { richStore.replace(rich + extra) }
+        richStore.replace(rich)
+        limit("metadata") { richStore.upsert(extra) }
+        richStore.upsert(rich.first().copy(observedAt = 4321L))
+        check(richStore.sources.first().observedAt == 4321L)
+    }
+
+    private fun byteLimitChecks(directory: Path) {
+        val path = directory.resolve("bytes.bin")
+        val journal = directory.resolve("bytes.bin.journal")
+        val gzip = directory.resolve("bytes.bin.gz")
+        val max = InventoryIndexStore.MAX_BYTES
+        val store = InventoryIndexStore(path)
+        store.setEnabled(true)
+        val text = "x".repeat(InventoryIndexStore.MAX_CHARS)
+        val fields = List(InventoryIndexStore.MAX_METADATA) { text }
+        val items = List(4) { IndexedInventoryItem(it, "a", "b", 1, components = fields) }
+        val big = source("big", items, false)
+        val excess = inventorySnapshotBytes(listOf(big)) - max
+        val last = text.drop((excess / 2).toInt())
+        val exact = big.copy(items = items.dropLast(1) + items.last().copy(components = fields.dropLast(1) + last))
+        check(inventorySnapshotBytes(listOf(exact)) == max)
+        limit("64 MiB") { store.replace(listOf(big)) }
+        limit("64 MiB") { store.upsert(big) }
+        check(!Files.exists(journal) && store.sources.isEmpty())
+        store.upsert(exact)
+        val entry = journal.resolve("00000000000000000001.entry")
+        check(Files.size(entry) == max)
+        limit("64 MiB") { store.upsert(source("extra", emptyList())) }
+        check(store.sources.single() == exact && Files.size(path) == 13L)
+        val second = journal.resolve("00000000000000000002.entry")
+        Files.write(second, byteArrayOf(0))
+        limit("journal") { InventoryIndexStore(path) }
+        Files.delete(second)
+        val small = big.copy(items = emptyList())
+        store.upsert(small) // Old journal exactly full; checkpoint before publishing this entry.
+        check(Files.size(path) == max && Files.size(entry) < max && !Files.exists(second))
+        check(InventoryIndexStore(path).sources == listOf(small))
+        Files.delete(entry)
+        // Grow only the last declared UTF-16 field. Decoding must stop before consuming it.
+        FileChannel.open(path, WRITE).use {
+            it.write(ByteBuffer.allocate(4).putInt(0, last.length + 1), max - 8 - 2L * last.length)
+        }
+        GZIPOutputStream(Files.newOutputStream(gzip)).use {
+            Files.copy(path, it)
+            it.write(byteArrayOf(0, 0))
+        }
+        val compressed = Files.size(gzip)
+        check(compressed < max / 100)
+        Files.write(path, byteArrayOf(0), APPEND)
+        limit("64 MiB") { InventoryIndexStore(path) }
+        check(Files.size(path) == max + 1)
+        Files.delete(path)
+        limit("64 MiB") { InventoryIndexStore(path) }
+        check(!Files.exists(path) && Files.size(gzip) == compressed)
+        FileChannel.open(gzip, WRITE).use { it.write(ByteBuffer.wrap(byteArrayOf(0)), InventoryIndexStore.MAX_GZIP_BYTES) }
+        limit("compressed") { InventoryIndexStore(path) }
+        check(!Files.exists(path))
+    }
+
+    private fun checkpointChecks(directory: Path) {
+        val path = directory.resolve("checkpoint.bin")
+        val journal = directory.resolve("checkpoint.bin.journal")
+        val initial = source("original", emptyList(), false)
+        val update = initial.copy(observedAt = 9876L)
+        val store = InventoryIndexStore(path)
+        store.setEnabled(true)
+        store.upsert(initial)
+        fun entry(n: Int) = journal.resolve("${n.toString().padStart(20, '0')}.entry")
+        val max = InventoryIndexStore.MAX_JOURNAL_ENTRIES
+        for (i in 2..max + 1) Files.createLink(entry(i), entry(1))
+        limit("journal entries") { InventoryIndexStore(path) }
+        check(Files.size(path) == 13L && Files.exists(entry(max + 1)))
+        Files.delete(entry(max + 1))
+        val full = InventoryIndexStore(path)
+        inject("checkpoint.afterReplace") { full.upsert(update) }
+        check(Files.exists(entry(max)) && InventoryIndexStore(path).sources == listOf(initial))
+        inject("journal.afterDeleteEntry") { InventoryIndexStore(path).upsert(update) }
+        check(!Files.exists(entry(1)) && Files.exists(entry(max)))
+        val resumed = InventoryIndexStore(path)
+        check(resumed.sources == listOf(initial))
+        resumed.upsert(update)
+        check(InventoryIndexStore(path).sources == listOf(update))
+        resumed.upsert(initial)
+        check(Files.list(journal).use { it.count() } == 1L)
+        check(InventoryIndexStore(path).sources == listOf(initial))
+    }
+
     private fun symlinkChecks(directory: Path) {
         val real = directory.resolve("real.bin")
         val store = InventoryIndexStore(real)
@@ -372,7 +543,7 @@ object InventoryIndexCheck {
         check(InventoryIndexStore(path).sources.isEmpty())
         store.upsert(original)
         store.setEnabled(false)
-        check(InventoryIndexStore(path).let { !it.enabled && it.sources.isEmpty() })
+        check(InventoryIndexStore(path).let { !it.enabled && it.sources == listOf(original) })
 
         val many = List(513) { source("source-$it", emptyList()) }
         store.setEnabled(true)
@@ -414,6 +585,11 @@ object InventoryIndexCheck {
         check(runCatching { InventoryIndexStore(path) }.isFailure)
         check(!Files.exists(path))
         Files.write(gzip, archive)
+        val badEntry = path.resolveSibling("world.bin.journal/00000000000000000001.entry")
+        Files.write(badEntry, ByteBuffer.allocate(13).putInt(InventoryIndexStore.MAGIC).putInt(1).put(1).putInt(2).array())
+        fails<IllegalArgumentException> { InventoryIndexStore(path) }
+        check(!Files.exists(path) && Files.readAllBytes(gzip).contentEquals(archive))
+        Files.delete(badEntry)
         val recovered = InventoryIndexStore(path)
         val raw = Files.readAllBytes(path)
         Files.write(path, raw.copyOf(raw.size - 1))
@@ -449,20 +625,21 @@ object InventoryIndexCheck {
         fails<IllegalArgumentException> { InventoryIndexStore(path) }
     }
 
-    private fun failureChecks(directory: Path) {
+    private fun inject(boundary: String, block: () -> Unit) {
         class InterruptedWrite : RuntimeException()
-        fun inject(boundary: String, block: () -> Unit) {
-            var reached = false
-            InventoryIndexStore.failureInjector = {
-                if (it == boundary) { reached = true; throw InterruptedWrite() }
-            }
-            try {
-                fails<InterruptedWrite>(block)
-                check(reached) { "Boundary not reached: $boundary" }
-            } finally {
-                InventoryIndexStore.failureInjector = null
-            }
+        var reached = false
+        InventoryIndexStore.failureInjector = {
+            if (it == boundary) { reached = true; throw InterruptedWrite() }
         }
+        try {
+            fails<InterruptedWrite>(block)
+            check(reached) { "Boundary not reached: $boundary" }
+        } finally {
+            InventoryIndexStore.failureInjector = null
+        }
+    }
+
+    private fun failureChecks(directory: Path) {
         val original = source("original", listOf(item())).copy(live = false)
         val replacement = source("replacement", listOf(item())).copy(live = false)
         for (boundary in listOf("replace.beforeReplace", "replace.afterReplace", "checkpoint.beforeReplace",
@@ -492,6 +669,18 @@ object InventoryIndexCheck {
                 fails<IllegalStateException> { store.clear() }
             }
         }
+        for (boundary in listOf("replace.beforeReplace", "replace.afterReplace", "checkpoint.beforeReplace",
+            "checkpoint.afterReplace", "journal.beforeDeleteEntry", "journal.afterDeleteEntry")) {
+            val path = directory.resolve("disable-fail-$boundary/world.bin")
+            val store = InventoryIndexStore(path)
+            store.setEnabled(true)
+            store.upsert(original)
+            store.upsert(replacement)
+            inject(boundary) { store.setEnabled(false) }
+            val loaded = InventoryIndexStore(path)
+            check(loaded.sources == listOf(original, replacement)) { boundary }
+            check(loaded.enabled == (boundary != "replace.afterReplace")) { boundary }
+        }
         for (boundary in listOf("checkpoint.beforeReplace", "checkpoint.afterReplace",
             "journal.beforeDeleteEntry", "journal.afterDeleteEntry", "compression.beforeReplace",
             "compression.afterReplace", "compression.beforeDeleteRaw", "compression.afterDeleteRaw")) {
@@ -516,6 +705,41 @@ object InventoryIndexCheck {
             check(Files.readAllBytes(gzip).contentEquals(archive))
             check(InventoryIndexStore(path).sources == listOf(original))
         }
+    }
+
+    private fun benchmark(path: Path) {
+        fun heap(): Long {
+            System.gc()
+            return Runtime.getRuntime().run { totalMemory() - freeMemory() }
+        }
+        fun seed() {
+            val store = InventoryIndexStore(path)
+            store.setEnabled(true)
+            val stacks = List(27) { slot ->
+                if (slot % 9 == 0) item(slot, variant = "sharpness=5;damage=90")
+                else IndexedInventoryItem(slot, "minecraft:stone", "Stone", slot + 1)
+            }
+            val dataset = List(InventoryIndexStore.MAX_SOURCES) { index ->
+                source("minecraft:overworld:$index,64,0", stacks, false).copy(x = index, y = 64, z = 0)
+            }
+            val write = measureNanoTime { store.replace(dataset) }
+            println("${dataset.size} chests x ${stacks.size} stacks; ${Files.size(path)} bytes; replace ${write / 1e6} ms")
+        }
+        seed()
+        val before = heap()
+        lateinit var store: InventoryIndexStore
+        val load = measureNanoTime { store = InventoryIndexStore(path) }
+        val retained = heap() - before
+        val updates = measureNanoTime {
+            repeat(64) { store.upsert(store.sources[it].copy(observedAt = 1235L)) }
+        }
+        val query = measureNanoTime {
+            check(InventorySearch.search("is:low_durability", store.sources).size == store.sources.size * 3)
+        }
+        val replay = measureNanoTime { store = InventoryIndexStore(path) }
+        check(store.sources[63].observedAt == 1235L)
+        println("load ${load / 1e6} ms; retained heap delta $retained bytes (post-GC); 64 upserts ${updates / 1e6} ms; " +
+            "is:low_durability ${query / 1e6} ms; reload with replay ${replay / 1e6} ms")
     }
 
     private inline fun <reified T : Throwable> fails(block: () -> Unit): T {

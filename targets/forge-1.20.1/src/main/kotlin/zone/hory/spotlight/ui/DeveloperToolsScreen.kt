@@ -1,6 +1,7 @@
 package zone.hory.spotlight.ui
 
 import zone.hory.spotlight.core.Entry
+import zone.hory.spotlight.platform.FeatureCapabilities
 import zone.hory.spotlight.platform.SoundControls
 import zone.hory.spotlight.platform.developerListTarget
 import zone.hory.spotlight.platform.developerComponentChanges
@@ -345,7 +346,7 @@ private fun inspector(parent: Screen): Screen {
 }
 
 private fun registryMenu(parent: Screen): Screen = CommandMenuScreen(parent,
-    listOf("blocks", "items", "sounds", "effects", "components").map { kind ->
+    listOf("blocks", "items", "sounds", "effects", "components").filter(FeatureCapabilities::supportsRegistry).map { kind ->
         PaletteMenuAction("Browse $kind") {
             developerAction { Minecraft.getInstance().setScreen(registryScreen(parent, kind)) }
         }
@@ -379,19 +380,20 @@ private fun registryIcon(kind: String, id: ResourceLocation): ((GuiGraphics, Int
         else { graphics, x, y -> graphics.renderItem(stack, x, y) }
     }
     "effects" -> {
-        val sprite = ResourceLocation(id.namespace, "mob_effect/${id.path}")
-        ({ graphics: GuiGraphics, x: Int, y: Int -> graphics.blitSprite(sprite, x, y, 16, 16) })
+        val sprite = Minecraft.getInstance().mobEffectTextures.get(BuiltInRegistries.MOB_EFFECT.get(id))
+        ({ graphics: GuiGraphics, x: Int, y: Int -> graphics.blit(x, y, 0, 16, 16, sprite) })
     }
     else -> null
 }
 
 private fun registryScreen(parent: Screen, kind: String): Screen {
+    require(FeatureCapabilities.supportsRegistry(kind)) { "Unsupported registry kind: $kind" }
     val registry: Registry<*> = when (kind) {
         "blocks" -> BuiltInRegistries.BLOCK
         "items" -> BuiltInRegistries.ITEM
         "sounds" -> BuiltInRegistries.SOUND_EVENT
         "effects" -> BuiltInRegistries.MOB_EFFECT
-        else -> BuiltInRegistries.ITEM
+        else -> error("Unsupported registry kind: $kind")
     }
     var preview: String? = null
     var previewSound: String? = null
@@ -447,9 +449,7 @@ private fun keybindings(): List<DeveloperRow> {
 private fun languageData(): Map<String, String> {
     val language = Language.getInstance()
     require(language is ClientLanguage) { "Current language is not ClientLanguage; join/reload the client first" }
-    val data = ClientLanguage::class.java.getDeclaredField("storage").also { it.isAccessible = true }.get(language) as? Map<*, *>
-        ?: error("Current language storage unavailable")
-    return data.entries.mapNotNull { (key, value) -> if (key is String && value is String) key to value else null }.toMap()
+    return language.languageData.toMap()
 }
 
 private fun translations(): List<DeveloperRow> = languageData().entries.sortedBy { it.key }.map { (key, value) ->

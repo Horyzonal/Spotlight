@@ -142,7 +142,10 @@ object ClientItemStorage {
         val stacks = items(previous).toMutableMap().apply { remove(slot) }
         store().mutate { it.getCompound("Pages").put(number.toString(), container((if (previous.contains("Name", 8)) previous.getString("Name") else "Page $number"), stacks)) }
     }
+    internal fun canManageKits() = client.gameMode?.playerMode == GameType.CREATIVE && client.player?.abilities?.instabuild == true
+    private fun requireCreativeKitAccess() = check(canManageKits()) { "Creative mode required" }
     fun saveKit(name: String): String {
+        requireCreativeKitAccess()
         require(name.isNotBlank() && name.length <= 128) { "Kit name must be 1..128 characters" }
         val snapshot = captureKit(name.trim())
         val id = MessageDigest.getInstance("SHA-256").digest(name.trim().toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
@@ -151,6 +154,7 @@ object ClientItemStorage {
         return id
     }
     fun deleteKit(id: String) {
+        requireCreativeKitAccess()
         store().mutate {
             val kits = it.getCompound("Kits")
             check(kits.contains(id)) { "Kit no longer exists" }
@@ -158,6 +162,7 @@ object ClientItemStorage {
         }
     }
     fun replaceKit(id: String) {
+        requireCreativeKitAccess()
         val kit = requireNotNull(kits()[id]) { "Kit no longer exists" }
         val snapshot = captureKit(kit.getString("Name").ifEmpty { id })
         store().mutate {
@@ -228,13 +233,19 @@ object ClientItemStorage {
         }
     }
     internal fun kitRestorePlan(kit: CompoundTag, decodeStack: (CompoundTag) -> ItemStack, validate: (Int, ItemStack) -> Unit): Map<Int, ItemStack> {
-        require(!kit.contains("KitVersion") || isFullKit(kit)) { "Unsupported kit snapshot version or slot count" }
-        require(kit.get("Items") is ListTag) { "Kit Items must be a list" }
+        require((!kit.contains("KitVersion") && !kit.contains("SavedSlots")) ||
+            (kit.get("KitVersion") is IntTag && kit.get("SavedSlots") is IntTag && isFullKit(kit))) { "Unsupported kit snapshot version or slot count" }
+        val entries = kit.get("Items")
+        require(entries is ListTag && entries.size <= 41 && entries.all {
+            it is CompoundTag && it.get("Slot") is ByteTag && it.get("Count") is ByteTag
+        }) { "Expected kit Items list with byte slots and byte counts" }
         val raw = items(kit)
         require(raw.keys.all { it in 0..40 }) { "Kit contains unsupported BODY/SADDLE or invalid slots" }
         val slots = if (isFullKit(kit)) (0..40).toList() else (0..35).toList() + raw.keys.filter { it in 36..40 }.sorted()
         return slots.associate { slot ->
-            val stack = raw[slot]?.let(decodeStack) ?: ItemStack.EMPTY
+            val stack = raw[slot]?.let { entry ->
+                decodeStack(entry).also { require(!it.isEmpty && it.count == entry.getByte("Count").toInt()) { "Invalid kit stack in slot $slot" } }
+            } ?: ItemStack.EMPTY
             val menuSlot = kitMenuSlot(slot)
             if (!stack.isEmpty) {
                 require(stack.count in 1..stack.maxStackSize) { "Invalid kit stack count" }
@@ -245,15 +256,16 @@ object ClientItemStorage {
         }
     }
     fun lastKitBackup(): CompoundTag? = (store().snapshot().get("LastKitRestoreBackup") as? CompoundTag)?.copy()
-    fun restoreLastKitBackup() = requestKitRestore(requireNotNull(lastKitBackup()) { "No rollback backup saved" })
-    fun restoreKit(id: String) = requestKitRestore(requireNotNull(kits()[id]) { "Kit not found" })
-    private fun requestKitRestore(kit: CompoundTag) {
+    fun restoreLastKitBackup() = requestKitRestore { requireNotNull(lastKitBackup()) { "No rollback backup saved" } }
+    fun restoreKit(id: String) = requestKitRestore { requireNotNull(kits()[id]) { "Kit not found" } }
+    private fun requestKitRestore(readKit: () -> CompoundTag) {
+        requireCreativeKitAccess()
         check(client.isSameThread) { "Client thread required" }
         val player = requireNotNull(client.player) { "Join a world first" }
         val level = client.level
         val connection = client.connection
         val parent = client.screen
-        val snapshot = kit.copy()
+        val snapshot = readKit().copy()
         val scope = if (isFullKit(snapshot)) "all 41 inventory, armor and offhand slots" else "36 main slots and any explicitly saved equipment; unsaved legacy armor/offhand stay unchanged"
         client.setScreen(ConfirmScreen({ accepted ->
             client.setScreen(parent)
@@ -274,7 +286,7 @@ object ClientItemStorage {
         val selected = player.inventory.selected
         fun preflight() {
             check(client.player === player && client.level === level && client.gameMode === gameMode && client.connection === connection && connection?.connection?.isConnected == true) { "World or connection changed" }
-            check(gameMode.playerMode == GameType.CREATIVE && player.abilities.instabuild) { "Creative mode required" }
+            requireCreativeKitAccess()
             check(player.containerMenu === player.inventoryMenu && player.inventoryMenu.carried.isEmpty) { "Close container and clear carried stack first" }
             check(player.inventory.selected == selected) { "Selected slot changed" }
         }

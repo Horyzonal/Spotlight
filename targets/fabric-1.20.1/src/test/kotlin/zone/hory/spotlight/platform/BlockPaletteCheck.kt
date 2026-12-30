@@ -8,6 +8,18 @@ object BlockPaletteCheck {
     @JvmStatic fun main(args: Array<String>) {
         SharedConstants.tryDetectVersion()
         Bootstrap.bootStrap()
+        check(BlockPalette.isFullBlock("minecraft:stone"))
+        check(BlockPalette.isFullBlock("minecraft:glass"))
+        check(!BlockPalette.isFullBlock("minecraft:oak_slab"))
+        check(!BlockPalette.isFullBlock("minecraft:oak_stairs"))
+        check(!BlockPalette.isFullBlock("minecraft:oak_fence"))
+        check(!BlockPalette.isFullBlock("minecraft:air"))
+        check(!BlockPalette.isFullBlock("missing:block"))
+
+        check(BlockPalette.colorName(0xFFFFFF) == "white")
+        check(BlockPalette.colorName(0x000000) == "black")
+        check(BlockPalette.colorName(0x3AB3DA) == "light_blue")
+        check(BlockPalette.colorName(0xB12E26) == "red")
         check(BlockPalette.validId("minecraft:oak_planks") != null)
         listOf("../oak", "minecraft:a/../b", "A:B", "x".repeat(257), "/absolute").forEach { check(BlockPalette.validId(it) == null) }
         check(BlockPalette.fallbackFamily("other:oak_log").isEmpty())

@@ -1,5 +1,7 @@
 package zone.hory.spotlight.platform
 
+import zone.hory.spotlight.core.regionCloneCountQualifier
+
 import com.mojang.blaze3d.platform.InputConstants
 import zone.hory.spotlight.ui.SpotlightTheme
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents
@@ -130,8 +132,10 @@ object RegionSelection {
         val maxStack = stack?.takeUnless { it.isEmpty }?.maxStackSize ?: 64
         val count = zone.hory.spotlight.core.regionMaterialCount(b.x.toLong() - a.x + 1, b.y.toLong() - a.y + 1,
             b.z.toLong() - a.z + 1, maxStack, state.mode in setOf("hollow", "outline"))
-        return if (state.blockId == null) " | ${count.blocks} clone blocks; equivalent ${count.stacks} stacks + ${count.remainder}, ${count.shulkers} boxes at 64/stack (not consumed)"
-            else " | ${count.blocks} placed; ${count.stacks} stacks + ${count.remainder}; ${count.shulkers} shulkers (capacity estimate, fill consumes none)" +
+        return if (state.blockId == null) {
+            " | ${count.blocks} clone blocks; equivalent ${count.stacks} stacks + ${count.remainder}, ${count.shulkers} boxes at 64/stack (not consumed)" +
+                regionCloneCountQualifier(state.mask)
+        } else " | ${count.blocks} placed; ${count.stacks} stacks + ${count.remainder}; ${count.shulkers} shulkers (capacity estimate, fill consumes none)" +
                 if (state.mode == "keep" || state.replaceBlockId != null) " · upper bound; filter/air dependent" else ""
     }
 

@@ -7,6 +7,8 @@ import zone.hory.spotlight.platform.UtilityData
 import zone.hory.spotlight.core.SavedLocation
 
 import zone.hory.spotlight.core.Entry
+import zone.hory.spotlight.core.SearchOperators
+import net.minecraft.core.registries.BuiltInRegistries
 import zone.hory.spotlight.core.FuzzyIndex
 import zone.hory.spotlight.core.Preferences
 import zone.hory.spotlight.core.parseQuantity
@@ -46,6 +48,39 @@ import net.minecraft.core.component.DataComponents
 import com.mojang.blaze3d.platform.InputConstants
 import kotlin.math.sin
 
+
+internal fun completeSearchOperator(text: String, cursor: Int, values: Map<String, List<String>>): Pair<String, Int>? {
+    if (!text.startsWith('!') || cursor !in 1..text.length) return null
+    val start = (1 until cursor).lastOrNull { text[it].isWhitespace() }?.plus(1) ?: 1
+    val end = (cursor until text.length).firstOrNull { text[it].isWhitespace() } ?: text.length
+    val raw = text.substring(start, cursor)
+    val token = raw.removePrefix("-").lowercase()
+    val field = token.substringBefore(':')
+    val completion = if (':' !in token) {
+        listOf("mod", "tool", "tier", "light", "stack", "durability", "tag", "color", "is")
+            .firstOrNull { it.startsWith(token) && (it in values || it in listOf("light", "stack", "durability")) }?.plus(":")
+    } else {
+        val prefix = token.substringAfter(':')
+        val value = values[field]?.firstOrNull { it.startsWith(prefix) || field == "tag" && it.substringAfter(':').startsWith(prefix) }
+        value?.let { "$field:$it" }
+    } ?: return null
+    val replacement = (if (raw.startsWith('-')) "-" else "") + completion
+    val space = !completion.endsWith(':')
+    val result = text.replaceRange(start, end, replacement + if (space && end == text.length) " " else "")
+    return result to (start + replacement.length + if (space) 1 else 0)
+}
+
+
+internal fun liveOperatorEntry(slot: Int, stack: ItemStack): Entry? {
+    if (stack.isEmpty) return null
+    val facts = ItemFacts.searchMetadata(stack)
+    if ("is:enchanted" !in facts) return null
+    val id = BuiltInRegistries.ITEM.getKey(stack.item).toString()
+    val block = (stack.item as? net.minecraft.world.item.BlockItem)?.block
+    val color = block?.let { zone.hory.spotlight.platform.BlockPalette.operatorColors?.get(BuiltInRegistries.BLOCK.getKey(it).toString()) }
+    return Entry("item:live/$slot:$id", "${stack.hoverName.string} · Inventory slot $slot", "$id · Live, inspect only", id,
+        ItemFacts.operatorMetadata(facts, BuiltInRegistries.ITEM.get(Identifier.parse(id)).orElseThrow(), color))
+}
 
 internal class PaletteCandidates {
     private var commands: List<SpotlightCommand>? = null
@@ -111,9 +146,11 @@ class SpotlightScreen(
     openedByKey: Boolean = false,
     private val itemPicker: ((String) -> Unit)? = null,
     private val pickerItemIds: Set<String>? = null,
+    suppressOpeningCharacter: Boolean = false,
 ) : Screen(Component.literal("Spotlight")) {
     private var closeOnOpenKeyArmed = openedByKey
-    private var openingKeyReleased = false
+    private var openingKeyReleased = !suppressOpeningCharacter && !zone.hory.spotlight.platform.SpotlightClient.isOpenKeyDown()
+    private var openingCharacterPending = suppressOpeningCharacter
     private val flow = PaletteFlow()
     private val options = PaletteOptions()
     private val pins = mutableSetOf<String>()
@@ -126,8 +163,25 @@ class SpotlightScreen(
     private var changingInput = false
     private var namedSubmission: String? = null
     private var commands = emptyList<SpotlightCommand>()
+    private var customCommandGeneration = -1L
     private var items = emptyList<Entry>()
     private val candidates = PaletteCandidates()
+    private var operatorToken: Any? = null
+    private var liveStacks = emptyList<ItemStack>()
+    private var liveEntries = emptyMap<String, Entry>()
+    private var watchInventory = false
+    private var activeFilters = false
+
+    private fun inventoryChanged(): Boolean {
+        val inventory = minecraft.player?.inventory ?: return liveStacks.isNotEmpty()
+        return inventory.containerSize != liveStacks.size || liveStacks.indices.any { !ItemStack.matches(liveStacks[it], inventory.getItem(it)) }
+    }
+
+    private fun updateLiveEntries() {
+        val inventory = minecraft.player?.inventory
+        liveStacks = if (inventory == null) emptyList() else List(inventory.containerSize) { inventory.getItem(it).copy() }
+        liveEntries = liveStacks.mapIndexedNotNull(::liveOperatorEntry).associateBy { it.id }
+    }
     private data class SearchInput(val query: String, val index: FuzzyIndex, val favorites: Set<String>, val recent: List<String>, val limit: Int, val filters: List<zone.hory.spotlight.core.SearchOperator>)
     private data class SearchCatalog(val stage: PaletteStage, val entries: List<Entry>, val connection: Any?, val language: Any, val resources: Any)
     private var search: AdaptiveSearch<SearchInput, Pair<PaletteStage, String>, SearchCatalog, List<Entry>>? = null
@@ -262,6 +316,7 @@ class SpotlightScreen(
             PaletteStage.NUMBER -> if (flow.state.commandId == "spotlight:find_blocks") "Nearest block count: 1–64" else "Enter a number"
             else -> if (flow.state.within != null) "Narrow current results…" else "Search or ask: 4 level beacon · 1395 xp · calculators"
         }))
+        customCommandGeneration = zone.hory.spotlight.platform.CustomCommands.generation
         input.value = flow.state.query
         if (flow.state.stage == PaletteStage.NUMBER && flow.state.commandId == "spotlight:find_blocks") input.setHighlightPos(0)
         input.setResponder { text ->
@@ -347,17 +402,22 @@ class SpotlightScreen(
         } else refresh()
     }
 
-    private val operatorExamples = listOf(
-        "mod:<namespace>" to "!mod:minecraft food",
-        "tool:<type>" to "!tool:pickaxe stone",
-        "tier:<material>" to "!tier:iron sword",
-        "light:<comparison>" to "!light:>=12 torch",
-        "stack:<comparison>" to "!stack:>=16",
-        "durability:<comparison>" to "!durability:<100",
-        "tag:<tag>" to "!tag:logs",
-        "color:<name>" to "!color:red",
-        "is:food | is:enchanted" to "!is:food",
-    )
+    private var operatorExamples = emptyList<Pair<String, String>>()
+
+    private fun operatorGuide(): List<Pair<String, String>> {
+        val values = Spotlight.operatorSuggestions()
+        return buildList {
+            add("mod:<namespace>" to "!mod:minecraft food")
+            values["tool"]?.firstOrNull()?.let { add("Mining tag, not held tool" to "!tool:$it") }
+            values["tier"]?.firstOrNull()?.let { add("Minimum harvest tier" to "!tier:$it") }
+            add("light:0–15" to "!light:>=12 torch")
+            add("stack:0–99" to "!stack:>=16")
+            add("Max durability" to "!durability:>1000")
+            values["tag"]?.firstOrNull()?.let { add("tag:<namespace:path>" to "!tag:$it") }
+            values["color"]?.firstOrNull()?.let { add("Nearest texture dye" to "!color:$it") }
+            add("Food / live enchantments" to "!is:food · !is:enchanted")
+        }
+    }
 
     private fun renderOperatorGuide(graphics: GuiGraphicsExtractor, alpha: Float) {
         val x = left + 15
@@ -375,41 +435,13 @@ class SpotlightScreen(
         }
     }
 
-    private fun operatorCompletions(text: String, cursor: Int): List<String> {
-        val start = text.lastIndexOf(' ', (cursor - 1).coerceAtLeast(0)) + 1
-        val raw = text.substring(start, cursor)
-        val bang = if (start == 0 && raw.startsWith('!')) "!" else ""
-        val negative = raw.removePrefix(bang).startsWith('-')
-        val token = raw.removePrefix(bang).removePrefix("-")
-        val fields = listOf("mod:", "tool:", "tier:", "light:", "stack:", "durability:", "tag:", "color:", "is:")
-        val colon = token.indexOf(':')
-        val values = when (token.substringBefore(':').lowercase()) {
-            "tool" -> listOf("pickaxe", "axe", "shovel", "hoe")
-            "tier" -> listOf("wooden", "stone", "copper", "iron", "diamond", "netherite")
-            "is" -> listOf("food", "enchanted")
-            else -> emptyList()
-        }
-        val candidates = if (colon < 0) fields else values.map { "${token.substringBefore(':')}:$it" }
-        val matching = candidates.filter { it.startsWith(token, ignoreCase = true) }.ifEmpty {
-            if (colon < 0) fields else emptyList()
-        }
-        return matching.map { bang + (if (negative) "-" else "") + it }
-    }
-
-    private fun completeOperator() {
-        val text = input.value
-        if (!text.startsWith('!')) return
-        val cursor = input.cursorPosition
-        val start = text.lastIndexOf(' ', (cursor - 1).coerceAtLeast(0)) + 1
-        val token = text.substring(start, cursor)
-        val matches = operatorCompletions(text, cursor)
-        if (matches.isEmpty()) return
-        val completed = matches.first()
-        val suffix = if (completed.endsWith(':')) "" else " "
-        setQuery(text.replaceRange(start, cursor, completed + suffix), start + completed.length + suffix.length)
+    private fun completeOperator(): Boolean {
+        val (text, cursor) = completeSearchOperator(input.value, input.cursorPosition, Spotlight.operatorSuggestions()) ?: return false
+        if (text.length > 32768) return false
+        setQuery(text, cursor)
         setFocused(input)
+        return true
     }
-
 
     private var hintKey: String? = null
     private var hintConnection: Any? = null
@@ -468,7 +500,9 @@ class SpotlightScreen(
         if (state.generation != searchGeneration) return
         val catalog = catalogGeneration ?: return
         if (catalog.connection !== minecraft.connection || catalog.language !== net.minecraft.locale.Language.getInstance() ||
-            catalog.resources !== minecraft.resourceManager) {
+            catalog.resources !== minecraft.resourceManager || operatorToken !== Spotlight.operatorGeneration() ||
+            (watchInventory && inventoryChanged())) {
+            if (refreshing) return
             search?.reset()
             searchPending = false
             refresh()
@@ -476,32 +510,7 @@ class SpotlightScreen(
         }
         val outcome = state.result ?: return
         searchPending = false
-        outcome.fold(onSuccess = { found ->
-            results = found
-            searchBlock?.let { results = promoteBlock(results, flow.state.query, it) }
-            if (flow.state.rootSearch && flow.state.query.isBlank()) {
-                results = rankRecommendations(results, { it.id.removePrefix("spotlight:") in recommended }, { entryReason(it) != null })
-            }
-            val firstMatch = results.firstOrNull()?.id
-            if (canPin() && pins.isNotEmpty()) {
-                results = withPins(results, catalog.entries, pins)
-                if (flow.state.query.isNotBlank() && restoreSearchSelection == null) restoreSearchSelection = firstMatch
-            }
-            results = listOfNotNull(searchCalculation) + results
-            selected = restoreSearchSelection?.let { id -> results.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
-                ?: selected.coerceIn(0, (results.size - 1).coerceAtLeast(0))
-            restoreSearchSelection = null
-            if (flow.state.stage == PaletteStage.ACTIONS && actionRowBudget != results.size) {
-                actionRowBudget = results.size
-                actionRelayoutPending = true
-            }
-            offset = offset.coerceIn(0, maxOffset)
-            keepVisible()
-            val started = SearchDiagnostics.start()
-            rebuildRows()
-            SearchDiagnostics.record(SearchDiagnostics.Stage.PALETTE_ROWS, started, input = results.size)
-            updateSelection()
-        }, onFailure = { failure ->
+        outcome.fold(onSuccess = ::acceptSearchResults, onFailure = { failure ->
             results = emptyList()
             restoreSearchSelection = null
             error = failure.message ?: failure.javaClass.simpleName
@@ -510,18 +519,63 @@ class SpotlightScreen(
         })
     }
 
+    private fun acceptSearchResults(found: List<Entry>) {
+        val catalog = catalogGeneration ?: return
+        searchPending = false
+        results = found
+        searchBlock?.let { results = promoteBlock(results, flow.state.query, it) }
+        if (flow.state.rootSearch && flow.state.query.isBlank()) {
+            results = rankRecommendations(results, { it.id.removePrefix("spotlight:") in recommended }, { entryReason(it) != null })
+        }
+        val firstMatch = results.firstOrNull()?.id
+        if (!activeFilters && canPin() && pins.isNotEmpty()) {
+            results = withPins(results, catalog.entries, pins)
+            if (flow.state.query.isNotBlank() && restoreSearchSelection == null) restoreSearchSelection = firstMatch
+        }
+        results = listOfNotNull(searchCalculation) + results
+        selected = restoreSearchSelection?.let { id -> results.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+            ?: selected.coerceIn(0, (results.size - 1).coerceAtLeast(0))
+        restoreSearchSelection = null
+        if (flow.state.stage == PaletteStage.ACTIONS && actionRowBudget != results.size) {
+            actionRowBudget = results.size
+            actionRelayoutPending = true
+        }
+        offset = offset.coerceIn(0, maxOffset)
+        keepVisible()
+        val started = SearchDiagnostics.start()
+        rebuildRows()
+        SearchDiagnostics.record(SearchDiagnostics.Stage.PALETTE_ROWS, started, input = results.size)
+        updateSelection()
+    }
+
     private fun refresh() {
         if (!::input.isInitialized || refreshing) return
         refreshing = true
         try {
             val state = flow.state
+            val token = Spotlight.operatorGeneration()
+            if (operatorToken !== token) {
+                val loadedItems = Spotlight.items()
+                operatorToken = token
+                stacks.clear()
+                catalogGeneration = null
+                items = loadedItems
+                liveStacks = emptyList()
+                liveEntries = emptyMap()
+            }
+            activeFilters = false
+            watchInventory = false
             calculationGeneration++
             calculationAnswer = null
             searchCalculation = null
             if (!state.rootSearch || completedCalculation?.let {
                     it.query != state.query || it.connection !== minecraft.connection || it.resources !== minecraft.resourceManager
                 } == true) completedCalculation = null
+            if (state.query.startsWith('!') && (state.query.trim() == "!" || state.query.contains("color:", ignoreCase = true)))
+                Spotlight.requestOperatorColors()
             if (state.stage == PaletteStage.ROOT && state.query.trim() == "!") {
+                operatorExamples = operatorGuide()
+                error = null
                 suggestionGeneration++
                 suggestionText = null
                 suggestionSnapshot = null
@@ -547,33 +601,76 @@ class SpotlightScreen(
             suggestionSnapshot = null
             suggestions = emptyMap()
             val catalogStarted = SearchDiagnostics.start()
+            val naturalTp = state.rootSearch && state.query.startsWith("tp ")
+            val directBlocks = if (state.rootSearch) directBlockSearch(state.query) else null
+            val blockQuery = when {
+                state.stage == PaletteStage.BLOCK && state.commandId == "spotlight:find_blocks" -> blockSearchArguments(state.query).block
+                state.rootSearch -> directBlocks?.block
+                else -> null
+            }
+            val parsed = if (naturalTp) zone.hory.spotlight.core.ParsedSearch(state.query.removePrefix("tp "), emptyList())
+                else SearchOperators.parse(blockQuery ?: state.query)
+            activeFilters = parsed.operators.isNotEmpty()
+            val colors = parsed.operators.filter { it.field == "color" }
+            val unavailable = when {
+                parsed.error != null -> parsed.error
+                colors.isEmpty() -> null
+                else -> {
+                    Spotlight.requestOperatorColors()
+                    Spotlight.operatorColorStatus() ?: colors.firstOrNull { it.value !in Spotlight.operatorSuggestions()["color"].orEmpty() }
+                        ?.let { "Unknown texture color '${it.value.take(32)}'. Use Tab for loaded colors." }
+                }
+            }
+            if (unavailable != null) {
+                search?.reset()
+                searchPending = false
+                searchGeneration++
+                error = unavailable
+                results = emptyList()
+                rebuildRows()
+                updateSelection()
+                return
+            }
+            watchInventory = state.stage == PaletteStage.ROOT && (parsed.operators.any { it.field == "is" && it.value == "enchanted" && !it.excluded } ||
+                state.within?.any { it.id.startsWith("item:live/") } == true)
+            if (watchInventory && inventoryChanged()) updateLiveEntries()
             val settings = Spotlight.settings()
             val aliases = settings.aliases
             val hotkeys = settings.hotkeys
-            candidates.update(commands, items, aliases, hotkeys, if (itemPicker != null) pickerItemIds else null,
+            candidates.update(commands, if (activeFilters && state.stage == PaletteStage.ITEMS) Spotlight.operatorItems() else items,
+                aliases, hotkeys, if (itemPicker != null) pickerItemIds else null,
                 minecraft.connection, net.minecraft.locale.Language.getInstance(), minecraft.resourceManager)
             val commandEntry = { command: SpotlightCommand -> commandEntry(command, aliases, hotkeys) }
             val entries = when (state.stage) {
-                PaletteStage.ROOT -> candidates.root(state.query.isNotBlank() || state.within != null || pins.any { it.startsWith("setting:") }, commandEntry)
+                PaletteStage.ROOT -> if (activeFilters) Spotlight.operatorEntries() else
+                    candidates.root(state.query.isNotBlank() || state.within != null || pins.any { it.startsWith("setting:") }, commandEntry)
                 PaletteStage.ITEMS -> candidates.items()
                 PaletteStage.ACTIONS -> candidates.actions(commandEntry)
                 PaletteStage.QUANTITY -> listOf(command(state.commandId)?.let(commandEntry) ?: Entry("give:run", "Give ${state.itemId}", "Target: ${state.give?.target}"))
                 PaletteStage.NUMBER -> listOfNotNull(command(state.commandId)?.let(commandEntry))
                 PaletteStage.ENTITY -> Spotlight.entities()
-                PaletteStage.BLOCK -> Spotlight.blocks()
+                PaletteStage.BLOCK -> if (activeFilters) Spotlight.operatorBlocks() else Spotlight.blocks()
                 PaletteStage.LOCATION, PaletteStage.LOCATIONS -> Spotlight.locationEntries()
             }
 
-            val naturalTp = state.rootSearch && state.query.startsWith("tp ")
-            val directBlocks = if (state.rootSearch) directBlockSearch(state.query) else null
             val recognizedCalculation = if (state.rootSearch && directBlocks == null && !state.query.startsWith('!') && !state.query.startsWith('/')) PaletteCalculations.evaluate(state.query) else null
             if (recognizedCalculation?.native == null) completedCalculation = null
             val calculation = completedCalculation?.answer ?: recognizedCalculation
             val searchEntries = if (naturalTp) Spotlight.locationEntries().toList() else if (state.within != null) {
-                state.within
+                state.within.mapNotNull { row -> when {
+                    row.id.startsWith("custom:") -> command(row.id)?.takeUnless { activeFilters }?.let(commandEntry)
+                    row.id.startsWith("item:live/") -> liveEntries[row.id]
+                    row.id.startsWith("item:") || row.id.startsWith("block:") -> Spotlight.catalogEntry(row.id, activeFilters)
+                    else -> row.takeUnless { activeFilters }
+                } }
             } else when (state.stage) {
-                PaletteStage.ROOT -> if (directBlocks != null) Spotlight.blocks()
-                                    else if (state.query.startsWith('!') || pins.any { it.startsWith("block:") }) entries + Spotlight.blocks() else entries
+                PaletteStage.ROOT -> when {
+                    directBlocks != null -> if (activeFilters) Spotlight.operatorBlocks() else Spotlight.blocks()
+                    watchInventory -> liveEntries.values.toList() + entries
+                    activeFilters -> entries
+                    pins.any { it.startsWith("block:") } -> entries + Spotlight.blocks()
+                    else -> entries
+                }
                 PaletteStage.ITEMS, PaletteStage.ACTIONS -> entries
                 else -> entries.toList()
             }
@@ -609,21 +706,23 @@ class SpotlightScreen(
                     fuzzyIndex = FuzzyIndex.create(searchEntries, ++indexGeneration)
                 }
                 val index = fuzzyIndex ?: FuzzyIndex.create(searchEntries, ++indexGeneration).also { fuzzyIndex = it }
-                val blockQuery = when {
-                    state.stage == PaletteStage.BLOCK && state.commandId == "spotlight:find_blocks" -> blockSearchArguments(state.query).block
-                    state.rootSearch -> directBlocks?.block
-                    else -> null
-                }
-                val parsed = if (naturalTp) zone.hory.spotlight.core.ParsedSearch(state.query.removePrefix("tp "), emptyList())
-                    else zone.hory.spotlight.core.SearchOperators.parse(blockQuery ?: state.query)
-                error = parsed.error
+                error = if (watchInventory && minecraft.player == null) "Join a world to search enchanted inventory stacks" else null
                 val snapshot = SearchInput(parsed.text, index,
                     if (naturalTp) emptySet() else preferences?.favorites.orEmpty().toSet(),
                     if (naturalTp) emptyList() else preferences?.recent.orEmpty().toList(), if (naturalTp) 4096 else searchEntries.size, parsed.operators)
+                blankPaletteResults(parsed.text, parsed.operators.isNotEmpty(), searchEntries, snapshot.favorites, snapshot.recent)?.let { initial ->
+                    search?.reset()
+                    searchGeneration++
+                    acceptSearchResults(initial)
+                    return
+                }
                 val scheduler = search ?: AdaptiveSearch<SearchInput, Pair<PaletteStage, String>, SearchCatalog, List<Entry>>(2_000_000L, { request, cancelled ->
                     val started = SearchDiagnostics.start()
                     val found = request.index.search(request.query, request.favorites, request.recent, request.limit, cancelled,
-                                            include = { zone.hory.spotlight.core.SearchOperators.matches(it, request.filters) }, metadata = { it.searchMetadata })
+                        include = { entry ->
+                            if (cancelled()) throw java.util.concurrent.CancellationException()
+                            SearchOperators.matches(entry, request.filters)
+                        })
                     SearchDiagnostics.record(SearchDiagnostics.Stage.PALETTE_RANK, started, request.query.length, request.index.entries.size, found.size)
                     found
                 }).also { search = it }
@@ -685,10 +784,9 @@ class SpotlightScreen(
         return !parsed.reader.canRead() && parsed.context.lastChild.command != null
     }
 
-    private fun openSelector(): Boolean {
-        val text = input.value
-        if (!text.startsWith('/')) return false
-        val selector = selectorSpan(text, input.cursorPosition) ?: return false
+    private fun openSelector(text: String = input.value, cursor: Int = input.cursorPosition): Boolean {
+        if (input.value != text || flow.state.stage != PaletteStage.ROOT || !text.startsWith('/')) return false
+        val selector = selectorSpan(text, cursor) ?: return false
         val connection = minecraft.connection
         val snapshot = SlashSnapshot(text, connection, connection?.commands)
         var expectedRemoval = removalGeneration
@@ -697,8 +795,7 @@ class SpotlightScreen(
             if (minecraft.gui.screen() !== this || removalGeneration != expectedRemoval ||
                 flow.state.stage != PaletteStage.ROOT || input.value != text ||
                 !snapshot.matches(text, currentConnection, currentConnection?.commands)) return@SelectorScreen
-            input.value = text.replaceRange(selector.first, selector.last + 1, value)
-            input.setCursorPosition(selector.first + value.length)
+            setQuery(text.replaceRange(selector.first, selector.last + 1, value), selector.first + value.length)
             setFocused(input)
         })
         expectedRemoval = removalGeneration
@@ -755,10 +852,14 @@ class SpotlightScreen(
 
     private fun itemStack(entry: Entry?): ItemStack? {
         if (entry == null) return null
+        if (entry.id.startsWith("item:live/")) {
+            val slot = entry.id.substringAfter("item:live/").substringBefore(':').toIntOrNull() ?: return null
+            return liveStacks.getOrNull(slot)?.takeIf { liveEntries[entry.id] == entry }
+        }
         val suggestion = suggestions[entry.id]
         val id = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
             else if (entry.id.startsWith("item:")) entry.itemId else null
-        if (id == null) return null
+        if (id == null || !Spotlight.itemComponentsReady(id)) return null
         return try {
             stacks.getOrPut(id) { Spotlight.stack(id) }.takeUnless { it.isEmpty }
         } catch (failure: Exception) {
@@ -797,8 +898,9 @@ class SpotlightScreen(
             val isRecommended = entry.id.removePrefix("spotlight:") in recommended
             val detailText = detail(entry)
             val suggestion = suggestions[entry.id]
-            val itemId = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
-                else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null
+            val itemId = (if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
+                else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null)
+                ?.takeIf(Spotlight::itemComponentsReady)
             val blockIcon = when {
                 suggestion?.kind == SelectionKind.BLOCKS -> BlockIcon(suggestion.iconId ?: suggestion.value)
                 entry.id.startsWith("block:") -> BlockIcon(entry.itemId ?: entry.id.removePrefix("block:"))
@@ -855,7 +957,7 @@ class SpotlightScreen(
                     blockIcon?.render(graphics, iconX, iconY)
                     if (itemId != null && blockIcon == null) {
                         try {
-                            val stack = stacks.getOrPut(itemId) { Spotlight.stack(itemId) }
+                            val stack = itemStack(entry) ?: stacks.getOrPut(itemId) { Spotlight.stack(itemId) }
                             graphics.item(stack, iconX, iconY)
                         } catch (failure: Exception) {
                             error = "Cannot render item: ${failure.message ?: failure.javaClass.simpleName}"
@@ -980,7 +1082,9 @@ class SpotlightScreen(
             activate = { activate(it) })
     }
 
-    private fun quantityLimit(): Int = if (flow.state.give != null || flow.state.commandId == "spotlight:command_give") 6400 else 2304
+    private fun quantityLimit(): Int = if (flow.state.give != null || flow.state.commandId == "spotlight:command_give") {
+        flow.state.itemId?.let { id -> runCatching { Spotlight.stack(id).maxStackSize * 100 }.getOrNull() } ?: 0
+    } else 2304
     private fun quantityValue(): Int? = parseQuantity(input.value.ifBlank { "1" }, quantityLimit())
 
     private fun activate(clickedId: String? = null) {
@@ -1024,6 +1128,7 @@ class SpotlightScreen(
             return
         }
         val entry = (if (clickedId == null) currentEntry() else results.firstOrNull { it.id == clickedId }) ?: return
+        if (entry.id.startsWith("item:live/")) { quickLook(entry); return }
         if (state.stage == PaletteStage.ROOT && entry.id.startsWith("setting:")) {
             val setting = entry.id.removePrefix("setting:")
             if (setting == "hotkey") {
@@ -1273,7 +1378,7 @@ class SpotlightScreen(
     }
 
     private fun canFavorite(): Boolean = !searchPending && currentEntry()?.let {
-        preferences != null && !it.id.startsWith("calculator:") && !it.id.startsWith("slash:")
+        preferences != null && !it.id.startsWith("calculator:") && !it.id.startsWith("slash:") && !it.id.startsWith("item:live/")
     } == true
 
     private fun toggleFavorite() {
@@ -1312,6 +1417,11 @@ class SpotlightScreen(
 
     private fun quickLook(entry: Entry? = currentEntry()) {
         if (entry == null) return
+        if (entry.id.startsWith("item:live/") && (inventoryChanged() || liveEntries[entry.id] != entry || operatorToken !== Spotlight.operatorGeneration())) {
+            refresh()
+            showError("Inventory changed; select the stack again")
+            return
+        }
         minecraft.gui.setScreen(PaletteDetails(this, entry, itemStack(entry), detail(entry)))
     }
 
@@ -1370,11 +1480,19 @@ class SpotlightScreen(
 
     override fun tick() {
         super.tick()
+        val generation = zone.hory.spotlight.platform.CustomCommands.generation
+        if (customCommandGeneration != generation) {
+            commands = (commands.filterNot { it.id.startsWith("custom:") } +
+                if (zone.hory.spotlight.platform.SafeMode.active) emptyList() else zone.hory.spotlight.platform.CustomCommands.commands()).distinctBy { it.id }
+            customCommandGeneration = generation
+            refresh()
+        }
         if (actionRelayoutPending) {
             actionRelayoutPending = false
             rebuildWidgets()
         }
-        if (flow.state.rootSearch && input.value.startsWith('/') && !Spotlight.inMenu() && !slashCurrent(input.value)) refresh()
+        if (operatorToken !== Spotlight.operatorGeneration() || watchInventory && inventoryChanged() ||
+            flow.state.rootSearch && input.value.startsWith('/') && !Spotlight.inMenu() && !slashCurrent(input.value)) refresh()
         fuzzyIndex?.let { index ->
             if (!searchPending && !index.isComplete) try {
                 fuzzyIndex = index.step(maxMillis = 2, maxEntries = 64) { indexGeneration }
@@ -1405,7 +1523,7 @@ class SpotlightScreen(
     }
 
     private fun footerHints(): String =
-        "${if (flow.state.stage == PaletteStage.ROOT && !flow.state.query.startsWith('/')) "↑ History · ↓ Results" else "↑↓ Navigate"} · Enter ${if (flow.state.stage == PaletteStage.LOCATIONS) "Actions" else "Run"} · operation:! · " +
+        "${if (flow.state.stage == PaletteStage.ROOT && !flow.state.query.startsWith('/')) "↑ History · ↓ Results" else "↑↓ Navigate"} · Enter ${if (flow.state.stage == PaletteStage.LOCATIONS) "Actions" else "Run"} · ! Filters · " +
             (if (flow.state.query.startsWith('/')) "Tab Complete · " else "") +
             "Esc Back · Alt+←/→ History · Space Details · Alt+↑/↓ Adjust · ${primaryModifierLabel}+K Actions"
 
@@ -1431,6 +1549,8 @@ class SpotlightScreen(
     }
 
     private fun openMenu() {
+        val selectorText = input.value
+        val selectorCursor = input.cursorPosition
         if (searchPending) return
         val cmd = selectedCommand()
         val entry = currentEntry()
@@ -1438,8 +1558,23 @@ class SpotlightScreen(
         val stack = itemStack(entry)
         val itemId = stack?.let { net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(it.item).toString() }
         val actions = mutableListOf<PaletteMenuAction>()
+        actions += PaletteMenuAction("Pick map-art color", group = "Colors") {
+            minecraft.gui.setScreen(ColorPickerScreen(this, 0x80A060) { rgb ->
+                if (!flow.state.rootSearch) {
+                    flow.start(PaletteStage.ROOT)
+                    enterStage()
+                }
+                setQuery("map ${zone.hory.spotlight.core.BlockPaletteMath.hex(rgb)} 10 base")
+            })
+        }
+
+        if (input.value.startsWith('!') && (activeFilters || SearchOperators.parse(input.value).error != null)) {
+            val plain = SearchOperators.withoutFilters(input.value)
+            actions += PaletteMenuAction("Remove filters · keep text", group = "Navigation") { setQuery(plain); setFocused(input) }
+        }
         val blockId = entry?.id?.takeIf { it.startsWith("block:") }?.removePrefix("block:")
-            ?: (stack?.item as? net.minecraft.world.item.BlockItem)?.let { net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(it.block).toString() }
+            ?: (stack?.item as? net.minecraft.world.item.BlockItem)?.takeUnless { entry?.id?.startsWith("item:live/") == true }
+                ?.let { BuiltInRegistries.BLOCK.getKey(it.block).toString() }
         if (blockId != null) {
             actions += PaletteMenuAction("Preview drops · Normal / Silk Touch / Fortune", group = "Block") { minecraft.gui.setScreen(BlockDropsScreen(this, blockId)) }
             actions += PaletteMenuAction("Browse block family", group = "Block") { minecraft.gui.setScreen(BlockPaletteScreen(this, blockId, "family")) }
@@ -1450,7 +1585,9 @@ class SpotlightScreen(
         }
         if (entry != null) {
             actions += PaletteMenuAction("Quick Look / Inspect components", shortcut = "Space", group = "Selected result") { quickLook(entry) }
-            if (itemId != null) {
+            if (entry.id.startsWith("item:live/")) {
+                actions += PaletteMenuAction("Copy item ID", group = "Selected result") { zone.hory.spotlight.platform.SpotlightClipboard.copy(requireNotNull(entry.itemId)) }
+            } else if (itemId != null) {
                 actions += PaletteMenuAction("Choose item", group = "Selected result", enabled = entryReason(entry) == null) {
                     if (itemPicker != null) {
                         itemPicker.invoke(itemId)
@@ -1492,7 +1629,7 @@ class SpotlightScreen(
                     refresh()
                 }
             }
-            if (canPin() && !entry.id.startsWith("calculator:")) actions += PaletteMenuAction(if (entry.id in pins) "Unpin result" else "Pin across searches", group = "Selected result") {
+            if (canPin() && !entry.id.startsWith("calculator:") && !entry.id.startsWith("item:live/")) actions += PaletteMenuAction(if (entry.id in pins) "Unpin result" else "Pin across searches", group = "Selected result") {
                 if (!pins.remove(entry.id)) pins.add(entry.id)
                 restoreSearchSelection = entry.id
                 refresh()
@@ -1535,8 +1672,8 @@ class SpotlightScreen(
                 PaletteMenuAction("Sync locations", shortcut = "${primaryModifierLabel}+S", group = "Locations") { handleShortcut(PaletteShortcut.SYNC) },
             )
         } else actions += PaletteMenuAction("Edit selector",
-            selectorSpan(input.value, input.cursorPosition) != null && input.value.startsWith('/'), "${primaryModifierLabel}+E", "Command") {
-            handleShortcut(PaletteShortcut.SELECTOR)
+            selectorSpan(selectorText, selectorCursor) != null && selectorText.startsWith('/'), "${primaryModifierLabel}+E", "Command") {
+            if (!openSelector(selectorText, selectorCursor)) showError("Command changed; select the selector again")
         }
         actions += PaletteMenuAction("Data lists", shortcut = "${primaryModifierLabel}+L", group = "Tools") { handleShortcut(PaletteShortcut.CATALOGS) }
         minecraft.gui.setScreen(CommandMenuScreen(this, actions))
@@ -1586,7 +1723,9 @@ class SpotlightScreen(
 
     override fun keyPressed(event: KeyEvent): Boolean {
         val openKey = zone.hory.spotlight.platform.SpotlightClient.matchesOpenKey(event)
+        if (!openKey) openingCharacterPending = false
         if (closeOnOpenKeyArmed && openKey && Spotlight.spotlightSettings?.closeOnOpenKey != false) {
+            openingCharacterPending = true
             if (openingKeyReleased) minecraft.gui.setScreen(parent)
             return true
         }
@@ -1656,10 +1795,8 @@ class SpotlightScreen(
                 input.isFocused && flow.state.rootSearch && input.value.startsWith('/') -> {
                 completeSlash(); return true
             }
-            event.key() == InputConstants.KEY_TAB && !event.hasAltDown() &&
-                input.value.startsWith('!') -> {
-                completeOperator(); return true
-            }
+            event.key() == InputConstants.KEY_TAB && input.isFocused && !event.hasShiftDown() && !event.hasAltDown() &&
+                input.value.startsWith('!') && completeOperator() -> return true
             event.key() == InputConstants.KEY_TAB && !event.hasAltDown() -> {
                 if (results.isNotEmpty()) {
                     val focusedRow = rows.indexOfFirst { it.isFocused }
@@ -1703,12 +1840,12 @@ class SpotlightScreen(
     }
 
     override fun keyReleased(event: KeyEvent): Boolean {
-        if (zone.hory.spotlight.platform.SpotlightClient.matchesOpenKey(event)) openingKeyReleased = true
+        if (zone.hory.spotlight.platform.SpotlightClient.matchesOpenKey(event)) { openingKeyReleased = true; openingCharacterPending = false }
         return super.keyReleased(event)
     }
 
     override fun charTyped(event: CharacterEvent): Boolean {
-        if (closeOnOpenKeyArmed && !openingKeyReleased && Spotlight.spotlightSettings?.closeOnOpenKey != false) return true
+        if (closeOnOpenKeyArmed && openingCharacterPending && Spotlight.spotlightSettings?.closeOnOpenKey != false) return true
         closeOnOpenKeyArmed = false
         if (!input.isFocused) setFocused(input)
         return super.charTyped(event)

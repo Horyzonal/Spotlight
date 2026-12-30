@@ -3,7 +3,9 @@ package zone.hory.spotlight.core
 import java.nio.file.Files
 import java.util.Locale
 
-fun main() {
+fun main(args: Array<String>) {
+    if (args.singleOrNull() == "--operator-benchmark") return benchmarkSearchOperators()
+
     val stone = Entry("minecraft:stone", "Stone", itemId = "minecraft:stone")
     val glowstone = Entry("minecraft:glowstone", "Glowstone", itemId = "minecraft:glowstone")
     val diamond = Entry("minecraft:diamond_sword", "Diamond Sword", itemId = "minecraft:diamond_sword")

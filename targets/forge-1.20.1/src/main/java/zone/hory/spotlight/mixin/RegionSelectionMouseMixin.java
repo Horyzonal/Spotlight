@@ -32,7 +32,10 @@ public abstract class RegionSelectionMouseMixin {
                 !client.isWindowActive() || !client.mouseHandler.isMouseGrabbed() || !RegionSelection.INSTANCE.active()) return;
         if (left) spotlight$leftDown = true;
         else spotlight$rightDown = true;
-        if (!held) RegionSelection.INSTANCE.selectPoint(button);
+        // Track physical buttons so releasing Control before the mouse still clears the press.
+        if (!held) RegionSelection.INSTANCE.selectPoint(
+                Minecraft.ON_OSX && left && (modifiers & InputConstants.MOD_CONTROL) != 0
+                        ? InputConstants.MOUSE_BUTTON_RIGHT : button);
         ci.cancel();
     }
 }

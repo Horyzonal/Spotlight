@@ -23,6 +23,7 @@ class SpotlightClient {
         internal var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun isOpenKeyDown(): Boolean = openKeyMapping?.isDown == true
         internal fun matchesOpenKey(event: zone.hory.spotlight.ui.KeyEvent): Boolean = matchesOpenKey(event.key(), event.scancode())
         fun matchesOpenKey(keyCode: Int, scanCode: Int): Boolean = openKeyMapping?.matches(keyCode, scanCode) == true
     }
@@ -31,6 +32,21 @@ class SpotlightClient {
         private lateinit var key: KeyMapping
 
         override fun run() {
+            MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.event.TagsUpdatedEvent> { Spotlight.invalidateRegistry() }
+            MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.registries.IdMappingEvent> {
+                Spotlight.invalidateRegistry()
+                BlockPalette.invalidateRegistry()
+            }
+            MOD_BUS.addListener<net.minecraftforge.registries.RegisterEvent> { event ->
+                if (event.registryKey == net.minecraft.core.registries.Registries.ITEM) Spotlight.invalidateRegistry()
+                if (event.registryKey == net.minecraft.core.registries.Registries.BLOCK) BlockPalette.invalidateRegistry()
+            }
+            MOD_BUS.addListener<net.minecraftforge.client.event.RegisterClientReloadListenersEvent> { event ->
+                event.registerReloadListener(object : net.minecraft.server.packs.resources.SimplePreparableReloadListener<Unit>() {
+                    override fun prepare(resources: net.minecraft.server.packs.resources.ResourceManager, profiler: net.minecraft.util.profiling.ProfilerFiller) { BlockPalette.invalidateRegistry() }
+                    override fun apply(value: Unit, resources: net.minecraft.server.packs.resources.ResourceManager, profiler: net.minecraft.util.profiling.ProfilerFiller) { BlockPalette.invalidateRegistry() }
+                })
+            }
             key = KeyMapping("key.spotlight.open", InputConstants.Type.KEYSYM, InputConstants.KEY_GRAVE,
                 "key.category.spotlight.controls")
             MOD_BUS.addListener<RegisterKeyMappingsEvent> { it.register(key) }
@@ -44,7 +60,7 @@ class SpotlightClient {
                 if (client.player == null && event.screen !is SpotlightScreen &&
                     event.screen.focused !is net.minecraft.client.gui.components.EditBox &&
                     openKeyMapping?.matches(event.keyCode, event.scanCode) == true) {
-                    Spotlight.open(openedByKey = true)
+                    Spotlight.open(openedByKey = true, suppressOpeningCharacter = true)
                     event.isCanceled = true
                 } else if (!CommandHotkeys.onScreenKeyPress(zone.hory.spotlight.ui.KeyEvent(event.keyCode, event.scanCode, event.modifiers))) {
                     event.isCanceled = true
@@ -63,6 +79,7 @@ class SpotlightClient {
                     LocationActions.tick()
                     FindTargets.tick()
                     BackgroundTasks.tick()
+                    BlockPalette.tick()
                     RegionSelection.tick()
                     CommandHotkeys.tick()
                     ClientItemStorage.tick()

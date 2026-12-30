@@ -1,5 +1,7 @@
 package zone.hory.spotlight.platform
 
+import zone.hory.spotlight.core.regionCloneCountQualifier
+
 internal object RegionSelectionCheck {
     @JvmStatic fun main(args: Array<String>) {
         fun fails(block: () -> Unit) = check(runCatching(block).isFailure)
@@ -31,6 +33,9 @@ internal object RegionSelectionCheck {
             fails { RegionSelectionState("minecraft:stone", "replace", replaceBlockId = filter) }
         }
         fails { RegionSelectionState(null, "normal", "replace", "minecraft:stone") }
+        check(regionCloneCountQualifier("masked").contains("upper bound"))
+        check(regionCloneCountQualifier("masked").contains("non-air"))
+        check(regionCloneCountQualifier("replace").isEmpty())
         val clone = RegionSelectionState(null, "normal", "masked")
         clone.select(true, RegionPoint(4, 5, 6))
         clone.select(false, RegionPoint(1, 2, 3))

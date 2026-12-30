@@ -2,6 +2,7 @@ package zone.hory.spotlight.ui
 
 import zone.hory.spotlight.core.ColorPicker
 import net.minecraft.client.gui.GuiGraphics
+import net.minecraft.client.gui.components.AbstractSliderButton
 import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.narration.NarrationElementOutput
@@ -9,9 +10,18 @@ import net.minecraft.client.gui.screens.Screen
 import com.mojang.blaze3d.platform.InputConstants
 import kotlin.math.roundToInt
 
-class ColorPickerScreen(private val parent: Screen, initialColor: Int, private val onApply: (Int) -> Unit) :
-    Screen(catalogText("Color picker · RGB")) {
+internal fun colorPickerArgb(rgb: Int, alpha: Int?): Int {
+    require(rgb in 0..0xFFFFFF)
+    require(alpha == null || alpha in 0..255)
+    return if (alpha == null) rgb else (alpha shl 24) or rgb
+}
+
+class ColorPickerScreen(private val parent: Screen, initialColor: Int, initialAlpha: Int? = null, private val onApply: (Int) -> Unit) :
+    Screen(catalogText(if (initialAlpha == null) "Color picker · RGB" else "Color picker · RGBA")) {
     private val original = initialColor.also { require(it in 0..0xFFFFFF) }
+    private val originalAlpha = initialAlpha.also { require(it == null || it in 0..255) }
+    private var alpha = originalAlpha
+    private val alphaSpace = if (originalAlpha == null) 0 else 24
     private var color = original
     private var hsv = ColorPicker.hsv(color)
     private var hexDraft = ColorPicker.hex(color)
@@ -36,7 +46,7 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, private v
         channels.clear()
         panelWidth = minOf(360, (width - 24).coerceAtLeast(80))
         left = (width - panelWidth) / 2
-        val size = minOf(180, panelWidth - 30, (height - 180).coerceAtLeast(20))
+        val size = minOf(180, panelWidth - 30, (height - 180 - alphaSpace).coerceAtLeast(20))
         val pickerLeft = left + (panelWidth - size - 30) / 2
         sv = addRenderableWidget(Surface(false, pickerLeft, 36, size, size))
         hue = addRenderableWidget(Surface(true, pickerLeft + size + 12, 36, 18, size))
@@ -73,8 +83,13 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, private v
                 }
             }
         }
-        apply = addRenderableWidget(macroButton("Apply · $primaryModifierLabel+Enter", left, fieldY + 88, panelWidth / 2 - 2) { commit() })
-        addRenderableWidget(macroButton("Cancel · Esc", left + panelWidth / 2 + 2, fieldY + 88, panelWidth / 2 - 2) { onClose() })
+        if (alpha != null) {
+            val opacity = addRenderableWidget(Opacity(left + 24, fieldY + 64, panelWidth - 48))
+            addRenderableWidget(macroButton("−", left, fieldY + 64, 20) { opacity.nudge(-1) })
+            addRenderableWidget(macroButton("+", left + panelWidth - 20, fieldY + 64, 20) { opacity.nudge(1) })
+        }
+        apply = addRenderableWidget(macroButton("Apply · $primaryModifierLabel+Enter", left, fieldY + 88 + alphaSpace, panelWidth / 2 - 2) { commit() })
+        addRenderableWidget(macroButton("Cancel · Esc", left + panelWidth / 2 + 2, fieldY + 88 + alphaSpace, panelWidth / 2 - 2) { onClose() })
         validate()
         setInitialFocus(sv)
     }
@@ -104,7 +119,7 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, private v
 
     private fun commit() {
         if (!apply.active) return
-        onApply(color)
+        onApply(colorPickerArgb(color, alpha))
         onClose()
     }
 
@@ -148,12 +163,23 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, private v
         graphics.themeText(font, title, left, 10, ink)
         graphics.themeText(font, catalogText("Hex RGB"), left, fieldY - 11, ink)
         graphics.themeText(font, catalogText("Original / draft"), left + panelWidth / 2 + 4, fieldY - 11, ink)
-        graphics.fill(left + panelWidth / 2 + 4, fieldY, left + panelWidth * 3 / 4, fieldY + 20, original or 0xFF000000.toInt())
-        graphics.fill(left + panelWidth * 3 / 4, fieldY, left + panelWidth, fieldY + 20, color or 0xFF000000.toInt())
+        graphics.fill(left + panelWidth / 2 + 4, fieldY, left + panelWidth * 3 / 4, fieldY + 20, colorPickerArgb(original, originalAlpha ?: 255))
+        graphics.fill(left + panelWidth * 3 / 4, fieldY, left + panelWidth, fieldY + 20, colorPickerArgb(color, alpha ?: 255))
         listOf("Red", "Green", "Blue").forEachIndexed { index, label -> graphics.themeText(font, catalogText(label), channels[index].x, fieldY + 25, ink) }
-        graphics.themeText(font, catalogClip(font, error ?: "RGB only · Tab: navigate · Arrows: nudge", panelWidth), left, fieldY + 64,
+        graphics.themeText(font, catalogClip(font, error ?: (if (alpha == null) "RGB only · Tab: navigate · Arrows: nudge" else "Tab: navigate · Arrows / − / +: nudge"), panelWidth), left, fieldY + 64 + alphaSpace,
             SpotlightTheme.color(if (error == null) 0xFF9DADC3 else 0xFFFFB4A9))
         menuEnd(graphics)
+    }
+
+    private inner class Opacity(x: Int, y: Int, width: Int) :
+        AbstractSliderButton(x, y, width, 20, catalogText("Opacity: ${this@ColorPickerScreen.alpha!!} / 255"), this@ColorPickerScreen.alpha!! / 255.0) {
+        override fun updateMessage() { message = catalogText("Opacity: ${(value * 255).roundToInt()} / 255") }
+        override fun applyValue() { this@ColorPickerScreen.alpha = (value * 255).roundToInt().coerceIn(0, 255) }
+        fun nudge(delta: Int) {
+            value = (this@ColorPickerScreen.alpha!! + delta).coerceIn(0, 255) / 255.0
+            applyValue()
+            updateMessage()
+        }
     }
 
     private inner class Surface(private val isHue: Boolean, x: Int, y: Int, width: Int, height: Int) :

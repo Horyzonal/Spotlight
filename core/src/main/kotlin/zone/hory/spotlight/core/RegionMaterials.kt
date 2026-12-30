@@ -10,3 +10,6 @@ internal fun regionMaterialCount(x: Long, y: Long, z: Long, stackSize: Int, shel
     val capacity = 27L * stackSize
     return MaterialCount(blocks, blocks / stackSize, blocks % stackSize, blocks / capacity + if (blocks % capacity == 0L) 0 else 1)
 }
+
+internal fun regionCloneCountQualifier(mask: String): String =
+    if (mask == "masked") " · upper bound; only non-air source blocks are copied" else ""

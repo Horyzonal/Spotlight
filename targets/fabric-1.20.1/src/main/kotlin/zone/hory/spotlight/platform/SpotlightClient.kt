@@ -14,9 +14,19 @@ class SpotlightClient : ClientModInitializer {
         internal var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun isOpenKeyDown(): Boolean = openKeyMapping?.isDown == true
         internal fun matchesOpenKey(event: zone.hory.spotlight.ui.KeyEvent): Boolean = openKeyMapping?.matches(event.key(), event.scancode()) == true
     }
     override fun onInitializeClient() {
+        net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents.TAGS_LOADED.register { _, client ->
+            if (client) Spotlight.invalidateRegistry()
+        }
+        fun <T : Any> watch(registry: net.minecraft.core.Registry<T>, invalidate: () -> Unit) {
+            net.fabricmc.fabric.api.event.registry.RegistryEntryAddedCallback.event(registry).register { _, _, _ -> invalidate() }
+            net.fabricmc.fabric.api.event.registry.RegistryIdRemapCallback.event(registry).register { invalidate() }
+        }
+        watch(net.minecraft.core.registries.BuiltInRegistries.ITEM, Spotlight::invalidateRegistry)
+        watch(net.minecraft.core.registries.BuiltInRegistries.BLOCK, BlockPalette::invalidateRegistry)
 
         net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register { graphics, _ ->
             val client = net.minecraft.client.Minecraft.getInstance()
@@ -33,7 +43,7 @@ class SpotlightClient : ClientModInitializer {
                 if (client.player == null && s !is SpotlightScreen &&
                     s.focused !is net.minecraft.client.gui.components.EditBox &&
                     openKeyMapping?.matches(key, scancode) == true) {
-                    Spotlight.open(openedByKey = true)
+                    Spotlight.open(openedByKey = true, suppressOpeningCharacter = true)
                     false
                 } else {
                     CommandHotkeys.onScreenKeyPress(zone.hory.spotlight.ui.KeyEvent(key, scancode, modifiers))
@@ -50,6 +60,7 @@ class SpotlightClient : ClientModInitializer {
             LocationActions.tick()
             FindTargets.tick()
             BackgroundTasks.tick()
+            BlockPalette.tick()
             RegionSelection.tick()
             CommandHotkeys.tick()
             ClientItemStorage.tick()
