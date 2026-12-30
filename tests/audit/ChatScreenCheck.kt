@@ -1,4 +1,3 @@
-// Standalone fixture for chat-screen-check.py; no Minecraft launch or transport.
 import java.util.UUID
 import kotlin.math.sign
 

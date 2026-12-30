@@ -418,7 +418,7 @@ class ClientChestScreen(private val parent: Screen? = null) : Screen(catalogText
         ).firstOrNull { font.width(it) <= panelWidth } ?: "Shortcuts"
         line(footer, height - 16, tooltip = hints)
         menuEnd(g)
-        grid.showTooltip(g, g.mouseX(), g.mouseY())
+        grid.showTooltip(g, mouseX, mouseY)
     }
 
     private inner class TemplateGrid(height: Int, top: Int) : AbstractContainerWidget(
