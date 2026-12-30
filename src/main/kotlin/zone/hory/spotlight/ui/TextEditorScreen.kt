@@ -23,8 +23,8 @@ import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.world.level.GameType
 
-class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text editor")) {
-    private var text = ""
+class TextEditorScreen(private val parent: Screen?, initialText: String = "", private val useDraft: ((StyledText) -> Unit)? = null) : Screen(catalogText("Text editor")) {
+    private var text = initialText
     private var colors = "#FF6699, #6699FF"
     private var selectedStop = 0
     private lateinit var colorField: SpotlightEditBox
@@ -144,7 +144,13 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
         applies += macroButton("Apply lore", 0, 0, 100) { itemAction("Applied item lore") { CreativeText.applyLore(requireNotNull(formatted)) } }
         clears += macroButton("Clear name", 0, 0, 100) { itemAction("Cleared item name", CreativeText::clearName) }
         clears += macroButton("Clear lore", 0, 0, 100) { itemAction("Cleared item lore", CreativeText::clearLore) }
-        rows += Row("Held main-hand item · explicit clicks only", applies + clears, 20)
+        if (useDraft == null) rows += Row("Held main-hand item · explicit clicks only", applies + clears, 20)
+        else rows += Row("NBT draft only · replaces this text's formatting", listOf(macroButton("Use in draft", 0, 0, 100) {
+            perform("Updated NBT draft") {
+                useDraft.invoke(requireNotNull(formatted) { validation ?: "Invalid formatted text" })
+                minecraft.gui.setScreen(parent)
+            }
+        }), 20)
         form = addRenderableWidget(Form())
         close = addRenderableWidget(macroButton("Close · Esc", 0, 0, 100) { onClose() })
         repositionElements()

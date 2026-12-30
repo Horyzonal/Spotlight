@@ -43,6 +43,8 @@ internal object PlatformCheck {
         LookActionsCheck.main(emptyArray())
         SharedConstants.tryDetectVersion()
         Bootstrap.bootStrap()
+        val animationChoices = zone.hory.spotlight.core.NbtCompletion.complete("{type:", 0, ItemNbtEditor.animationShape()).map { it.value }
+        check(animationChoices.toSet() == setOf("\"none\"", "\"whack\"", "\"stab\""))
         // Main-menu registries exist before default components are initialized.
         val menuGeneration = Spotlight.operatorGeneration()
         val menuItems = Spotlight.items()
@@ -177,7 +179,7 @@ internal object PlatformCheck {
                         "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "settings", "custom_commands", "minecraft_settings", "extensions_catalog",
             "light_level", "biome", "moon_phase", "local_difficulty", "smelt_time", "chunk_info", "dimension_info", "world_time", "heightmap",
             "facing", "position", "fps", "memory", "player_info", "targeted_block", "targeted_entity", "effects", "connection", "server_plugins",
-            "text_editor", "copy_item_data", "clear_item_name", "clear_item_lore", "fill", "clone",
+            "nbt_editor", "text_editor", "copy_item_data", "clear_item_name", "clear_item_lore", "fill", "clone",
                         "snake", "dino", "2048", "tetris", "banner_editor", "recipes", "sound_manager", "music_player", "current_song", "themes", "unbreakable", "kits", "client_chest", "item_archive", "mods", "wiki", "chat", "emoji", "head_database", "server_heads", "player_skull", "enchants",
         ))
         check(Spotlight.commands.single { it.id == "spotlight:settings" }.title == "Settings")

@@ -6,6 +6,10 @@ import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 
 internal fun registerText() {
+    registerCommand("nbt_editor", "Item NBT & components editor", "Edit held item SNBT with autocomplete; Creative Apply, Survival inspect/copy") {
+        val client = Minecraft.getInstance()
+        client.gui.setScreen(zone.hory.spotlight.ui.ItemNbtTreeScreen(client.gui.screen(), zone.hory.spotlight.platform.ItemNbtEditor.capture()))
+    }
     registerCommand("text_editor", "Text editor", "Formatted text, gradient, rainbow, interleaved colors, item name and lore") {
         val client = Minecraft.getInstance()
         client.gui.setScreen(TextEditorScreen(client.gui.screen()))

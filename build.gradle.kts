@@ -86,6 +86,43 @@ tasks.register<JavaExec>("coreCheck") {
     enableAssertions = true
 }
 
+val itemNbtSchemaCheck = tasks.register<JavaExec>("itemNbtSchemaCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.ItemNbtSchemaCheck")
+    enableAssertions = true
+}
+tasks.named("check") { dependsOn(itemNbtSchemaCheck) }
+
+val completionPopupCheck = tasks.register<JavaExec>("completionPopupCheck") {
+    group = "verification"
+    dependsOn(tasks.classes)
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.ui.CompletionPopupFilter")
+    enableAssertions = true
+}
+tasks.named("check") { dependsOn(completionPopupCheck) }
+
+val nbtEditorTreeCheck = tasks.register<JavaExec>("nbtEditorTreeCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.NbtEditorTreeCheck")
+    enableAssertions = true
+}
+tasks.named("check") { dependsOn(nbtEditorTreeCheck) }
+
+val itemNbtEditorCheck = tasks.register<JavaExec>("itemNbtEditorCheck") {
+    group = "verification"
+    description = "Check item SNBT size and nesting guards."
+    dependsOn(tasks.classes)
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.platform.ItemNbtInputGuard")
+    enableAssertions = true
+}
+tasks.named("check") { dependsOn(itemNbtEditorCheck) }
+
 tasks.register<JavaExec>("platformCheck") {
     group = "verification"
     description = "Run Minecraft platform assertions."
