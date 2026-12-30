@@ -36,7 +36,7 @@ tasks.processResources {
 loom {
     runs {
         named("client") {
-            runDir = "run/26.4"
+            runDir = "run/${project.property("minecraft_version")}"
             if (project.hasProperty("clientDebug")) {
                 vmArg("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005")
             }
@@ -48,7 +48,7 @@ loom {
         }
         create("client2") {
             client()
-            runDir = "run/26.4/client2"
+            runDir = "run/${project.property("minecraft_version")}/client2"
             if (project.hasProperty("clientDebug")) {
                 vmArg("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5006")
             }
@@ -426,6 +426,9 @@ tasks.register("releaseCheck") {
             }
             fun requireClass(name: String) = requireEntry(name.replace('.', '/') + ".class")
             val metadata = readJson("fabric.mod.json")
+            check((metadata["depends"] as Map<*, *>)["minecraft"] == listOf("26.4", "26.4.1")) {
+                "Release must support exactly Minecraft 26.4 and 26.4.1"
+            }
             if (metadata["version"] != project.property("version").toString() ||
                 metadata["license"] != "MIT" || metadata["authors"] != listOf("Horyzon")) {
                 throw GradleException("Release metadata version, license or authors mismatch")
