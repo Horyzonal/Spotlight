@@ -3,12 +3,16 @@
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use crate::calculator::{self, Answer, UtilityRequest};
+use crate::screens::fit as fit_text;
+use crate::palette_model::{item_facts::ItemFacts, search_operators, MenuAction, MenuRow, SETTINGS};
 use crate::{commands, search_worker::{self, SearchWorker}, palette_model::{CommandHistory, HistoryNavigation, Shortcut}, storage::Preferences};
 
 /// Max rows drawn at once; also the page-up/page-down step.
 pub const VISIBLE: usize = 9;
 const ROWS_TOP: f32 = 80.0;
 const FOOTER_H: f32 = 40.0;
+const PRIMARY: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
 
 // Presentation order only: catalog indices are also used for dispatch.
 const HOME: &[(&str, &str, &str)] = &[
@@ -38,10 +42,30 @@ pub enum Action {
     Send(String),
     ItemCommand { index: usize, item: String, quantity: u32 },
     Favorite,
+    /// Clipboard payload (answer, result ID or command); handled in the input hook.
     CopyCalculation(String),
     OpenMacros,
     OpenLocations,
     OpenSelector,
+}
+
+/// Input-hook requests kept separate from the coordinator's exhaustive Action match.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Request {
+    BindHotkey { id: String, title: String },
+    FocusSetting(&'static str),
+    AdjustSetting { id: &'static str, direction: i8 },
+    Native(UtilityRequest),
+}
+
+struct Parent {
+    stage: Stage,
+    query: String,
+    cursor: usize,
+    anchor: usize,
+    selected: usize,
+    scroll: usize,
+    results: Vec<usize>,
 }
 
 pub struct Palette {
@@ -51,6 +75,7 @@ pub struct Palette {
     edit_query: String,
     input_positions: Vec<(usize, f32)>,
     input_size: [f32; 2],
+    row_focused: bool,
     pub selected: usize,
     pub scroll: usize,
     visible: usize,
@@ -70,11 +95,18 @@ pub struct Palette {
     worker: SearchWorker,
     snapshot: Option<(Vec<search_worker::Entry>, Vec<String>, Vec<String>, Arc<search_worker::Index>)>,
     search_started: Option<Instant>,
-    calculation: Option<crate::calculator::Calculation>,
+    calculation: Option<Answer>,
+    request: Option<Request>,
+    restore_selection: Option<usize>,
+    parent: Option<Parent>,
+    menu: Vec<MenuRow>,
+    details: Vec<(String, String)>,
     copy_message: Option<String>,
+    search_error: Option<String>,
+    context: Option<(usize, ItemFacts)>,
 }
 
-struct PaletteItem { key: Option<mod_api::ItemKey>, id: String, name: String }
+struct PaletteItem { key: Option<mod_api::ItemKey>, id: String, name: String, facts: ItemFacts }
 
 #[derive(Clone)]
 enum Stage {
@@ -82,6 +114,9 @@ enum Stage {
     Items(usize),
     Actions(usize),
     Quantity(usize, usize),
+    Details(usize),
+    Menu,
+    Info,
 }
 
 // Layout: shared by `click` and `draw`, pure so tests can check the math.
@@ -133,6 +168,7 @@ impl Palette {
             edit_query: String::new(),
             input_positions: Vec::new(),
             input_size: [0.0; 2],
+            row_focused: false,
             selected: 0,
             scroll: 0,
             visible: VISIBLE,
@@ -152,15 +188,26 @@ impl Palette {
             snapshot: None,
             search_started: None,
             calculation: None,
+            request: None,
+            restore_selection: None,
+            parent: None,
+            menu: Vec::new(),
+            details: Vec::new(),
             copy_message: None,
+            search_error: None,
+            context: None,
         }
     }
 
     pub fn reset(&mut self) {
         self.cancel_search();
+        self.parent = None;
+        self.menu.clear();
+        self.details.clear();
         self.query.clear();
         self.stage = Stage::Root;
         self.navigation = HistoryNavigation::default();
+        self.row_focused = false;
         self.submission = None;
         self.selected = 0;
         self.scroll = 0;
@@ -174,7 +221,14 @@ impl Palette {
         Ok(())
     }
 
+    fn item_base(&self) -> usize { commands::catalog().len() + self.custom.len() }
+
+    fn setting(&self, idx: usize) -> Option<&'static (&'static str, &'static str, &'static str)> {
+        SETTINGS.get(idx.checked_sub(self.item_base() + self.items.len())?)
+    }
+
     fn entry_id(&self, idx: usize) -> Option<String> {
+        if let Some(&(id, _, _)) = self.setting(idx) { return Some(id.into()); }
         if let Some(def) = commands::catalog().get(idx) { return Some(format!("spotlight:{}", def.name)); }
         let idx = idx.checked_sub(commands::catalog().len())?;
         if let Some(def) = self.custom.get(idx) { return Some(format!("server:{}", def.name)); }
@@ -182,15 +236,14 @@ impl Palette {
     }
 
     pub fn toggle_favorite(&mut self, files: &dyn mod_api::ConfigFiles) -> Result<(), String> {
-        if self.passthrough() { return Ok(()); }
-        let Some(id) = self.results.get(self.selected).and_then(|&idx| self.entry_id(idx)) else { return Ok(()) };
+        if self.completion_mode() || matches!(self.stage, Stage::Details(_)) { return Ok(()); }
+        let Some(&idx) = self.results.get(self.selected) else { return Ok(()) };
+        let Some(id) = self.entry_id(idx) else { return Ok(()) };
         let mut prefs = self.preferences.clone().ok_or("Preferences unavailable")?;
         prefs.toggle_favorite(&id).map_err(|e| e.to_string())?;
         prefs.save(files).map_err(|e| e.to_string())?;
         self.preferences = Some(prefs);
-        self.refresh();
-        self.selected = self.results.iter().position(|&idx| self.entry_id(idx).as_deref() == Some(&id)).unwrap_or(0);
-        self.clamp_view();
+        self.refresh_select(Some(idx));
         Ok(())
     }
 
@@ -208,35 +261,103 @@ impl Palette {
     }
 
     pub fn load_items(&mut self, host: &dyn mod_api::ClientHost) {
+        self.context = None;
         self.items = host.item_keys().into_iter().filter_map(|key| {
             let id = key.id(host);
             if id == "minecraft:air" { return None; }
             let name = host.hover_name(&mod_api::ItemStack::of(key));
             let name = if name.is_empty() { id.clone() } else { name };
-            Some(PaletteItem { key: Some(key), id, name })
+            let facts = ItemFacts::read(host, &mod_api::ItemStack::of(key));
+            Some(PaletteItem { key: Some(key), id, name, facts })
         }).collect();
         self.refresh();
     }
 
+    /// Schedule after tags/resources change, on the next client tick (never inside Reloading).
+    pub fn refresh_item_metadata(&mut self, host: &dyn mod_api::ClientHost) {
+        for item in &mut self.items {
+            if let Some(key) = item.key { item.facts = ItemFacts::read(host, &mod_api::ItemStack::of(key)); }
+        }
+        self.context = None;
+        let (selected, scroll) = (self.selected, self.scroll);
+        self.refresh();
+        if matches!(self.stage, Stage::Details(_)) { self.selected = selected; self.scroll = scroll; self.clamp_view(); }
+    }
+
+    /// Call from the client tick while the palette is open. No SDK calls occur in draw/search workers.
+    pub fn refresh_item_context(&mut self, host: &dyn mod_api::ClientHost) {
+        let Some(index) = self.selected_item() else { self.context = None; return };
+        let Some(key) = self.items[index].key else { return };
+        let stack = mod_api::ItemStack::of(key);
+        // Snapshot potentially expensive component and inventory reads once per Quick Look.
+        if matches!(self.stage, Stage::Details(_)) && self.overlay_open() && self.details.is_empty() {
+            self.details = inspect_item(host, &stack);
+        }
+        let mut facts = ItemFacts::read(host, &stack);
+        let changed = facts.metadata != self.items[index].facts.metadata;
+        self.items[index].facts = facts.clone();
+        facts.context(host, &stack);
+        self.context = Some((index, facts));
+        if changed && self.query.starts_with('!') && self.parent.is_none() && !matches!(self.stage, Stage::Details(_)) { self.refresh(); }
+    }
+
+    fn selected_item(&self) -> Option<usize> {
+        if self.completion_mode() { return None; }
+        match self.stage {
+            Stage::Actions(item) | Stage::Quantity(_, item) | Stage::Details(item) => Some(item),
+            _ => self.results.get(self.selected)?.checked_sub(commands::catalog().len() + self.custom.len()).filter(|&i| i < self.items.len()),
+        }
+    }
+
+    fn selected_facts(&self, item: usize) -> &ItemFacts {
+        self.context.as_ref().filter(|(i, _)| *i == item).map_or(&self.items[item].facts, |(_, facts)| facts)
+    }
+
+    fn completion_mode(&self) -> bool {
+        self.passthrough() || (self.parent.is_none() && self.query.starts_with('!') && !self.suggestions.is_empty())
+    }
+
+    fn view_len(&self) -> usize {
+        if matches!(self.stage, Stage::Menu) { self.menu.len() }
+        else if matches!(self.stage, Stage::Info) { self.details.len() }
+        else if let Stage::Details(item) = self.stage { self.selected_facts(item).cards.len() + self.details.len() }
+        else if self.completion_mode() { self.suggestions.len() }
+        else { self.results.len() }
+    }
+
     pub fn refresh(&mut self) {
-        self.calculation = if matches!(self.stage, Stage::Root) { crate::calculator::evaluate(&self.query) } else { None };
+        // External catalog changes invalidate saved row indices.
+        self.return_to_parent();
+        self.refresh_select(None);
+    }
+
+    fn refresh_select(&mut self, restore: Option<usize>) {
+        self.request = None;
+        self.restore_selection = restore;
+        let operators_enabled = matches!(self.stage, Stage::Root | Stage::Items(_));
+        let parsed = search_operators::parse(if operators_enabled { &self.query } else { "" });
+        self.search_error = parsed.error;
+        self.calculation = if self.is_root() { calculator::evaluate_palette(&self.query) } else { None };
         self.copy_message = None;
-        self.suggestions = if matches!(self.stage, Stage::Root) { slash_suggestions(&self.query) } else { Vec::new() };
+        self.suggestions = if operators_enabled && self.query.starts_with('!') {
+            search_operators::suggestions(&self.query, self.query.len())
+        } else if matches!(self.stage, Stage::Root) { slash_suggestions(&self.query) } else { Vec::new() };
         self.selected = 0;
         self.scroll = 0;
-        if matches!(self.stage, Stage::Root) && self.query.starts_with('/') {
+        if self.search_error.is_some() || matches!(self.stage, Stage::Details(_)) || self.completion_mode() {
             self.cancel_search();
             self.results.clear();
         } else if matches!(self.stage, Stage::Quantity(_, _)) {
             self.cancel_search();
             self.results.clear();
         } else {
-            let base = commands::catalog().len() + self.custom.len();
+            let base = self.item_base();
             let mut fields: Vec<(usize, Vec<&str>)> = Vec::new();
             if matches!(self.stage, Stage::Root | Stage::Actions(_)) {
                 for i in catalog_order() {
                     let c = &commands::catalog()[i];
-                    if matches!(self.stage, Stage::Root) || matches!(c.input, commands::Input::Item | commands::Input::ItemQuantity) {
+                    if (matches!(self.stage, Stage::Root) || matches!(c.input, commands::Input::Item | commands::Input::ItemQuantity))
+                        && search_operators::matches(c.name, &[], &parsed.operators) {
                         let mut terms = vec![c.name, c.description];
                         if let Some((_, title, _)) = HOME.iter().find(|entry| entry.0 == c.name) { terms.push(title); }
                         fields.push((i, terms));
@@ -244,14 +365,29 @@ impl Palette {
                 }
             }
             if matches!(self.stage, Stage::Root) {
-                fields.extend(self.custom.iter().enumerate().map(|(i, c)| {
+                fields.extend(self.custom.iter().enumerate()
+                    .filter(|(_, c)| search_operators::matches(&c.name, &[], &parsed.operators)).map(|(i, c)| {
                     let mut fields = vec![c.name.as_str(), c.description.as_str()];
                     fields.extend(c.aliases.iter().map(String::as_str));
                     (commands::catalog().len() + i, fields)
                 }));
             }
             if matches!(self.stage, Stage::Root | Stage::Items(_)) {
-                fields.extend(self.items.iter().enumerate().map(|(i, item)| (base + i, vec![item.name.as_str(), item.id.as_str()])));
+                fields.extend(self.items.iter().enumerate()
+                    .filter(|(_, item)| search_operators::matches(&item.id, &item.facts.metadata, &parsed.operators))
+                    .map(|(i, item)| {
+                        let mut terms = vec![item.name.as_str(), item.id.as_str()];
+                        terms.extend(item.facts.metadata.iter().map(String::as_str));
+                        (base + i, terms)
+                    }));
+            }
+            if self.is_root() && !self.query.trim().is_empty() {
+                if self.query.trim().to_ascii_lowercase().starts_with("setting:") { fields.clear(); }
+                for (i, &(id, title, detail)) in SETTINGS.iter().enumerate() {
+                    if search_operators::matches(id, &[], &parsed.operators) {
+                        fields.push((base + self.items.len() + i, vec![id, title, detail]));
+                    }
+                }
             }
             let entries: Vec<_> = fields.iter().map(|(idx, fields)| search_worker::Entry {
                 value: *idx, id: self.entry_id(*idx).unwrap_or_default(),
@@ -266,7 +402,9 @@ impl Palette {
             let index = self.snapshot.as_ref().unwrap().3.clone();
             self.results.clear();
             self.search_started = Some(Instant::now());
-            if let Some(result) = self.worker.submit(index, self.query.clone(), usize::MAX) {
+            let query = if self.is_root() && self.query.trim().eq_ignore_ascii_case("setting:*") { String::new() }
+                else if operators_enabled { parsed.text } else { self.query.clone() };
+            if let Some(result) = self.worker.submit(index, query, usize::MAX) {
                 self.apply_search(result);
             }
         }
@@ -280,12 +418,22 @@ impl Palette {
 
     fn apply_search(&mut self, result: search_worker::SearchResult) {
         self.results = result.matches.into_iter().map(|(index, _)| index).collect();
-        if self.calculation.is_some() { self.results.push(usize::MAX); }
+        if self.calculation.is_some() { self.results.insert(0, usize::MAX); }
+        if let Some(idx) = self.restore_selection.take() {
+            self.selected = self.results.iter().position(|&i| i == idx).unwrap_or(0);
+        }
         self.search_started = None;
         self.clamp_view();
     }
 
     pub fn is_root(&self) -> bool { matches!(self.stage, Stage::Root) }
+
+    pub fn overlay_open(&self) -> bool { self.parent.is_some() }
+
+    /// The coordinator must not intercept utility names (e.g. `calculators`) before Enter.
+    pub fn has_answer(&self) -> bool { self.is_root() && self.calculation.is_some() }
+
+    fn answer_selected(&self) -> bool { self.results.get(self.selected) == Some(&usize::MAX) }
 
     pub fn poll_search(&mut self) {
         if let Some(result) = self.worker.poll() { self.apply_search(result); }
@@ -299,8 +447,8 @@ impl Palette {
 
     /// Rows actually drawn: the passthrough row, a "No matches" row, or up to VISIBLE results.
     pub fn rows_shown(&self) -> usize {
-        if self.passthrough() {
-            self.suggestions.len().max(1).min(self.visible)
+        if self.parent.is_some() || matches!(self.stage, Stage::Details(_)) || self.completion_mode() {
+            self.view_len().max(1).min(self.visible)
         } else if self.results.is_empty() {
             1
         } else {
@@ -308,7 +456,7 @@ impl Palette {
         }
     }
 
-    fn columns(&self) -> usize { if self.grid_mode && !self.passthrough() && !self.results.is_empty() { 3 } else { 1 } }
+    fn columns(&self) -> usize { if self.grid_mode && !self.completion_mode() && !matches!(self.stage, Stage::Details(_)) && !self.results.is_empty() { 3 } else { 1 } }
 
     fn layout(&self, [width, height]: [f32; 2]) -> Layout {
         use crate::themes::ThemeMetric::*;
@@ -340,10 +488,29 @@ impl Palette {
     fn activate(&mut self, idx: usize) -> Action {
         if self.unavailable_reason(idx).is_some() && matches!(self.stage, Stage::Root | Stage::Actions(_)) { return Action::None; }
         if idx == usize::MAX {
-            return self.calculation.as_ref().map_or(Action::None, |value| Action::CopyCalculation(value.display.clone()));
+            if let Some(answer) = &self.calculation {
+                if let Some(example) = &answer.example {
+                    self.query.clone_from(example);
+                    self.navigation.edited();
+                    self.refresh();
+                } else if let Some(request) = &answer.native {
+                    self.request = Some(Request::Native(request.clone()));
+                } else if let Some(value) = &answer.copy {
+                    return Action::CopyCalculation(value.clone());
+                }
+            }
+            return Action::None;
+        }
+        if let Some(&(id, _, _)) = self.setting(idx) {
+            if self.is_root() {
+                self.request = Some(if crate::palette_model::adjustable_setting(id) && !crate::palette_model::slider_setting(id) {
+                    Request::AdjustSetting { id, direction: 1 }
+                } else { Request::FocusSetting(id) });
+            }
+            return Action::None;
         }
         if matches!(self.stage, Stage::Root) { self.submission = Some(self.query.clone()); }
-        let base = commands::catalog().len() + self.custom.len();
+        let base = self.item_base();
         if idx >= base {
             let item = idx - base;
             if item >= self.items.len() { return Action::None; }
@@ -375,6 +542,191 @@ impl Palette {
         }
     }
 
+    pub fn take_request(&mut self) -> Option<Request> { self.request.take() }
+
+    /// Complete on the client thread, before the next input event.
+    pub fn native_result(&mut self, request: &UtilityRequest, result: Result<String, String>) {
+        let Some(answer) = self.calculation.as_mut().filter(|a| a.native.as_ref() == Some(request)) else { return };
+        match result {
+            Ok(text) => {
+                answer.title = text.lines().next().unwrap_or_default().to_owned();
+                answer.detail = "Native local data · Enter to copy full result".into();
+                answer.copy = Some(text);
+                answer.native = None;
+            }
+            Err(error) => {
+                answer.title = "Native calculation unavailable".into();
+                answer.detail = format!("{error} · Enter to retry");
+            }
+        }
+    }
+
+    fn command_title(&self, idx: usize) -> Option<(&str, &str)> {
+        if let Some(def) = commands::catalog().get(idx) {
+            return Some(HOME.iter().find(|entry| entry.0 == def.name)
+                .map(|entry| (entry.1, entry.2)).unwrap_or((def.name, def.description)));
+        }
+        self.custom.get(idx - commands::catalog().len()).map(|c| (c.name.as_str(), c.description.as_str()))
+    }
+
+    fn bind_hotkey(&mut self) {
+        if self.completion_mode() || self.search_started.is_some() { return; }
+        let Some(&idx) = self.results.get(self.selected) else { return };
+        if let (Some(id), Some((title, _))) = (self.entry_id(idx), self.command_title(idx)) {
+            self.request = Some(Request::BindHotkey { id, title: title.into() });
+        }
+    }
+
+    fn save_parent(&mut self, stage: Stage) {
+        self.sync_edit();
+        self.parent = Some(Parent {
+            stage: std::mem::replace(&mut self.stage, stage),
+            query: std::mem::take(&mut self.query), cursor: self.cursor, anchor: self.anchor,
+            selected: self.selected, scroll: self.scroll, results: std::mem::take(&mut self.results),
+        });
+        self.copy_message = None;
+        self.selected = 0;
+        self.scroll = 0;
+        self.sync_edit();
+    }
+
+    fn return_to_parent(&mut self) {
+        let Some(parent) = self.parent.take() else { return };
+        self.stage = parent.stage;
+        self.query = parent.query;
+        self.results = parent.results;
+        self.selected = parent.selected;
+        self.scroll = parent.scroll;
+        self.menu.clear();
+        self.details.clear();
+        self.sync_edit();
+        self.cursor = parent.cursor;
+        self.anchor = parent.anchor;
+        self.clamp_view();
+    }
+
+    fn open_menu(&mut self) {
+        if self.search_started.is_some() || self.parent.is_some() || matches!(self.stage, Stage::Details(_)) { return; }
+        self.save_parent(Stage::Menu);
+        self.filter_menu();
+    }
+
+    fn filter_menu(&mut self) {
+        use MenuAction::*;
+        let Some(parent) = &self.parent else { return };
+        let current = self.menu.get(self.selected).map(|row| row.action);
+        let filter = self.query.trim().to_lowercase();
+        let mut rows = Vec::new();
+        let mut add = |action, label: &str, hint: &str| {
+            let row = MenuRow { action, label: label.into(), hint: hint.into() };
+            if row.matches(&filter) { rows.push(row); }
+        };
+        if let Some(&idx) = parent.results.get(parent.selected) {
+            add(Details, "Quick Look / Inspect components", "Selected result · Details");
+            if idx == usize::MAX {
+                if self.calculation.as_ref().is_some_and(|a| a.copy.is_some()) {
+                    add(Copy, "Copy answer", "Selected result");
+                }
+            } else if let Some(id) = self.entry_id(idx) {
+                if id.starts_with("item:") {
+                    add(Choose, "Choose item", "Selected result");
+                    for (index, def) in commands::catalog().iter().enumerate() {
+                        if self.unavailable_reason(index).is_some() { continue; }
+                        match def.input {
+                            commands::Input::ItemQuantity => add(ItemCommand(index), &format!("Set quantity · {}", def.name), def.description),
+                            commands::Input::Item if def.name == "find_inventory" => add(ItemCommand(index), "Find in inventory and containers", def.description),
+                            _ => {}
+                        }
+                    }
+                    add(Copy, "Copy item ID", "Selected result");
+                } else {
+                    if self.unavailable_reason(idx).is_none() {
+                        add(Choose, if self.setting(idx).is_some() { "Open setting" } else { "Run command" }, "Selected result");
+                    }
+                    add(Copy, if id.starts_with("server:") { "Copy command" } else { "Copy ID" }, "Selected result");
+                    if self.command_title(idx).is_some() {
+                        add(Hotkey, "Set hotkey", &format!("Command · {PRIMARY}+Shift+H"));
+                    }
+                }
+                if let Some(prefs) = &self.preferences {
+                    add(Favorite, if prefs.favorites.contains(&id) { "Unfavorite" } else { "Favorite" }, &format!("Selected result · {PRIMARY}+F"));
+                }
+            }
+        } else if parent.query.starts_with('/') && matches!(parent.stage, Stage::Root) {
+            add(Copy, "Copy command", "Selected result");
+            add(Selector, "Edit selector", &format!("Command · {PRIMARY}+E"));
+        }
+        add(All, "All", &format!("Navigation · {PRIMARY}+1"));
+        add(Locations, "Locations", &format!("Navigation · {PRIMARY}+2"));
+        add(Macros, "Macros", &format!("Navigation · {PRIMARY}+3"));
+        add(Back, "Back", "Navigation · Esc");
+        add(Close, "Close Spotlight", &format!("Navigation · {PRIMARY}+W"));
+        self.selected = rows.iter().position(|row| Some(row.action) == current).unwrap_or(0);
+        self.scroll = 0;
+        self.menu = rows;
+        self.clamp_view();
+    }
+
+    fn choose_menu(&mut self, row: usize) -> Action {
+        let Some(action) = self.menu.get(row).map(|row| row.action) else { return Action::None };
+        self.return_to_parent();
+        let idx = self.results.get(self.selected).copied();
+        match action {
+            MenuAction::Details => self.quick_look(),
+            MenuAction::Choose => return idx.map_or(Action::None, |i| self.activate(i)),
+            MenuAction::ItemCommand(index) => {
+                if self.unavailable_reason(index).is_none() && let Some(item) = self.selected_item() {
+                    if self.is_root() { self.submission = Some(self.query.clone()); }
+                    return self.choose_command(index, item);
+                }
+            }
+            MenuAction::Copy => {
+                if self.passthrough() {
+                    let mut command = self.query.clone();
+                    if let Some(value) = self.suggestions.get(self.selected) {
+                        command.replace_range(command.rfind(' ').map_or(1, |i| i + 1).., value);
+                    }
+                    return Action::CopyCalculation(command);
+                }
+                if idx == Some(usize::MAX) { return self.activate(usize::MAX); }
+                if let Some(id) = idx.and_then(|i| self.entry_id(i)) {
+                    let value = if let Some(item) = id.strip_prefix("item:") { item.into() }
+                        else if let Some(name) = id.strip_prefix("server:") { format!("/{name}") } else { id };
+                    return Action::CopyCalculation(value);
+                }
+            }
+            MenuAction::Favorite => return Action::Favorite,
+            MenuAction::Hotkey => self.bind_hotkey(),
+            MenuAction::All => self.reset(),
+            MenuAction::Locations => return Action::OpenLocations,
+            MenuAction::Macros => return Action::OpenMacros,
+            MenuAction::Selector => return Action::OpenSelector,
+            MenuAction::Back => {}
+            MenuAction::Close => return Action::Close,
+        }
+        Action::None
+    }
+
+    fn quick_look(&mut self) {
+        let Some(&idx) = self.results.get(self.selected) else { return };
+        if let Some(item) = idx.checked_sub(self.item_base()).filter(|&i| i < self.items.len()) {
+            self.save_parent(Stage::Details(item));
+            return;
+        }
+        let (title, detail) = if let Some(info) = self.command_title(idx) { info }
+            else if let Some(&(_, title, detail)) = self.setting(idx) { (title, detail) }
+            else if let Some(answer) = &self.calculation { (answer.title.as_str(), answer.detail.as_str()) }
+            else { return };
+        let id = self.entry_id(idx).unwrap_or_else(|| "calculator:copy".into());
+        let mut cards = vec![(title.into(), id), ("Description".into(), detail.into())];
+        if let Some(reason) = self.unavailable_reason(idx) { cards.push(("Unavailable".into(), reason.into())); }
+        if let Some(c) = idx.checked_sub(commands::catalog().len()).and_then(|i| self.custom.get(i)) && !c.aliases.is_empty() {
+            cards.push(("Aliases".into(), c.aliases.join(", ")));
+        }
+        self.save_parent(Stage::Info);
+        self.details = cards;
+    }
+
     fn sync_edit(&mut self) {
         if self.query != self.edit_query {
             self.input_positions.clear();
@@ -385,8 +737,10 @@ impl Palette {
     }
 
     fn edited(&mut self) {
+        self.row_focused = false;
         self.input_positions.clear();
         self.edit_query.clone_from(&self.query);
+        if matches!(self.stage, Stage::Menu) { self.filter_menu(); return; }
         self.navigation.edited();
         self.refresh();
     }
@@ -422,8 +776,43 @@ impl Palette {
     pub fn key(&mut self, key: &str, modifiers: u32) -> Action {
         self.sync_edit();
         let name = key.strip_prefix("key.keyboard.").unwrap_or(key).to_ascii_uppercase();
-        let primary = modifiers & if cfg!(target_os = "macos") { 8 } else { 2 } != 0;
-        match crate::palette_model::shortcut(&name, primary, modifiers & 1 != 0, modifiers & 4 != 0, false) {
+        let primary = modifiers & if cfg!(target_os = "macos") { 10 } else { 2 } != 0;
+        let shift = modifiers & 1 != 0;
+        let shortcut = crate::palette_model::shortcut(&name, primary, shift, modifiers & 4 != 0, false);
+        if matches!(self.stage, Stage::Menu) {
+            match key {
+                "key.keyboard.escape" if !self.query.is_empty() => {
+                    self.query.clear(); self.sync_edit(); self.filter_menu(); return Action::None;
+                }
+                "key.keyboard.escape" => { self.return_to_parent(); return Action::None; }
+                "key.keyboard.enter" | "key.keyboard.keypad.enter" => return self.choose_menu(self.selected),
+                "key.keyboard.up" | "key.keyboard.down" | "key.keyboard.tab" => {
+                    let len = self.menu.len();
+                    if len != 0 {
+                        let reverse = key == "key.keyboard.up" || (key == "key.keyboard.tab" && shift);
+                        self.selected = (self.selected + if reverse { len - 1 } else { 1 }) % len;
+                        self.clamp_view();
+                    }
+                    return Action::None;
+                }
+                _ if shortcut.is_some() => { self.return_to_parent(); return if shortcut == Some(Shortcut::Menu) { Action::None } else { self.key(key, modifiers) }; }
+                _ => {}
+            }
+        } else if self.parent.is_some() {
+            match key {
+                "key.keyboard.escape" | "key.keyboard.space" => self.return_to_parent(),
+                "key.keyboard.up" => self.move_selection(-1),
+                "key.keyboard.down" => self.move_selection(1),
+                "key.keyboard.page.up" => self.move_selection(-(self.visible as i32)),
+                "key.keyboard.page.down" => self.move_selection(self.visible as i32),
+                _ => {}
+            }
+            return Action::None;
+        }
+        match shortcut {
+            Some(Shortcut::Menu) => { self.open_menu(); return Action::None; }
+            Some(Shortcut::Hotkey) => { self.bind_hotkey(); return Action::None; }
+            Some(Shortcut::Favorite) if self.completion_mode() || self.answer_selected() => return Action::None,
             Some(Shortcut::Favorite) => return Action::Favorite,
             Some(Shortcut::Locations) => return Action::OpenLocations,
             Some(Shortcut::Macros) => return Action::OpenMacros,
@@ -432,15 +821,40 @@ impl Palette {
             Some(Shortcut::Close) => return Action::Close,
             _ => {}
         }
-        let shift = modifiers & 1 != 0;
+        if self.parent.is_none() && primary && name == "I" && !shift && modifiers & 4 == 0 {
+            if let Some(item) = self.selected_item() {
+                self.stage = Stage::Details(item);
+                self.query.clear();
+                self.refresh();
+            }
+            return Action::None;
+        }
         if primary && name == "A" {
             self.anchor = 0;
             self.cursor = self.query.len();
             return Action::None;
         }
+        let alt = modifiers & 4 != 0;
+        let direction = match key {
+            "key.keyboard.up" if alt => Some(1),
+            "key.keyboard.down" if alt => Some(-1),
+            "key.keyboard.left" if !alt && !shift && self.row_focused && self.columns() == 1 => Some(-1),
+            "key.keyboard.right" if !alt && !shift && self.row_focused && self.columns() == 1 => Some(1),
+            _ => None,
+        };
+        if !primary && self.is_root() && !self.completion_mode() && self.search_started.is_none() {
+            if let Some(direction) = direction {
+                if let Some(&(id, _, _)) = self.results.get(self.selected).and_then(|&idx| self.setting(idx)) {
+                    if crate::palette_model::adjustable_setting(id) {
+                        self.request = Some(Request::AdjustSetting { id, direction });
+                        return Action::None;
+                    }
+                }
+            }
+        }
         match key {
             "key.keyboard.up" => {
-                if matches!(self.stage, Stage::Root) {
+                if matches!(self.stage, Stage::Root) && !self.completion_mode() {
                     if let Some(query) = self.navigation.up(&self.query, || self.history.snapshot()) {
                         self.query = query;
                         self.refresh();
@@ -451,14 +865,15 @@ impl Palette {
                 Action::None
             }
             "key.keyboard.down" => {
-                if matches!(self.stage, Stage::Root) {
+                self.row_focused = true;
+                if matches!(self.stage, Stage::Root) && !self.completion_mode() {
                     if let Some(query) = self.navigation.down() { self.query = query; self.refresh(); }
                 }
                 self.move_selection(self.columns() as i32);
                 Action::None
             }
-            "key.keyboard.left" if self.grid_mode && !primary && modifiers & 4 == 0 && !shift => { self.move_selection(-1); Action::None }
-            "key.keyboard.right" if self.grid_mode && !primary && modifiers & 4 == 0 && !shift => { self.move_selection(1); Action::None }
+            "key.keyboard.left" if self.columns() > 1 && !primary && modifiers & 4 == 0 && !shift => { self.move_selection(-1); Action::None }
+            "key.keyboard.right" if self.columns() > 1 && !primary && modifiers & 4 == 0 && !shift => { self.move_selection(1); Action::None }
             "key.keyboard.left" | "key.keyboard.right" | "key.keyboard.home" | "key.keyboard.end" => {
                 let right = key == "key.keyboard.right";
                 let selection = self.selection();
@@ -474,14 +889,18 @@ impl Palette {
                 Action::None
             }
             "key.keyboard.page.up" => {
+                self.row_focused = true;
                 self.move_selection(-((self.visible * self.columns()) as i32));
                 Action::None
             }
             "key.keyboard.page.down" => {
+                self.row_focused = true;
                 self.move_selection((self.visible * self.columns()) as i32);
                 Action::None
             }
             "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
+                if matches!(self.stage, Stage::Details(_)) { return Action::None; }
+                if self.completion_mode() && !self.passthrough() { self.accept_suggestion(); return Action::None; }
                 if let Stage::Quantity(index, item) = self.stage {
                     let quantity = if self.query.is_empty() { Some(1) } else { self.query.parse::<u32>().ok().filter(|n| (1..=2304).contains(n)) };
                     return quantity.map_or(Action::None, |quantity| Action::ItemCommand { index, item: self.items[item].id.clone(), quantity });
@@ -496,7 +915,7 @@ impl Palette {
             }
             "key.keyboard.escape" => {
                 if self.query.is_empty() && !matches!(self.stage, Stage::Root) {
-                    self.stage = match self.stage { Stage::Quantity(_, item) => Stage::Actions(item), _ => Stage::Root };
+                    self.stage = match self.stage { Stage::Quantity(_, item) | Stage::Details(item) => Stage::Actions(item), _ => Stage::Root };
                     self.refresh();
                     Action::None
                 } else if self.query.is_empty() {
@@ -550,9 +969,11 @@ impl Palette {
     }
 
     pub fn paste(&mut self, text: &str) {
+        if matches!(self.stage, Stage::Details(_) | Stage::Info) { return; }
         self.sync_edit();
         let range = self.selection();
-        let remaining = 32768usize.saturating_sub(self.query.encode_utf16().count() - self.query[range.clone()].encode_utf16().count());
+        let limit: usize = if matches!(self.stage, Stage::Menu) { 256 } else { 32768 };
+        let remaining = limit.saturating_sub(self.query.encode_utf16().count() - self.query[range.clone()].encode_utf16().count());
         let mut used = 0;
         let insert: String = text.chars().filter(|c| !c.is_control()).take_while(|c| {
             used += c.len_utf16();
@@ -577,6 +998,20 @@ impl Palette {
         }
     }
 
+    pub fn context_menu(&mut self, mouse: [f32; 2], size: [f32; 2]) {
+        let layout = self.layout(size);
+        if !in_rect(mouse, layout.panel) || self.parent.is_some() { return; }
+        self.visible = layout.rows;
+        self.clamp_view();
+        for i in 0..self.rows_shown() * self.columns() {
+            if self.scroll + i < self.view_len() && in_rect(mouse, layout.cell(i, self.columns())) {
+                self.selected = self.scroll + i;
+                self.open_menu();
+                return;
+            }
+        }
+    }
+
     pub fn click(&mut self, mouse: [f32; 2], size: [f32; 2]) -> Action {
         let layout = self.layout(size);
         self.visible = layout.rows;
@@ -585,22 +1020,29 @@ impl Palette {
         let input = [panel[0] + 10.0, panel[1] + 29.0, (panel[2] - 20.0).max(1.0), 20.0];
         if in_rect(mouse, input) && self.input_size == size && !self.input_positions.is_empty() {
             self.sync_edit();
+            self.row_focused = false;
             self.cursor = self.input_positions.iter().min_by(|a, b| (a.1 - mouse[0]).abs().total_cmp(&(b.1 - mouse[0]).abs())).unwrap().0.min(self.query.len());
             if !self.query.is_char_boundary(self.cursor) { self.cursor = self.query.len(); }
             self.anchor = self.cursor;
             return Action::None;
         }
         if !in_rect(mouse, panel) {
+            if self.parent.is_some() { self.return_to_parent(); return Action::None; }
             return Action::Close;
         }
         for i in 0..3 {
             if in_rect(mouse, layout.tab(i)) {
+                if self.parent.is_some() {
+                    if i == 0 { self.return_to_parent(); }
+                    return Action::None;
+                }
                 return match i { 0 => { self.reset(); Action::None }, 1 => Action::OpenLocations, _ => Action::OpenMacros };
             }
         }
         for i in 0..self.rows_shown() * self.columns() {
             if in_rect(mouse, layout.cell(i, self.columns())) {
-                if self.passthrough() && !self.suggestions.is_empty() {
+                if matches!(self.stage, Stage::Menu) { return self.choose_menu(self.scroll + i); }
+                if self.completion_mode() && !self.suggestions.is_empty() {
                     self.selected = self.scroll + i;
                     self.accept_suggestion();
                     return Action::None;
@@ -610,6 +1052,7 @@ impl Palette {
                 }
                 if let Some(&idx) = self.results.get(self.scroll + i) {
                     self.selected = self.scroll + i;
+                    self.row_focused = true;
                     return self.activate(idx);
                 }
                 return Action::None; // "No matches" row
@@ -619,7 +1062,9 @@ impl Palette {
     }
 
     pub fn calculation_copy_result(&mut self, text: &str, success: bool) {
-        self.copy_message = Some(if success { format!("Copied {text}") } else { "Clipboard copy failed".into() });
+        self.copy_message = Some(if !success { "Clipboard copy failed".into() }
+            else if text.contains(['\r', '\n']) || text.len() > 100 { "Copied answer".into() }
+            else { format!("Copied {text}") });
     }
 
     pub fn draw(&mut self, draw: &mut dyn mod_api::DrawContext, size: [f32; 2], mouse: [f32; 2], now_ms: u64,
@@ -632,14 +1077,19 @@ impl Palette {
         let [px, py, pw, ph] = layout.panel;
         let footer = py + ph - FOOTER_H;
         let passthrough = self.passthrough();
-        let has_rows = passthrough || !self.results.is_empty();
+        let completing = self.completion_mode();
+        let has_rows = completing || self.view_len() > 0;
         use crate::themes::ThemeColor as C;
         let color = |c| self.theme.argb(c);
         let shadow = self.theme.text_shadow();
         draw.fill(layout.panel, color(C::PanelBackground));
         outline(draw, layout.panel, color(C::Border));
         draw.fill([px, py, pw, 2.0], color(C::Accent));
-        let heading = match self.stage { Stage::Root => "Spotlight", Stage::Items(_) => "Choose item", Stage::Actions(_) => "Choose action", Stage::Quantity(_, _) => "Quantity" };
+        let heading = match self.stage {
+            Stage::Root => "Spotlight", Stage::Items(_) => "Choose item", Stage::Actions(_) => "Choose action",
+            Stage::Quantity(_, _) => "Quantity", Stage::Details(_) => "Item information",
+            Stage::Menu => "Actions", Stage::Info => "Quick Look",
+        };
         let mut right = px + pw - 8.0;
         for (label, time, tint) in [("IRL", clocks[1], 0xFF7CFC9A), ("MC", clocks[0], color(C::Accent))] {
             let label_w = draw.text_width(label);
@@ -676,7 +1126,12 @@ impl Palette {
                 draw.fill([x + left, ty, right - left, 10.0], color(C::Accent));
             }
             draw.text(&self.query, [x, ty], color(C::Text), shadow);
-            if now_ms / 500 % 2 == 0 { draw.fill([x + caret, ty, 1.0, 10.0], color(C::Text)); }
+            if let Stage::Details(item) = self.stage { draw.text(&self.items[item].name, [x, ty], color(C::Text), shadow); }
+            else if matches!(self.stage, Stage::Info) { draw.text("Details", [x, ty], color(C::Text), shadow); }
+            else {
+                if matches!(self.stage, Stage::Menu) && self.query.is_empty() { draw.text("Search actions", [x + 2.0, ty], color(C::TextMuted), shadow); }
+                if now_ms / 500 % 2 == 0 { draw.fill([x + caret, ty, 1.0, 10.0], color(C::Text)); }
+            }
             let _ = draw.pop_clip();
         }
         let button = |d: &mut dyn mod_api::DrawContext, r: [f32; 4], title: &str| {
@@ -686,15 +1141,18 @@ impl Palette {
             let x = r[0] + ((r[2] - d.text_width(&text)) / 2.0).floor();
             d.text(&text, [x, r[1] + 5.0], color(C::Text), shadow);
         };
-        let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
-        for (i, label) in ["• All", "Locations", "Macros"].iter().enumerate() {
-            button(draw, layout.tab(i), &format!("{label} · {modifier}+{}", i + 1));
+        if self.overlay_open() {
+            button(draw, layout.tab(0), "Back · Esc");
+        } else {
+            for (i, label) in ["• All", "Locations", "Macros"].iter().enumerate() {
+                button(draw, layout.tab(i), &format!("{label} · {PRIMARY}+{}", i + 1));
+            }
         }
 
         let track_h = (layout.rows as f32 * layout.stride - 2.0).min(footer - py - ROWS_TOP - 4.0);
         let clip = [px + 1.0, py + ROWS_TOP, pw - 2.0, track_h];
         if track_h > 0.0 && draw.push_clip(clip).is_ok() {
-            let len = if passthrough { self.suggestions.len() } else { self.results.len() };
+            let len = self.view_len();
             let capacity = layout.rows * self.columns();
             if len > capacity {
                 let thumb = (track_h * capacity as f32 / len as f32).floor().max(6.0).min(track_h);
@@ -712,28 +1170,48 @@ impl Palette {
                     if selected { draw.fill([r[0], r[1], 2.0, r[3]], color(C::Accent)); }
                 }
                 let ty = r[1] + 4.0;
-                if passthrough {
+                if matches!(self.stage, Stage::Menu | Stage::Info | Stage::Details(_)) {
+                    let row = self.scroll + i;
+                    let pair = match self.stage {
+                        Stage::Menu => self.menu.get(row).map(|r| (&r.label, &r.hint)),
+                        Stage::Details(item) => {
+                            let facts = &self.selected_facts(item).cards;
+                            facts.get(row).or_else(|| self.details.get(row.checked_sub(facts.len())?)).map(|(k, v)| (k, v))
+                        }
+                        _ => self.details.get(row).map(|(k, v)| (k, v)),
+                    };
+                    if let Some((label, value)) = pair {
+                        draw.text(&fit_text(draw, label, r[2] - 12.0), [r[0] + 6.0, ty], color(C::TextMuted), shadow);
+                        draw.text(&fit_text(draw, value, r[2] - 12.0), [r[0] + 6.0, ty + 11.0], color(C::Text), shadow);
+                    } else if len == 0 {
+                        let empty = if matches!(self.stage, Stage::Menu) { "No matching actions" } else { "Item metadata unavailable" };
+                        draw.text(empty, [r[0] + 6.0, ty], color(C::TextMuted), shadow);
+                    }
+                } else if completing {
                     if let Some(suggestion) = self.suggestions.get(self.scroll + i) {
-                        draw.text(suggestion, [r[0] + 6.0, ty], color(C::Text), shadow);
+                        draw.text(&fit_text(draw, suggestion, r[2] - 12.0), [r[0] + 6.0, ty], color(C::Text), shadow);
+                        if self.query.trim() == "!" && let Some((_, example)) = search_operators::EXAMPLES.get(self.scroll + i) {
+                            draw.text(&fit_text(draw, example, r[2] - 12.0), [r[0] + 6.0, ty + 11.0], color(C::TextMuted), shadow);
+                        }
                     } else if self.suggestions.is_empty() {
                         draw.text(&format!("Run: {}", self.query), [r[0] + 6.0, ty], color(C::Text), shadow);
                     }
                 } else if self.results.is_empty() {
-                    let msg = if matches!(self.stage, Stage::Quantity(_, _)) { "Enter quantity and press Enter" } else if self.search_started.is_some() { if self.searching_at(Instant::now()) { "Searching…" } else { "" } } else { "No matches" };
+                    let msg = if let Some(error) = &self.search_error { error.as_str() } else if matches!(self.stage, Stage::Quantity(_, _)) { "Enter quantity and press Enter" } else if self.search_started.is_some() { if self.searching_at(Instant::now()) { "Searching…" } else { "" } } else { "No matches" };
                     let w = draw.text_width(msg);
                     draw.text(msg, [px + (pw - w) / 2.0, ty], color(C::TextMuted), shadow);
                 } else if let Some(&idx) = self.results.get(self.scroll + i) {
                     let description_owned;
                     let (name, description) = if idx == usize::MAX {
                         let Some(calculation) = &self.calculation else { continue };
-                        description_owned = self.copy_message.clone().unwrap_or_else(|| format!("{} · Enter to copy answer", calculation.stacks));
-                        (calculation.display.as_str(), description_owned.as_str())
-                    } else if let Some(def) = commands::catalog().get(idx) {
-                        HOME.iter().find(|entry| entry.0 == def.name).map(|entry| (entry.1, entry.2)).unwrap_or((def.name, def.description))
-                    } else if let Some(def) = self.custom.get(idx - commands::catalog().len()) {
-                        (def.name.as_str(), def.description.as_str())
+                        (calculation.title.as_str(), self.copy_message.as_deref().unwrap_or(&calculation.detail))
+                    } else if let Some(&(_, title, detail)) = self.setting(idx) {
+                        (title, detail)
+                    } else if let Some(command) = self.command_title(idx) {
+                        command
                     } else if let Some(item) = self.items.get(idx - commands::catalog().len() - self.custom.len()) {
-                        (&*item.name, &*item.id)
+                        description_owned = item.facts.summary.as_ref().map_or_else(|| item.id.clone(), |summary| format!("{summary} · {}", item.id));
+                        (&*item.name, description_owned.as_str())
                     } else { continue };
                     let icon = idx.checked_sub(commands::catalog().len() + self.custom.len()).and_then(|i| self.items.get(i));
                     let text_x = if let Some(item) = icon {
@@ -770,12 +1248,22 @@ impl Palette {
         if let Some(label) = track {
             button(draw, music, if music[2] <= 32.0 { "♫" } else { label });
         }
-        let status = self.copy_message.as_deref().unwrap_or("Search commands and every loaded item");
+        let status = self.search_error.as_deref().filter(|_| !self.overlay_open()).or(self.copy_message.as_deref()).unwrap_or_else(|| {
+            if let Stage::Details(item) = self.stage { self.items[item].id.as_str() }
+            else if matches!(self.stage, Stage::Menu) { "Search actions" }
+            else if matches!(self.stage, Stage::Info) { "Quick Look" }
+            else if self.query.trim() == "!" { "Search operators · Tab completes" }
+            else { "Search commands and every loaded item · ! Operators" }
+        });
         draw.text(&fit_text(draw, status, width), [px + 12.0, footer], color(C::TextMuted), shadow);
         let hint = if passthrough { "↑↓ Navigate · Enter Run · Tab Complete · Esc Back" }
             else if self.is_root() { "↑ History · ↓ Results · Enter Run · Esc Back" }
             else { "↑↓ Navigate · Enter Select · Esc Back" };
-        let hint = format!("{hint} · {modifier}+F Favorite");
+        let hint = if matches!(self.stage, Stage::Menu) { "↑↓ / Tab Navigate · Enter Select · Esc Back".into() }
+            else if matches!(self.stage, Stage::Details(_) | Stage::Info) { "↑↓ Scroll · Esc Back".into() }
+            else if completing && !passthrough { "↑↓ Navigate · Tab Complete · Enter Complete · Esc Back".into() }
+            else if self.answer_selected() { format!("↓ Results · {PRIMARY}+K Actions · Esc Back") }
+            else { format!("{hint} · {PRIMARY}+K Actions · {PRIMARY}+F Favorite · {PRIMARY}+I Item info") };
         let mut line = String::new();
         let mut y = footer + 13.0;
         for word in hint.split_whitespace() {
@@ -791,6 +1279,19 @@ impl Palette {
     }
 
     fn accept_suggestion(&mut self) {
+        if matches!(self.stage, Stage::Root | Stage::Items(_)) && self.query.starts_with('!') {
+            let (range, values) = search_operators::completions(&self.query, self.cursor);
+            if let Some(value) = values.get(self.selected.min(values.len().saturating_sub(1))) {
+                let insert = format!("{value}{}", if value.ends_with(':') { "" } else { " " });
+                self.cursor = range.start + insert.len();
+                self.query.replace_range(range, &insert);
+                self.anchor = self.cursor;
+                self.edit_query = self.query.clone();
+                self.navigation.edited();
+                self.refresh();
+            }
+            return;
+        }
         if let Some(value) = self.suggestions.get(self.selected) {
             let start = self.query.rfind(' ').map_or(1, |i| i + 1);
             self.query.replace_range(start.., value);
@@ -800,7 +1301,7 @@ impl Palette {
     }
 
     fn move_selection(&mut self, delta: i32) {
-        let len = if self.passthrough() { self.suggestions.len() } else { self.results.len() };
+        let len = self.view_len();
         if len == 0 {
             return;
         }
@@ -810,7 +1311,7 @@ impl Palette {
     }
 
     fn clamp_view(&mut self) {
-        let len = if self.passthrough() { self.suggestions.len() } else { self.results.len() };
+        let len = self.view_len();
         self.selected = self.selected.min(len.saturating_sub(1));
         let columns = self.columns();
         let capacity = self.visible * columns;
@@ -822,6 +1323,37 @@ impl Palette {
             self.scroll = (self.selected / columns + 1 - self.visible) * columns;
         }
     }
+}
+
+fn inspect_item(host: &dyn mod_api::ClientHost, stack: &mod_api::ItemStack) -> Vec<(String, String)> {
+    let mut cards = Vec::new();
+    let inventory = host.local_inventory();
+    if let Some(slots) = inventory {
+        let mut total = 0u64;
+        for (slot, found) in slots.iter().enumerate() {
+            if let Some(found) = found && found.item() == stack.item() && found.count() > 0 {
+                total += u64::from(found.count());
+                cards.push((format!("Inventory slot {slot}"), format!("×{}", found.count())));
+            }
+        }
+        cards.push(("Inventory · same item ID".into(), format!("Total: {total}")));
+    } else {
+        cards.push(("Inventory".into(), "Unavailable".into()));
+    }
+    let Some(ids) = host.registry_entries("minecraft:data_component_type") else {
+        cards.push(("Components".into(), "Component registry unavailable".into()));
+        return cards;
+    };
+    let resource = mod_api::ItemResource::of(stack);
+    let start = cards.len();
+    for id in ids {
+        let id = id.to_string();
+        if let Some(key) = mod_api::ComponentId::new(&id) && let Some(value) = resource.value(host, &key) {
+            cards.push((id, format!("{value:?}")));
+        }
+    }
+    cards[start..].sort_unstable();
+    cards
 }
 
 fn slash_suggestions(query: &str) -> Vec<String> {
@@ -846,13 +1378,6 @@ fn slash_suggestions(query: &str) -> Vec<String> {
     values.iter().filter(|v| v.starts_with(prefix)).map(|v| (*v).to_owned()).collect()
 }
 
-fn fit_text(draw: &dyn mod_api::DrawContext, text: &str, max_w: f32) -> String {
-    let mut s = text.to_string();
-    while !s.is_empty() && draw.text_width(&s) > max_w {
-        s.pop();
-    }
-    s
-}
 
 #[cfg(test)]
 mod tests {
@@ -870,6 +1395,9 @@ mod tests {
         assert!(d.texts.iter().any(|(text, _, c)| text == "enchants" && *c == p.theme.argb(crate::themes::ThemeColor::RowTextDisabled)));
         assert!(d.texts.iter().any(|(text, _, c)| text == "Requires creative mode" && *c == p.theme.argb(crate::themes::ThemeColor::Unavailable)));
         assert_eq!(p.key("key.keyboard.enter", 0), Action::None);
+        press(&mut p, "key.keyboard.f1");
+        assert!(!p.menu.iter().any(|row| row.action == MenuAction::Choose));
+        press(&mut p, "key.keyboard.escape");
         let rect = p.layout(SIZE).cell(0, 1);
         assert_eq!(p.click([rect[0] + 5.0, rect[1] + 5.0], SIZE), Action::None);
         snap.gamemode = Some(mod_api::GameMode::Creative);
@@ -914,7 +1442,7 @@ mod tests {
         assert_eq!(p.key("key.keyboard.enter", 0), Action::None);
         assert!(p.is_root());
         p.stage = Stage::Items(give);
-        p.items.push(PaletteItem { key: None, id: "minecraft:stone".into(), name: "Stone".into() });
+        p.items.push(PaletteItem { key: None, id: "minecraft:stone".into(), name: "Stone".into(), facts: ItemFacts::default() });
         let item = commands::catalog().len() + p.custom.len();
         p.results = vec![item];
         assert_eq!(p.key("key.keyboard.enter", 0), Action::None);
@@ -975,8 +1503,7 @@ mod tests {
         p.query = "2+3".into();
         p.refresh();
         settle(&mut p);
-        assert_eq!(p.results.last(), Some(&usize::MAX));
-        p.selected = p.results.len() - 1;
+        assert!(p.answer_selected());
         p.toggle_favorite(&files).unwrap();
         assert_eq!(p.key("key.keyboard.enter", 0), Action::CopyCalculation("5".into()));
         p.calculation_copy_result("5", true);
@@ -1002,12 +1529,214 @@ mod tests {
         assert!(!p.results.contains(&usize::MAX));
     }
 
+    const MOD: u32 = if cfg!(target_os = "macos") { 8 } else { 2 };
+
+    fn menu(p: &mut Palette, filter: &str) -> Action {
+        assert_eq!(p.key("key.keyboard.k", MOD), Action::None);
+        assert!(matches!(p.stage, Stage::Menu));
+        p.paste(filter);
+        assert_eq!(p.menu.len(), 1, "{filter}");
+        press(p, "key.keyboard.enter")
+    }
+
+    #[test]
+    fn palette_answers_precede_matches_and_copy_full_output_only() {
+        let mut p = Palette::new();
+        p.paste("time"); settle(&mut p);
+        assert!(p.has_answer() && p.answer_selected() && p.results.len() > 1);
+        let example = p.calculation.as_ref().unwrap().example.clone().unwrap();
+        press(&mut p, "key.keyboard.f1");
+        assert!(!p.menu.iter().any(|r| matches!(r.action, MenuAction::Copy | MenuAction::Favorite | MenuAction::Hotkey)));
+        press(&mut p, "key.keyboard.escape");
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+        assert_eq!(p.query, example);
+        settle(&mut p);
+        let answer = p.calculation.clone().unwrap();
+        let copy = answer.copy.unwrap();
+        assert_ne!(copy, answer.title);
+        assert_eq!(menu(&mut p, "Copy answer"), Action::CopyCalculation(copy.clone()));
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::CopyCalculation(copy));
+        assert_eq!(p.key("key.keyboard.f", MOD), Action::None);
+        let mut draw = crate::screens::mock::MockDraw::default();
+        p.draw(&mut draw, SIZE, [0.0; 2], 0, ["", ""], None, &[]);
+        assert!(draw.texts.iter().any(|(s, _, _)| s == &answer.title));
+        assert!(draw.texts.iter().any(|(s, _, _)| !s.is_empty() && answer.detail.starts_with(s)));
+    }
+
+    #[test]
+    fn native_calculation_requires_success_before_copy_and_ignores_stale_results() {
+        let mut p = Palette::new();
+        p.paste("map #ffffff"); settle(&mut p);
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+        let Some(Request::Native(request)) = p.take_request() else { panic!() };
+        p.native_result(&request, Err("Unavailable".into()));
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+        assert_eq!(p.take_request(), Some(Request::Native(request.clone())));
+        p.native_result(&request, Ok("title\nextra".into()));
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::CopyCalculation("title\nextra".into()));
+        p.query = "brew: custom:potion".into(); p.refresh(); settle(&mut p);
+        p.native_result(&request, Ok("stale".into()));
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+        assert!(matches!(p.take_request(), Some(Request::Native(r)) if r.id == "brew"));
+    }
+
+    #[test]
+    fn command_menu_copy_hotkey_filter_and_back_restore_parent() {
+        let mut p = Palette::new();
+        p.grid_mode = true;
+        p.paste("settings"); settle(&mut p);
+        p.key("key.keyboard.home", 0);
+        let previous = p.results.clone();
+        assert_eq!(menu(&mut p, "copy id"), Action::CopyCalculation("spotlight:settings".into()));
+        assert_eq!(menu(&mut p, "SET HOTKEY"), Action::None);
+        assert_eq!(p.take_request(), Some(Request::BindHotkey { id: "spotlight:settings".into(), title: "Settings".into() }));
+        assert_eq!(menu(&mut p, "quick look"), Action::None);
+        assert!(matches!(p.stage, Stage::Info));
+        assert_eq!(p.details[0].1, "spotlight:settings");
+        press(&mut p, "key.keyboard.space");
+        assert_eq!((p.query.as_str(), p.cursor), ("settings", 0));
+        assert_eq!(p.results, previous);
+        press(&mut p, "key.keyboard.f1");
+        assert_eq!(p.columns(), 1);
+        press(&mut p, "key.keyboard.up");
+        assert_eq!(p.selected, p.menu.len() - 1);
+        p.paste("nothing matches");
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+        press(&mut p, "key.keyboard.escape");
+        assert!(p.overlay_open() && p.query.is_empty());
+        press(&mut p, "key.keyboard.escape");
+        assert_eq!(p.results, previous);
+        assert_eq!(menu(&mut p, "back"), Action::None);
+        assert_eq!(p.query, "settings");
+    }
+
+    #[test]
+    fn item_menu_keeps_operator_query_and_disallows_binding() {
+        let mut p = Palette::new();
+        p.items = vec![item_fixture("demo:stone", "Stone", &["stack:64"])];
+        p.paste("!mod:demo"); settle(&mut p);
+        let cell = p.layout(SIZE).cell(0, 1);
+        let point = [cell[0] + 1., cell[1] + 1.];
+        p.context_menu(point, SIZE);
+        assert!(!p.menu.iter().any(|row| row.action == MenuAction::Hotkey));
+        assert_eq!(p.click(point, SIZE), Action::None);
+        assert!(matches!(p.stage, Stage::Details(0)));
+        p.ch('x');
+        press(&mut p, "key.keyboard.escape");
+        assert!(p.is_root());
+        assert_eq!(p.query, "!mod:demo");
+        assert_eq!(menu(&mut p, "copy item"), Action::CopyCalculation("demo:stone".into()));
+        p.key("key.keyboard.h", MOD | 1);
+        assert_eq!(p.take_request(), None);
+        p.update_access(&crate::world::Snapshot::default());
+        press(&mut p, "key.keyboard.f1");
+        assert!(!p.menu.iter().any(|row| matches!(row.action, MenuAction::ItemCommand(_))));
+        press(&mut p, "key.keyboard.escape");
+        p.update_access(&crate::world::Snapshot { in_world: true, permission_level: Some(2), ..Default::default() });
+        assert_eq!(menu(&mut p, "command_give"), Action::None);
+        assert!(matches!(p.stage, Stage::Quantity(_, 0)));
+    }
+
+    #[test]
+    fn action_menu_slash_copy_does_not_execute_or_edit_input() {
+        let mut p = Palette::new();
+        p.paste("/weather ");
+        press(&mut p, "key.keyboard.down");
+        assert_eq!(menu(&mut p, "copy command"), Action::CopyCalculation("/weather rain".into()));
+        assert_eq!(p.query, "/weather ");
+        assert_eq!(p.selected, 1);
+        assert_eq!(press(&mut p, "key.keyboard.tab"), Action::None);
+        assert_eq!(p.query, "/weather rain ");
+    }
+
+    #[test]
+    fn setting_search_focus_and_favorite_restore_after_ranking() {
+        let files = crate::storage::tests::MockFiles::new();
+        let mut p = Palette::new();
+        p.items.push(item_fixture("demo:stone", "Stone", &[]));
+        p.load_preferences(&files).unwrap(); settle(&mut p);
+        assert_eq!(p.results.len(), commands::catalog().len() + 1);
+        p.paste("setting:*"); settle(&mut p);
+        assert_eq!(p.results.len(), 12);
+        for row in 0..p.results.len() {
+            p.selected = row;
+            assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+            let id = SETTINGS[row].0;
+            let expected = if crate::palette_model::slider_setting(id) || id == "setting:hotkey" {
+                Request::FocusSetting(id)
+            } else { Request::AdjustSetting { id, direction: 1 } };
+            assert_eq!(p.take_request(), Some(expected));
+        }
+        assert_eq!(menu(&mut p, "favorite"), Action::Favorite);
+        p.toggle_favorite(&files).unwrap(); settle(&mut p);
+        assert_eq!(Preferences::load(&files).unwrap().favorites, ["setting:hotkey"]);
+        assert_eq!(p.selected, 0);
+        assert_eq!(menu(&mut p, "unfavorite"), Action::Favorite);
+        p.toggle_favorite(&files).unwrap(); settle(&mut p);
+        assert_eq!(p.selected, SETTINGS.len() - 1);
+        for query in ["UI scale", "setting:palette_size"] {
+            p.query = query.into(); p.refresh(); settle(&mut p);
+            assert_eq!(p.selected_item(), None);
+            assert_eq!(menu(&mut p, "copy id"), Action::CopyCalculation("setting:palette_size".into()));
+            let cell = p.layout(SIZE).cell(0, 1);
+            assert_eq!(p.click([cell[0] + 1., cell[1] + 1.], SIZE), Action::None);
+            assert_eq!(p.take_request(), Some(Request::FocusSetting("setting:palette_size")));
+        }
+    }
+
+    #[test]
+    fn inline_settings_arrows_preserve_input_grid_and_pending_search() {
+        let mut p = Palette::new();
+        p.paste("setting:palette_size"); settle(&mut p);
+        press(&mut p, "key.keyboard.left");
+        assert_eq!(p.take_request(), None, "input arrow edits caret");
+        press(&mut p, "key.keyboard.down");
+        let query = p.query.clone();
+        for (key, modifiers, direction) in [
+            ("key.keyboard.left", 0, -1), ("key.keyboard.right", 0, 1),
+            ("key.keyboard.down", 4, -1), ("key.keyboard.up", 4, 1),
+        ] {
+            assert_eq!(p.key(key, modifiers), Action::None);
+            assert_eq!(p.take_request(), Some(Request::AdjustSetting { id: "setting:palette_size", direction }));
+            assert_eq!(p.query, query);
+        }
+        p.key("key.keyboard.left", 1);
+        assert_eq!(p.take_request(), None, "Shift selects input");
+        p.grid_mode = true;
+        press(&mut p, "key.keyboard.right");
+        assert_eq!(p.take_request(), None, "grid arrows navigate");
+        p.key("key.keyboard.up", 4);
+        assert!(matches!(p.take_request(), Some(Request::AdjustSetting { direction: 1, .. })));
+        p.paste("animation");
+        p.key("key.keyboard.up", 4);
+        assert_eq!(p.take_request(), None, "pending results cannot adjust");
+        settle(&mut p);
+        p.query = "setting:hotkey".into(); p.refresh(); settle(&mut p);
+        p.key("key.keyboard.up", 4);
+        assert_eq!(p.take_request(), None);
+        press(&mut p, "key.keyboard.enter");
+        assert_eq!(p.take_request(), Some(Request::FocusSetting("setting:hotkey")));
+    }
+
+    #[test]
+    fn inline_toggle_click_stays_in_palette() {
+        let mut p = Palette::new();
+        p.paste("setting:animations"); settle(&mut p);
+        let cell = p.layout(SIZE).cell(0, 1);
+        assert_eq!(p.click([cell[0] + 1., cell[1] + 1.], SIZE), Action::None);
+        assert_eq!(p.take_request(), Some(Request::AdjustSetting { id: "setting:animations", direction: 1 }));
+        assert!(p.is_root());
+        assert_eq!(p.query, "setting:animations");
+    }
+
     #[test]
     fn pending_search_is_not_actionable_and_latest_wins() {
         let mut p = Palette::new();
         p.query = "give".into();
         p.refresh();
         assert!(p.results.is_empty());
+        p.key("key.keyboard.k", MOD);
+        assert!(!p.overlay_open());
         let start = p.search_started.unwrap();
         assert!(!p.searching_at(start + Duration::from_millis(149)));
         assert!(p.searching_at(start + Duration::from_millis(150)));
@@ -1049,11 +1778,118 @@ mod tests {
         assert_eq!(p.key("key.keyboard.f", if cfg!(target_os = "macos") { 8 } else { 2 }), Action::Favorite);
     }
 
+    fn item_fixture(id: &str, name: &str, metadata: &[&str]) -> PaletteItem {
+        PaletteItem { key: None, id: id.into(), name: name.into(), facts: ItemFacts {
+            metadata: metadata.iter().map(|s| (*s).into()).collect(),
+            cards: vec![("Max stack".into(), "64".into())], summary: Some("Stack 64".into()),
+        } }
+    }
+
+    #[test]
+    fn operators_filter_before_ranking_and_preserve_item_dispatch() {
+        let mut p = Palette::new();
+        p.items = vec![
+            item_fixture("minecraft:stone", "Stone", &["tool:pickaxe", "light:0", "stack:64"]),
+            item_fixture("minecraft:diamond_ore", "Diamond Ore", &["tool:pickaxe", "tier:iron", "light:0", "stack:64"]),
+            item_fixture("create:brass_ingot", "Brass Ingot", &["stack:64"]),
+            item_fixture("minecraft:apple", "Apple", &["is:food", "stack:64"]),
+            item_fixture("minecraft:torch", "Torch", &["light:14", "stack:64"]),
+        ];
+        let base = commands::catalog().len();
+        for (query, expected) in [
+            ("!mod:create", vec![base + 2]),
+            ("!tool:pickaxe tier:iron diamond", vec![base + 1]),
+            ("!light:>=12 torch", vec![base + 4]),
+            ("!is:food -mod:create", vec![base + 3]),
+            ("!mod:create ", vec![base + 2]),
+            ("!stack:16", vec![]),
+        ] {
+            p.query = query.into(); p.refresh(); settle(&mut p);
+            assert!(p.search_error.is_none(), "{query}");
+            assert!(p.suggestions.is_empty(), "{query}");
+            assert_eq!(p.results, expected, "{query}");
+        }
+        p.query = "!-mod:create".into(); p.refresh(); settle(&mut p);
+        assert!(p.results.contains(&0), "exclusion-only filters keep matching commands, like Java");
+        assert!(!p.results.contains(&(base + 2)));
+        p.query = "!mod:create".into(); p.refresh(); settle(&mut p);
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+        assert!(matches!(p.stage, Stage::Actions(2)));
+        let copy = commands::catalog().iter().position(|c| c.name == "copy_item_id").unwrap();
+        assert_eq!(p.activate(copy), Action::ItemCommand { index: copy, item: "create:brass_ingot".into(), quantity: 1 });
+    }
+
+    #[test]
+    fn operators_complete_click_tab_exclusion_and_caret_without_execution() {
+        let mut p = Palette::new();
+        p.grid_mode = true;
+        p.query = "!".into(); p.refresh();
+        assert_eq!(p.suggestions.len(), 9);
+        assert_eq!(p.columns(), 1);
+        assert_eq!(press(&mut p, "key.keyboard.down"), Action::None);
+        assert_eq!(p.selected, 1);
+        press(&mut p, "key.keyboard.tab");
+        assert_eq!(p.query, "!tool:");
+        assert_eq!(p.suggestions, ["!tool:pickaxe", "!tool:axe", "!tool:shovel", "!tool:hoe"]);
+        let r = p.layout(SIZE).cell(0, 1);
+        assert_eq!(p.click([r[0] + 1.0, r[1] + 1.0], SIZE), Action::None);
+        assert_eq!(p.query, "!tool:pickaxe ");
+        assert!(p.suggestions.is_empty());
+        p.query = "!-tier:di stone".into(); p.refresh(); p.sync_edit();
+        p.cursor = 9; p.anchor = 9;
+        press(&mut p, "key.keyboard.tab");
+        assert_eq!(p.query, "!-tier:diamond  stone");
+        assert_eq!(p.cursor, 15);
+        assert_eq!(p.anchor, p.cursor);
+        p.query = "!is:f".into(); p.refresh();
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+        assert_eq!(p.query, "!is:food ");
+    }
+
+    #[test]
+    fn operator_errors_cancel_old_results_and_items_picker_supports_filters() {
+        let mut p = Palette::new();
+        p.items = vec![item_fixture("minecraft:torch", "Torch", &["light:14", "stack:64"])];
+        p.query = "!light:14".into(); p.refresh();
+        p.query = "!light:16".into(); p.refresh(); settle(&mut p);
+        assert!(p.results.is_empty());
+        assert_eq!(p.search_error.as_deref(), Some("light: must be between 0 and 15"));
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+        let give = commands::catalog().iter().position(|c| c.name == "command_give").unwrap();
+        p.stage = Stage::Items(give);
+        p.query = "!light:>=12 torch".into(); p.refresh(); settle(&mut p);
+        assert_eq!(p.results, [commands::catalog().len()]);
+        press(&mut p, "key.keyboard.enter");
+        assert!(matches!(p.stage, Stage::Quantity(_, 0)));
+    }
+
+    #[test]
+    fn item_information_is_read_only_scrollable_and_returns_to_actions() {
+        let mut p = Palette::new();
+        p.items = vec![item_fixture("minecraft:stone", "Stone", &["stack:64"])];
+        p.items[0].facts.cards = (0..20).map(|i| (format!("Fact {i}"), i.to_string())).collect();
+        p.results = vec![commands::catalog().len()];
+        p.grid_mode = true;
+        let primary = if cfg!(target_os = "macos") { 8 } else { 2 };
+        assert_eq!(p.key("key.keyboard.i", primary), Action::None);
+        assert!(matches!(p.stage, Stage::Details(0)));
+        assert_eq!(p.columns(), 1);
+        assert_eq!(p.rows_shown(), VISIBLE);
+        p.paste("ignored");
+        assert!(p.query.is_empty());
+        press(&mut p, "key.keyboard.page.down");
+        assert_eq!(p.selected, VISIBLE);
+        assert!(p.scroll > 0);
+        assert_eq!(press(&mut p, "key.keyboard.enter"), Action::None);
+        assert_eq!(press(&mut p, "key.keyboard.escape"), Action::None);
+        assert!(matches!(p.stage, Stage::Actions(0)));
+    }
+
     #[test]
     fn item_search_and_actions() {
         let mut p = Palette::new();
         for id in ["minecraft:diamond", "example:widget"] {
-            p.items.push(PaletteItem { key: None, id: id.into(), name: if id.ends_with("diamond") { "Diamond" } else { "Widget" }.into() });
+            p.items.push(PaletteItem { key: None, id: id.into(), name: if id.ends_with("diamond") { "Diamond" } else { "Widget" }.into(), facts: ItemFacts::default() });
         }
         p.query = "widget".into();
         p.refresh();
@@ -1101,6 +1937,9 @@ mod tests {
         p.refresh();
         settle(&mut p);
         assert_eq!(p.key("key.keyboard.enter", 0), Action::Execute(commands::catalog().len()));
+        assert_eq!(menu(&mut p, "copy command"), Action::CopyCalculation("/customunique".into()));
+        p.key("key.keyboard.h", MOD | 1);
+        assert_eq!(p.take_request(), Some(Request::BindHotkey { id: "server:customunique".into(), title: "customunique".into() }));
         p.query = "specialalias".into();
         p.refresh();
         settle(&mut p);
@@ -1129,10 +1968,10 @@ mod tests {
     #[test]
     fn down_clamps_and_scrolls() {
         let mut p = Palette::new();
-        for _ in 0..100 {
+        let len = commands::catalog().len();
+        for _ in 0..len {
             assert_eq!(press(&mut p, "key.keyboard.down"), Action::None);
         }
-        let len = commands::catalog().len();
         assert_eq!(p.selected, len - 1);
         assert_eq!(p.scroll, len - VISIBLE);
     }
@@ -1140,10 +1979,10 @@ mod tests {
     #[test]
     fn up_clamps_at_zero() {
         let mut p = Palette::new();
-        for _ in 0..100 {
+        for _ in 0..commands::catalog().len() {
             press(&mut p, "key.keyboard.down");
         }
-        for _ in 0..100 {
+        for _ in 0..commands::catalog().len() {
             press(&mut p, "key.keyboard.up");
         }
         assert_eq!((p.selected, p.scroll), (0, 0));
@@ -1283,6 +2122,22 @@ mod tests {
         Palette::new().draw(&mut draw, SIZE, [0.0; 2], 0, ["06:00", "21:28:49"], None, &[]);
         assert!(draw.0.contains(&("Spotlight".into(), true)));
         assert!(draw.0.iter().all(|(_, shadow)| *shadow));
+        let mut p = Palette::new();
+        p.query = "!".into(); p.refresh();
+        draw.0.clear();
+        p.draw(&mut draw, SIZE, [0.0; 2], 0, ["", ""], None, &[]);
+        assert!(draw.0.iter().any(|(text, _)| text == "!mod:minecraft food"));
+        p.query = "!light:16".into(); p.refresh();
+        draw.0.clear();
+        p.draw(&mut draw, SIZE, [0.0; 2], 0, ["", ""], None, &[]);
+        assert!(draw.0.iter().any(|(text, _)| text == "light: must be between 0 and 15"));
+        p.items = vec![item_fixture("minecraft:stone", "Stone", &["stack:64"])];
+        p.stage = Stage::Details(0); p.query.clear(); p.refresh();
+        draw.0.clear();
+        p.draw(&mut draw, SIZE, [0.0; 2], 0, ["", ""], None, &[]);
+        assert!(draw.0.iter().any(|(text, _)| text == "Item information"));
+        assert!(draw.0.iter().any(|(text, _)| text == "Max stack"));
+        assert!(draw.0.iter().any(|(text, _)| text == "64"));
     }
 
     #[test]

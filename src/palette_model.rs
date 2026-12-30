@@ -3,6 +3,54 @@
 
 use std::collections::VecDeque;
 
+// Keep registration inside the owned palette modules; lib.rs is managed separately.
+#[path = "item_facts.rs"]
+pub mod item_facts;
+#[path = "search_operators.rs"]
+pub mod search_operators;
+
+// PaletteRouting.kt: the ID is also the preferences key and settings focus target.
+pub const SETTINGS: &[(&str, &str, &str)] = &[
+    ("setting:replace_key", "Replace command key", "Spotlight settings · slash command"),
+    ("setting:palette_size", "Palette size", "Spotlight settings · UI scale"),
+    ("setting:animation_speed", "Animation speed", "Spotlight settings · transition speed"),
+    ("setting:animations", "Animations", "Spotlight settings · reduce animation motion"),
+    ("setting:close_key", "Press open key again to close", "Spotlight settings · keyboard"),
+    ("setting:grid", "Three-column grid", "Spotlight settings · layout"),
+    ("setting:side_preview", "Side preview", "Spotlight settings · selected result details · wide screens"),
+    ("setting:macros", "Run argument-free macros immediately", "Spotlight settings"),
+    ("setting:chat_history", "Retain chat history per server", "Spotlight settings"),
+    ("setting:clipboard_history", "Retain Spotlight clipboard history", "Spotlight settings · local only"),
+    ("setting:recommendations", "Context recommendations", "Spotlight settings"),
+    ("setting:hotkey", "Spotlight hotkey", "Open keybind keyboard shortcut controls"),
+];
+
+pub fn slider_setting(id: &str) -> bool {
+    matches!(id, "setting:palette_size" | "setting:animation_speed")
+}
+
+pub fn adjustable_setting(id: &str) -> bool {
+    id != "setting:hotkey" && SETTINGS.iter().any(|entry| entry.0 == id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuAction {
+    Details, Choose, ItemCommand(usize), Copy, Favorite, Hotkey,
+    All, Locations, Macros, Selector, Back, Close,
+}
+
+pub struct MenuRow {
+    pub action: MenuAction,
+    pub label: String,
+    pub hint: String,
+}
+
+impl MenuRow {
+    pub fn matches(&self, filter: &str) -> bool {
+        self.label.to_lowercase().contains(filter) || self.hint.to_lowercase().contains(filter)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct CommandHistory {
     commands: VecDeque<String>,

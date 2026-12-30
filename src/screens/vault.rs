@@ -4,17 +4,8 @@
 //! copies come from the coordinator's world snapshot, obtains are server-
 //! authoritative `/give` strings (ScreenAction::Send).
 //!
-//! components text (storage::StackRef). Consequences, all deliberate:
-//! - maxStackSize is a suffix heuristic (no registry read); the server
-//!   re-validates every /give. Upgrade when a registry API lands.
-//!   item-argument codec before accepting component patches.
-//! - the cursor is session-only (Rust Vault has no Cursor section); Back/Close
-//!   returns it into the page (VaultInteraction.cancel), never discards.
-//! - right-click, shift-click and drag-spread operate on detached drafts.
-//!
-//! Disk commit must succeed before the draft is published (Kotlin edit{}):
-//! save_page rolls back on failure and refuses edits when the on-disk revision
-//! moved (another screen saved).
+//! Page, cursor and provenance commit together, even on pickup. Archive
+//! selections are disposable copies and never replace a saved cursor.
 
 use mod_api::{ConfigFiles, DrawContext, GameMode};
 
@@ -30,8 +21,58 @@ pub(crate) const PAGE_SLOTS: usize = 54;
 pub(crate) const CELL: f32 = 20.0;
 pub(crate) const COLS: usize = 9;
 
-/// The SDK exposes item-compound SNBT, not an item-argument encoder. Accept
-/// only the unambiguous component-free subset; never reinterpret a patch.
+/// Split only at the outer level of the SDK's canonical item compound.
+/// Nested component values (including quoted commas) stay byte-for-byte intact.
+fn fields(raw: &str) -> Option<Vec<(&str, &str)>> {
+    let body = raw.strip_prefix('{')?.strip_suffix('}')?;
+    let mut result = Vec::new();
+    if body.trim().is_empty() { return Some(result); }
+    let mut nesting = Vec::new();
+    let (mut quote, mut escaped) = (None, false);
+    let (mut start, mut colon) = (0, None);
+    for (i, c) in body.char_indices().chain(std::iter::once((body.len(), ','))) {
+        if let Some(q) = quote {
+            if escaped { escaped = false; }
+            else if c == '\\' { escaped = true; }
+            else if c == q { quote = None; }
+            continue;
+        }
+        match c {
+            '\'' | '"' => quote = Some(c),
+            '{' | '[' if nesting.len() >= 512 => return None,
+            '{' => nesting.push('}'),
+            '[' => nesting.push(']'),
+            '}' | ']' => if nesting.pop() != Some(c) { return None; },
+            ':' if nesting.is_empty() && colon.is_none() => colon = Some(i),
+            ',' if nesting.is_empty() => {
+                let split = colon.take()?;
+                let key = unquote(body[start..split].trim());
+                let value = body[split + 1..i].trim();
+                if key.is_empty() || value.is_empty() { return None; }
+                result.push((key, value));
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    (start > body.len()).then_some(result)
+}
+
+fn unquote(s: &str) -> &str {
+    for q in ['"', '\''] {
+        if let Some(value) = s.strip_prefix(q).and_then(|s| s.strip_suffix(q)) { return value; }
+    }
+    s
+}
+
+fn valid_id(id: &str) -> bool {
+    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b);
+    !ns.is_empty() && !path.is_empty() && id.len() <= 256 && ns.bytes().all(allowed)
+        && path.bytes().all(|b| allowed(b) || b == b'/')
+}
+
+/// InventorySlot::Serialized is host codec output, not a user-supplied command.
 pub(crate) fn inventory_stack(slot: &InventorySlot) -> Result<Option<StackRef>, String> {
     let snbt = match slot {
         InventorySlot::Empty => return Ok(None),
@@ -39,32 +80,30 @@ pub(crate) fn inventory_stack(slot: &InventorySlot) -> Result<Option<StackRef>, 
         InventorySlot::Serialized(s) => s,
     };
     let fail = || "Inventory stack cannot be copied losslessly".to_string();
-    let body = snbt.strip_prefix('{').and_then(|s| s.strip_suffix('}')).ok_or_else(fail)?;
-    let (mut id, mut count, mut components) = (None, None, false);
-    for field in body.split(',') {
-        let (key, value) = field.trim().split_once(':').ok_or_else(fail)?;
-        let value = value.trim();
-        match key.trim().trim_matches('"') {
-            "id" if id.is_none() => {
-                let v = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'))
-                    .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-                    .unwrap_or(value);
-                if v.is_empty() || !v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-:/".contains(&b)) { return Err(fail()); }
-                id = Some(v.to_string());
-            }
+    let (mut id, mut count, mut components) = (None, None, None);
+    for (key, value) in fields(snbt.trim()).ok_or_else(fail)? {
+        match key {
+            "id" if id.is_none() => id = Some(unquote(value)),
             "count" if count.is_none() => count = Some(value.parse::<i32>().map_err(|_| fail())?),
-            "components" if !components && value == "{}" => components = true,
+            "components" if components.is_none() => {
+                if value.len() > 65535 || value.chars().any(char::is_control) { return Err(fail()); }
+                let patch = fields(value).ok_or_else(fail)?;
+                components = Some(if patch.is_empty() { "" } else { value });
+            }
             _ => return Err(fail()),
         }
     }
-    let stack = StackRef { id: id.ok_or_else(fail)?, count: count.unwrap_or(1), components: String::new() };
-    stack_give_command(&stack).map_err(|_| fail())?;
+    let id = id.ok_or_else(fail)?;
+    let count = count.unwrap_or(1);
+    if !valid_id(id) || matches!(id, "air" | "minecraft:air") || !(1..=99).contains(&count) { return Err(fail()); }
+    let stack = StackRef { id: id.into(), count, components: components.unwrap_or_default().into() };
     Ok(Some(stack))
 }
 
 pub(crate) fn inventory_cell(slots: &Option<Vec<InventorySlot>>, cell: usize) -> Result<Option<StackRef>, String> {
     let slots = slots.as_ref().filter(|s| s.len() == 36)
         .ok_or_else(|| "Cannot copy inventory: slot positions and item components are unavailable".to_string())?;
+    if cell >= 36 { return Err("Invalid inventory slot".into()); }
     let slot = if cell < 27 { cell + 9 } else { cell - 27 };
     inventory_stack(slots.get(slot).ok_or_else(|| "Invalid inventory slot".to_string())?)
 }
@@ -73,9 +112,7 @@ pub(crate) fn inventory_items(slots: &Option<Vec<InventorySlot>>) -> Vec<Option<
     (0..36).map(|i| inventory_cell(slots, i).ok().flatten()).collect()
 }
 
-/// this SDK pin). Wrong for modded items → defaults to 64; the server is the
-/// final validator on /give and storage preserves counts verbatim. Upgrade to
-/// a registry maxStackSize read when one lands.
+/// Replace with effective limits when supplied by the coordinator.
 pub(crate) fn max_stack(id: &str) -> i32 {
     let path = id.rsplit(':').next().unwrap_or(id);
     const ONE: &[&str] = &[
@@ -100,6 +137,17 @@ pub(crate) fn max_stack(id: &str) -> i32 {
     64
 }
 
+fn stack_limit(s: &StackRef) -> i32 {
+    if s.components.starts_with('{') && let Some(patch) = fields(&s.components) {
+        for (key, value) in patch {
+            if matches!(key, "minecraft:max_stack_size" | "max_stack_size") {
+                return value.parse().ok().filter(|n| (1..=99).contains(n)).unwrap_or(0);
+            }
+        }
+    }
+    max_stack(&s.id)
+}
+
 /// Kotlin ItemStack.isSameItemSameComponents; components are opaque SNBT text,
 /// so equality is textual (differently serialized equal components won't merge
 /// — safe direction, never merges distinct items).
@@ -113,13 +161,10 @@ pub(crate) fn same_stack(a: &StackRef, b: &StackRef) -> bool {
 /// re-parses them (a malformed bracket just fails the command).
 pub(crate) fn stack_give_command(s: &StackRef) -> Result<String, String> {
     let id = if s.id.contains(':') { s.id.clone() } else { format!("minecraft:{}", s.id) };
-    if id.is_empty()
-        || id.len() > 256
-        || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-:/".contains(&b))
-    {
+    if !valid_id(&id) || id == "minecraft:air" {
         return Err(format!("Invalid item id: {}", s.id));
     }
-    if s.count < 1 || s.count > max_stack(&id) {
+    if s.count < 1 || s.count > stack_limit(s) {
         return Err("Invalid stack count".into());
     }
     if s.components.chars().any(char::is_control) || s.components.encode_utf16().count() > 65536 {
@@ -127,7 +172,20 @@ pub(crate) fn stack_give_command(s: &StackRef) -> Result<String, String> {
     }
     Ok(if s.components.is_empty() {
         format!("/give @s {id} {}", s.count)
+    } else if s.components.starts_with('{') {
+        let patch = fields(&s.components).ok_or("Invalid component patch")?;
+        let mut args = Vec::new();
+        for (key, value) in patch {
+            if let Some(removed) = key.strip_prefix('!') {
+                if !valid_id(removed) || value != "{}" { return Err("Invalid component removal".into()); }
+                args.push(key.to_string());
+            } else if valid_id(key) {
+                args.push(format!("{key}={value}"));
+            } else { return Err("Invalid component ID".into()); }
+        }
+        format!("/give @s {id}[{}] {}", args.join(","), s.count)
     } else {
+        // Legacy vaults and the banner editor store item-argument text.
         format!("/give @s {id}[{}] {}", s.components, s.count)
     })
 }
@@ -164,6 +222,44 @@ impl Draft {
         Draft { items, cursor: None, source: None }
     }
 
+    pub(super) fn load(vault: &Vault, page: u32) -> Self {
+        let mut draft = Self::from_items(&vault.page(page).items);
+        draft.cursor = vault.cursor.clone();
+        draft.source = vault.cursor_source.filter(|&(p, _)| p == page).map(|(_, s)| s as usize);
+        draft
+    }
+
+    pub(super) fn transact(&mut self, files: &dyn ConfigFiles, vault: &mut Vault, page: u32,
+                          edit: impl FnOnce(&mut Draft) -> Result<(), String>) -> Result<(), String> {
+        let mut next = self.clone();
+        edit(&mut next)?;
+        if next.cursor.is_none() { next.source = None; }
+        let current = Vault::load(files).map_err(|e| e.to_string())?;
+        if current.pages_revision != vault.pages_revision || current.pages != vault.pages
+            || current.cursor != vault.cursor || current.cursor_source != vault.cursor_source {
+            // A cursor picked up on another page must not be returned here.
+            if current.cursor_source.is_some_and(|(p, _)| p != page) {
+                return Err("Cursor moved to another page; reopen vault".into());
+            }
+            *vault = current;
+            *self = Self::load(vault, page);
+            return Err("Storage changed; try again".into());
+        }
+        // Background archive capture and kit saves do not invalidate a page.
+        *vault = current;
+        vault.mutate(files, |v| {
+            let items = next.to_slotted();
+            if !items.is_empty() || v.pages.iter().any(|p| p.number == page) {
+                page_mut(v, page).items = items;
+            }
+            v.cursor = next.cursor.clone();
+            v.cursor_source = next.source.map(|slot| (page, slot as u8));
+            Ok(())
+        }).map_err(|e| e.to_string())?;
+        *self = next;
+        Ok(())
+    }
+
     pub fn to_slotted(&self) -> Vec<SlottedStack> {
         self.items
             .iter()
@@ -185,7 +281,7 @@ impl Draft {
         if self.cursor.is_some() {
             return Err("Place current local cursor first".into());
         }
-        if raw.count < 1 || raw.count > max_stack(&raw.id) {
+        if raw.count < 1 || raw.count > stack_limit(raw) {
             return Err("Invalid stack count".into());
         }
         let n = raw.count;
@@ -202,6 +298,11 @@ impl Draft {
             return Err("Invalid slot".into());
         }
         let target = self.items[slot].clone();
+        for stack in target.iter().chain(&self.cursor) {
+            if !(1..=stack_limit(stack)).contains(&stack.count) {
+                return Err("Invalid stack count; original preserved".into());
+            }
+        }
         let Some(held) = self.cursor.clone() else {
             if let Some(t) = target {
                 let n = t.count;
@@ -219,7 +320,7 @@ impl Draft {
         };
         if merge {
             let old = target.as_ref().map(|t| t.count).unwrap_or(0);
-            let put = (if right { 1 } else { n }).min(max_stack(&held.id) - old);
+            let put = (if right { 1 } else { n }).min(stack_limit(&held) - old);
             if put <= 0 {
                 return Ok(());
             }
@@ -238,6 +339,8 @@ impl Draft {
     pub fn spread(&mut self, slots: &[usize], right: bool) {
         let Some(held) = self.cursor.clone() else { return };
         let n = held.count;
+        let limit = stack_limit(&held);
+        if !(1..=limit).contains(&n) { return; }
         let mut targets: Vec<usize> = Vec::new();
         for &s in slots {
             if s >= PAGE_SLOTS || targets.contains(&s) {
@@ -245,7 +348,7 @@ impl Draft {
             }
             match &self.items[s] {
                 None => targets.push(s),
-                Some(t) if same_stack(&held, t) && t.count < max_stack(&t.id) => targets.push(s),
+                Some(t) if same_stack(&held, t) && t.count < limit => targets.push(s),
                 _ => {}
             }
         }
@@ -256,7 +359,7 @@ impl Draft {
         let mut remaining = n;
         for slot in targets {
             let old = self.items[slot].as_ref().map(|t| t.count).unwrap_or(0);
-            let put = each.min(remaining).min(max_stack(&held.id) - old);
+            let put = each.min(remaining).min(limit - old);
             if put > 0 {
                 let base = self.items[slot].clone().unwrap_or_else(|| held.clone());
                 self.items[slot] = Some(Self::with_count(&base, old + put));
@@ -354,34 +457,12 @@ pub(crate) fn vault_guard(files: &dyn ConfigFiles, vault: &mut Vault) -> Result<
     }
 }
 
-/// Replace one page's items (and optionally name), creating the page if absent.
-/// Rolls the in-memory pages back when the disk write fails.
-pub(crate) fn save_page(
-    files: &dyn ConfigFiles,
-    vault: &mut Vault,
-    number: u32,
-    items: Vec<SlottedStack>,
-    name: Option<String>,
-) -> Result<(), String> {
-    vault_guard(files, vault)?;
-    let before = vault.pages.clone();
-    match vault.pages.iter_mut().find(|p| p.number == number) {
-        Some(p) => {
-            p.items = items;
-            if let Some(n) = name {
-                p.name = n;
-            }
-        }
-        None => vault.pages.push(VaultPage {
-            number,
-            name: name.unwrap_or_else(|| format!("Page {number}")),
-            items,
-        }),
+pub(super) fn page_mut(vault: &mut Vault, number: u32) -> &mut VaultPage {
+    if let Some(i) = vault.pages.iter().position(|p| p.number == number) {
+        return &mut vault.pages[i];
     }
-    vault.save(files).map_err(|e| {
-        vault.pages = before;
-        e.to_string()
-    })
+    vault.pages.push(VaultPage { number, name: format!("Page {number}"), items: Vec::new() });
+    vault.pages.last_mut().unwrap()
 }
 
 pub(crate) fn slot_rect(origin: [f32; 2], slot: usize) -> [f32; 4] {
@@ -436,6 +517,8 @@ pub(crate) fn draw_grid(
             d.fill([r[0] + r[2] - 1.0, r[1], 1.0, r[3]], ACCENT);
         }
         if let Some(s) = shown {
+            let short: String = s.id.rsplit(':').next().unwrap_or_default().chars().take(2).collect();
+            d.text(&short, [r[0] + 3.0, r[1] + 1.0], MUTED, false);
             if s.count > 1 {
                 let t = s.count.to_string();
                 let w = d.text_width(&t);
@@ -452,12 +535,114 @@ pub(crate) fn draw_grid(
 // VaultScreen
 // ---------------------------------------------------------------------------
 
-const BUTTONS: [&str; 4] = ["Prev", "Next", "Give cursor", "Back"];
+const BUTTONS: [&str; 5] = ["Prev", "Next", "Give cursor", "Back", "Chest"];
+const ARCHIVE_BUTTONS: [&str; 6] = ["Prev", "Next", "Give", "Back", "Chest", "Copy page"];
+
+// Unavailable/stale menus contribute nothing, never synthetic empty slots.
+fn read_archive_menu<T>(
+    indices: impl IntoIterator<Item = usize>,
+    slot: impl Fn(usize) -> Option<Option<T>>,
+    carried: impl FnOnce() -> Option<Option<T>>,
+    serialize: impl Fn(&T) -> Option<String>,
+    valid: impl FnOnce() -> bool,
+) -> Option<Vec<InventorySlot>> {
+    let encode = |item: Option<T>| match item {
+        None => InventorySlot::Empty,
+        Some(item) => serialize(&item).map_or(InventorySlot::SerializationFailed, InventorySlot::Serialized),
+    };
+    let mut slots = Vec::new();
+    for index in indices { slots.push(encode(slot(index)?)); }
+    slots.push(encode(carried()?));
+    valid().then_some(slots)
+}
+
+pub(crate) fn archive_menu(host: &dyn mod_api::ClientHost) -> Option<Vec<InventorySlot>> {
+    let player = host.local_player()?;
+    let menu = player.container_menu(host)?;
+    let before = menu.state_id(host)?;
+    let screen_menu = host.screen_menu();
+    if screen_menu.is_some_and(|shown| shown != menu) { return None; }
+    let mut indices = Vec::new();
+    if screen_menu == Some(menu) {
+        let count = menu.slot_count(host)?;
+        if count > 4096 { return None; }
+        let kinds = menu.slot_kinds(host);
+        if kinds.as_ref().is_some_and(|k| k.len() != count) { return None; }
+        for index in 0..count {
+            if matches!(menu.slot_backing(host, index), Some(mod_api::MenuSlotBacking::Player(_)))
+                || kinds.as_ref().is_some_and(|k| matches!(k[index], mod_api::MenuSlotKind::Player(_))) { continue; }
+            indices.push(index);
+        }
+    }
+    read_archive_menu(indices, |index| menu.slot(host, index), || menu.carried(host),
+        |stack| host.item_to_snbt(stack), || {
+            menu.state_id(host) == Some(before) && player.container_menu(host) == Some(menu)
+                && host.local_player() == Some(player) && host.screen_menu() == screen_menu
+        })
+}
+
+/// Compare snapshots before touching disk; failures pause until explicit resume.
+#[derive(Default)]
+pub struct ArchiveCapture {
+    previous: Vec<InventorySlot>,
+    stopped: bool,
+}
+
+impl ArchiveCapture {
+    pub fn resume(&mut self) { *self = Self::default(); }
+
+    pub fn observe(&mut self, files: &dyn ConfigFiles, slots: &Option<Vec<InventorySlot>>) -> Result<bool, String> {
+        self.observe_menu(files, slots, &[])
+    }
+
+    pub(crate) fn observe_menu(&mut self, files: &dyn ConfigFiles, slots: &Option<Vec<InventorySlot>>, menu: &[InventorySlot]) -> Result<bool, String> {
+        let Some(main) = slots else { self.previous.clear(); return Ok(false) };
+        if self.stopped { return Ok(false); }
+        if main.len() != 36 { self.stopped = true; return Err("Incomplete inventory; archive paused".into()); }
+        let slots = [main.as_slice(), menu].concat();
+        if self.previous == slots { return Ok(false); }
+        let result = self.capture(files, &slots);
+        match result {
+            Ok(_) => self.previous = slots,
+            Err(_) => self.stopped = true,
+        }
+        result
+    }
+
+    fn capture(&self, files: &dyn ConfigFiles, slots: &[InventorySlot]) -> Result<bool, String> {
+        let mut additions = Vec::new();
+        for (i, slot) in slots.iter().enumerate() {
+            if self.previous.get(i) == Some(slot) { continue; }
+            if let Some(stack) = inventory_stack(slot)? && !stack.components.is_empty() && !additions.contains(&stack) {
+                additions.push(stack);
+            }
+        }
+        if additions.is_empty() { return Ok(false); }
+        let mut vault = Vault::load(files).map_err(|e| e.to_string())?;
+        additions.retain(|s| !vault.archive.contains(s));
+        if additions.is_empty() { return Ok(false); }
+        vault.mutate(files, |v| { v.archive.extend(additions); Ok(()) }).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+pub(super) fn search_score(query: &str, stack: &StackRef, name: &str) -> Option<i32> {
+    crate::fuzzy::score_fields(query, &[&stack.id, &stack.components, name, &stack.count.to_string()], || false).ok().flatten()
+}
+
+#[derive(Default)]
+struct Archive {
+    matches: Vec<usize>,
+    destination: Option<String>,
+    capture: ArchiveCapture,
+    menu: Vec<InventorySlot>,
+}
 
 pub struct VaultScreen {
     files: &'static dyn ConfigFiles,
     vault: Vault,
     load_ok: bool,
+    archive: Option<Archive>,
     page: u32,
     draft: Draft,
     drag: Option<(bool, Vec<usize>)>,
@@ -475,12 +660,14 @@ pub struct VaultScreen {
 impl VaultScreen {
     pub fn new(files: &'static dyn ConfigFiles, snap: &Snapshot) -> Self {
         let (vault, load_ok, error) = load_vault(files);
-        let draft = Draft::from_items(&vault.page(1).items);
+        let page = vault.cursor_source.map_or(1, |s| s.0);
+        let draft = Draft::load(&vault, page);
         VaultScreen {
             files,
             vault,
             load_ok,
-            page: 1,
+            page,
+            archive: None,
             draft,
             drag: None,
             inventory: snap.inventory_slots.clone(),
@@ -494,14 +681,77 @@ impl VaultScreen {
         }
     }
 
+    pub fn is_archive(&self) -> bool { self.archive.is_some() }
+
+    pub fn archive(files: &'static dyn ConfigFiles, snap: &Snapshot) -> Self {
+        let mut screen = Self::new(files, snap);
+        screen.archive = Some(Archive::default());
+        screen.draft.cursor = None;
+        screen.draft.source = None;
+        screen.notice = "Read-only · Shift gives a copy · Esc cancels selection".into();
+        screen.filter_archive();
+        screen.observe();
+        screen
+    }
+
+    fn observe(&mut self) {
+        let Some(archive) = &mut self.archive else { return };
+        if !self.load_ok || archive.destination.is_some() || self.drag.is_some() { return; }
+        match archive.capture.observe_menu(self.files, &self.inventory, &archive.menu) {
+            Ok(true) => match Vault::load(self.files) {
+                Ok(v) => { self.vault = v; self.filter_archive(); }
+                Err(e) => { self.load_ok = false; self.error = Some(e.to_string()); }
+            },
+            Ok(false) => (),
+            Err(e) => self.error = Some(format!("Capture stopped: {e} · Resume to retry")),
+        }
+    }
+
+    fn filter_archive(&mut self) {
+        let Some(archive) = &mut self.archive else { return };
+        let mut hits = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let blank = self.query.trim().is_empty();
+        for (i, stack) in self.vault.archive.iter().enumerate().rev() {
+            if !seen.insert((&stack.id, stack.count, &stack.components)) { continue; }
+            if blank { hits.push((0, i)); }
+            else if let Some(score) = search_score(&self.query, stack, "") { hits.push((score, i)); }
+        }
+        hits.sort_by_key(|&(score, _)| score);
+        archive.matches = hits.into_iter().map(|(_, i)| i).collect();
+        self.goto_page(1);
+    }
+
+    fn copy_archive(&mut self, value: &str) -> Result<(), String> {
+        if !self.load_ok || self.archive.is_none() { return Err("Archive unavailable".into()); }
+        let number = value.trim().parse::<u32>().ok().filter(|n| (1..=i32::MAX as u32).contains(n))
+            .ok_or("Page must be 1..2147483647")?;
+        let items = self.draft.to_slotted();
+        if items.is_empty() { return Err("No visible entries".into()); }
+        if !self.vault.page(number).items.is_empty() { return Err("Destination page must be empty".into()); }
+        self.vault.mutate(self.files, |v| { page_mut(v, number).items = items; Ok(()) }).map_err(|e| e.to_string())?;
+        self.notice = format!("Copied visible entries to chest page {number}");
+        Ok(())
+    }
+
     /// Coordinator may refresh copy sources each tick (Kotlin inventorySnapshot).
     pub fn update_inventory(&mut self, _inv: &[(String, u32)]) {
         self.inventory = None;
     }
 
+    pub fn refresh_world(&mut self, host: &dyn mod_api::ClientHost, snap: &Snapshot) {
+        if let Some(archive) = &mut self.archive {
+            archive.menu = if snap.in_world { archive_menu(host).unwrap_or_default() } else { Vec::new() };
+        }
+        self.in_world = snap.in_world;
+        self.gamemode = snap.gamemode;
+        self.update_inventory_slots(&snap.inventory_slots);
+    }
+
     /// Coordinator must refresh this from the same current Snapshot every tick.
     pub fn update_inventory_slots(&mut self, slots: &Option<Vec<InventorySlot>>) {
-        self.inventory = slots.clone();
+        self.inventory.clone_from(slots);
+        self.observe();
     }
 
     fn panel(size: [f32; 2]) -> [f32; 4] {
@@ -524,17 +774,17 @@ impl VaultScreen {
         inventory_items(&self.inventory)
     }
 
-    /// Search filter over the local grid (fuzzy on item id — hover names need a
+    /// Archive entries have already been ranked and paged.
     fn dimmed(&self) -> Vec<bool> {
         self.draft
             .items
             .iter()
             .map(|it| {
-                if self.query.is_empty() {
+                if self.archive.is_some() || self.query.trim().is_empty() {
                     false
                 } else {
                     match it {
-                        Some(s) => crate::fuzzy::score(&self.query, &s.id).is_none(),
+                        Some(s) => search_score(&self.query, s, "").is_none(),
                         None => true,
                     }
                 }
@@ -549,23 +799,8 @@ impl VaultScreen {
         if !self.load_ok {
             return Err("Vault failed to load; edits refused".into());
         }
-        let before = self.draft.clone();
-        let rev = self.vault.revision;
-        if let Err(e) = f(&mut self.draft) {
-            self.draft = before;
-            return Err(e);
-        }
-        let items = self.draft.to_slotted();
-        if let Err(e) = save_page(self.files, &mut self.vault, self.page, items, None) {
-            self.draft = before;
-            if self.vault.revision != rev {
-                let cursor = self.draft.cursor.take();
-                self.draft = Draft::from_items(&self.vault.page(self.page).items);
-                self.draft.cursor = cursor;
-            }
-            return Err(e);
-        }
-        Ok(())
+        if self.archive.is_some() { return Err("Archive originals are read-only".into()); }
+        self.draft.transact(self.files, &mut self.vault, self.page, f)
     }
 
     fn give_stack(&mut self, raw: &StackRef, notice: &str) -> ScreenAction {
@@ -591,8 +826,21 @@ impl VaultScreen {
             return ScreenAction::None;
         }
         self.error = None;
+        if self.archive.is_some() {
+            if idx >= PAGE_SLOTS {
+                self.error = Some("Cannot target an inventory slot with /give".into());
+            } else if let Some(raw) = self.draft.items[idx].clone() {
+                if shift { return self.give_stack(&raw, "Creative copy requested; archive unchanged"); }
+                let mut copy = Draft::default();
+                match copy.copy(&raw, right) {
+                    Ok(()) => self.draft.cursor = copy.cursor,
+                    Err(e) => self.error = Some(e),
+                }
+            } else { self.draft.cursor = None; }
+            return ScreenAction::None;
+        }
         if idx < PAGE_SLOTS {
-            if self.draft.cursor.is_none() && self.dimmed()[idx] {
+            if self.dimmed()[idx] && (self.draft.items[idx].is_some() || self.draft.cursor.is_none()) {
                 return ScreenAction::None;
             }
             if shift {
@@ -609,13 +857,25 @@ impl VaultScreen {
                 Ok(None) => return ScreenAction::None,
                 Err(e) => { self.error = Some(e); return ScreenAction::None; }
             };
-            let result = if shift { self.edit(|d| d.insert_copy(&raw)) } else { self.draft.copy(&raw, right) };
+            let result = self.edit(|d| if shift { d.insert_copy(&raw) } else { d.copy(&raw, right) });
             if let Err(e) = result { self.error = Some(e); }
             ScreenAction::None
         }
     }
 
     fn goto_page(&mut self, n: u32) {
+        self.cancel_drag();
+        if let Some(archive) = &self.archive {
+            let last = archive.matches.len().div_ceil(PAGE_SLOTS).max(1) as u32;
+            self.page = n.clamp(1, last);
+            self.sel = 0;
+            self.draft.items.fill(None);
+            let start = (self.page as usize - 1) * PAGE_SLOTS;
+            for (slot, &i) in self.draft.items.iter_mut().zip(archive.matches.iter().skip(start)) {
+                *slot = Some(self.vault.archive[i].clone());
+            }
+            return;
+        }
         if self.draft.cursor.is_some() {
             if let Err(e) = self.edit(|d| {
                 d.cancel(None);
@@ -630,9 +890,7 @@ impl VaultScreen {
             return;
         }
         self.page = n;
-        let cursor = self.draft.cursor.take();
-        self.draft = Draft::from_items(&self.vault.page(n).items);
-        self.draft.cursor = cursor;
+        self.draft = Draft::load(&self.vault, n);
         self.sel = 0;
     }
 
@@ -657,6 +915,11 @@ impl VaultScreen {
                     ScreenAction::None
                 }
             },
+            4 => ScreenAction::Open("chest"),
+            5 => {
+                if let Some(archive) = &mut self.archive { archive.destination = Some(String::new()); }
+                ScreenAction::None
+            }
             _ => self.close(),
         }
     }
@@ -664,6 +927,8 @@ impl VaultScreen {
     /// Back/Close: return the cursor into the page first (never discard). A
     /// failed commit keeps the screen open so the cursor is not lost.
     fn close(&mut self) -> ScreenAction {
+        self.cancel_drag();
+        if self.archive.is_some() { return ScreenAction::Back; }
         if self.draft.cursor.is_some() {
             if let Err(e) = self.edit(|d| {
                 d.cancel(None);
@@ -702,16 +967,31 @@ impl VaultScreen {
     // --- contract ------------------------------------------------------------
 
     pub fn key(&mut self, key: &str, modifiers: u32) -> ScreenAction {
-        self.cancel_drag();
+        if self.drag.take().is_some() && key == "key.keyboard.escape" { return ScreenAction::None; }
+        if let Some(value) = self.archive.as_mut().and_then(|a| a.destination.as_mut()) {
+            match key {
+                "key.keyboard.escape" => { self.archive.as_mut().unwrap().destination = None; self.error = None; }
+                "key.keyboard.backspace" => { value.pop(); }
+                "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
+                    let number = value.clone();
+                    self.error = self.copy_archive(&number).err();
+                    if self.error.is_none() { self.archive.as_mut().unwrap().destination = None; }
+                }
+                _ => ()
+            }
+            return ScreenAction::None;
+        }
         let ctrl = modifiers & 2 != 0;
         let shift = modifiers & 1 != 0;
         if key == "key.keyboard.escape" {
+            if self.archive.is_some() && self.draft.cursor.take().is_some() { return ScreenAction::None; }
             if self.search_focus {
                 self.search_focus = false;
                 return ScreenAction::None;
             }
             if !self.query.is_empty() {
                 self.query.clear();
+                self.filter_archive();
                 return ScreenAction::None;
             }
             return self.close();
@@ -724,6 +1004,7 @@ impl VaultScreen {
             match key {
                 "key.keyboard.backspace" => {
                     self.query.pop();
+                    self.filter_archive();
                 }
                 "key.keyboard.enter" | "key.keyboard.keypad.enter" => self.search_focus = false,
                 _ => {}
@@ -731,6 +1012,9 @@ impl VaultScreen {
             return ScreenAction::None;
         }
         match key {
+            "key.keyboard.page.up" => self.activate_button(0),
+            "key.keyboard.page.down" => self.activate_button(1),
+            "key.keyboard.c" if self.archive.is_some() => self.activate_button(5),
             "key.keyboard.up" | "key.keyboard.down" | "key.keyboard.left" | "key.keyboard.right" => {
                 self.move_sel(key);
                 ScreenAction::None
@@ -753,16 +1037,31 @@ impl VaultScreen {
 
     pub fn ch(&mut self, c: char) {
         self.cancel_drag();
-        if self.search_focus && !c.is_control() && self.query.encode_utf16().count() + c.len_utf16() <= 200 {
+        if let Some(value) = self.archive.as_mut().and_then(|a| a.destination.as_mut()) {
+            if c.is_ascii_digit() && value.len() < 10 { value.push(c); }
+        } else if self.search_focus && !c.is_control() && self.query.encode_utf16().count() + c.len_utf16() <= 200 {
             self.query.push(c);
+            self.filter_archive();
         }
     }
 
-    /// Capture a placement press. If false, dispatch the press through click_with_button.
+    /// A pickup is itself a durable transaction. Only its optional transfer
+    /// waits for release, so cancelling a drag cannot strand an unsaved item.
     pub fn begin_drag(&mut self, mouse: [f32; 2], size: [f32; 2], right: bool, shift: bool) -> bool {
         self.cancel_drag();
-        if shift || self.draft.cursor.is_none() { return false; }
-        let Some(slot) = grid_hit(mouse, Self::local_origin(Self::panel(size)), PAGE_SLOTS) else { return false };
+        if shift || self.archive.is_some() { return false; }
+        let panel = Self::panel(size);
+        let hit = grid_hit(mouse, Self::local_origin(panel), PAGE_SLOTS);
+        if self.draft.cursor.is_none() {
+            let Some(start) = hit.or_else(|| grid_hit(mouse, Self::inv_origin(panel), 36).map(|i| PAGE_SLOTS + i)) else { return false };
+            self.search_focus = false;
+            self.sel = start;
+            self.activate_cell(start, right, false);
+            if self.error.is_none() && self.draft.cursor.is_some() { self.drag = Some((right, Vec::new())); }
+            return true;
+        }
+        let Some(slot) = hit else { return false };
+        if self.draft.items[slot].is_some() && self.dimmed()[slot] { return false; }
         self.search_focus = false;
         self.sel = slot;
         self.drag = Some((right, vec![slot]));
@@ -772,8 +1071,9 @@ impl VaultScreen {
     /// Record local slots crossed while the captured button remains down.
     pub fn drag(&mut self, mouse: [f32; 2], size: [f32; 2]) {
         if let Some(slot) = grid_hit(mouse, Self::local_origin(Self::panel(size)), PAGE_SLOTS) {
+            if self.draft.items[slot].is_some() && self.dimmed()[slot] { return; }
             if let Some((_, slots)) = &mut self.drag {
-                if !slots.contains(&slot) { slots.push(slot); }
+                if !slots.is_empty() && !slots.contains(&slot) { slots.push(slot); }
             }
         }
     }
@@ -782,10 +1082,11 @@ impl VaultScreen {
     pub fn end_drag(&mut self, mouse: [f32; 2], size: [f32; 2], right: bool) -> bool {
         if self.drag.as_ref().map(|d| d.0) != Some(right) { return false; }
         let (_, slots) = self.drag.take().unwrap();
+        let Some(slot) = grid_hit(mouse, Self::local_origin(Self::panel(size)), PAGE_SLOTS) else { return true };
         self.error = None;
         if slots.len() > 1 {
             if let Err(e) = self.edit(|d| { d.spread(&slots, right); Ok(()) }) { self.error = Some(e); }
-        } else if let Some(slot) = grid_hit(mouse, Self::local_origin(Self::panel(size)), PAGE_SLOTS) {
+        } else if !slots.is_empty() || slot != self.sel {
             self.activate_cell(slot, right, false);
         }
         true
@@ -801,6 +1102,13 @@ impl VaultScreen {
     pub fn click_with_button(&mut self, mouse: [f32; 2], size: [f32; 2], right: bool, shift: bool) -> ScreenAction {
         self.cancel_drag();
         let panel = Self::panel(size);
+        if self.archive.as_ref().is_some_and(|a| a.destination.is_some()) {
+            let row = Self::buttons_rect(panel);
+            for (i, key) in ["key.keyboard.enter", "key.keyboard.escape"].iter().enumerate() {
+                if !right && in_rect(mouse, button_row(row, 2, i)) { return self.key(key, 0); }
+            }
+            return ScreenAction::None;
+        }
         if in_rect(mouse, Self::search_rect(panel)) {
             self.search_focus = true;
             return ScreenAction::None;
@@ -816,8 +1124,16 @@ impl VaultScreen {
         }
         if right { return ScreenAction::None; }
         let row = Self::buttons_rect(panel);
-        for (i, _) in BUTTONS.iter().enumerate() {
-            if in_rect(mouse, button_row(row, BUTTONS.len(), i)) {
+        if let Some(archive) = &mut self.archive && in_rect(mouse, Self::resume_rect(panel)) {
+            archive.capture.resume();
+            self.error = None;
+            self.notice = "Capture resumed".into();
+            self.observe();
+            return ScreenAction::None;
+        }
+        let buttons = self.buttons();
+        for i in 0..buttons.len() {
+            if in_rect(mouse, button_row(row, buttons.len(), i)) {
                 return self.activate_button(i);
             }
         }
@@ -826,12 +1142,27 @@ impl VaultScreen {
 
     pub fn scroll(&mut self, delta: f64) {
         self.cancel_drag();
-        // Wheel pages through the local grid rows (no scrollable list here).
+        if let Some(a) = &self.archive {
+            if a.destination.is_none() && delta != 0.0 { self.activate_button(usize::from(delta < 0.0)); }
+            return;
+        }
         if delta > 0.0 {
             self.sel = self.sel.saturating_sub(COLS);
         } else if delta < 0.0 {
             self.sel = (self.sel + COLS).min(89);
         }
+    }
+
+    fn buttons(&self) -> &'static [&'static str] {
+        match &self.archive {
+            Some(a) if a.destination.is_some() => &["Copy to empty page", "Cancel"],
+            Some(_) => &ARCHIVE_BUTTONS,
+            None => &BUTTONS,
+        }
+    }
+
+    fn resume_rect(panel: [f32; 4]) -> [f32; 4] {
+        [panel[0] + panel[2] - 86.0, panel[1] + 46.0, 78.0, 15.0]
     }
 
     pub fn tick(&mut self) {}
@@ -840,7 +1171,7 @@ impl VaultScreen {
         d.fill([0.0, 0.0, size[0], size[1]], screen_bg());
         let panel = Self::panel(size);
         draw_panel(d, panel);
-        title(d, panel, "Vault grid");
+        title(d, panel, if self.archive.is_some() { "Item archive · newest unique first" } else { "Vault grid" });
 
         let sr = Self::search_rect(panel);
         d.fill(sr, BTN);
@@ -857,21 +1188,25 @@ impl VaultScreen {
             d.fill([cx, sr[1] + 3.0, 1.0, 12.0], TEXT);
         }
 
-        let name = self.vault.page(self.page).name;
-        let label = format!("Page {} · {}", self.page, name);
-        let label = fit(d, &label, panel[2] - 16.0);
+        let label = if let Some(a) = &self.archive {
+            button(d, Self::resume_rect(panel), "Resume", mouse, false, a.destination.is_none());
+            format!("{} variants · page {} · read only", a.matches.len(), self.page)
+        } else { format!("Page {} · {}", self.page, self.vault.page(self.page).name) };
+        let label = fit(d, &label, panel[2] - if self.archive.is_some() { 96.0 } else { 16.0 });
         d.text(&label, [panel[0] + 8.0, panel[1] + 48.0], MUTED, false);
 
         let dim = self.dimmed();
         draw_grid(d, Self::local_origin(panel), &self.draft.items, Some(self.sel), mouse, &dim);
-        d.text("Inventory copies · unsupported stacks hidden", [panel[0] + 8.0, panel[1] + 186.0], MUTED, false);
+        let inventory_label = if self.is_archive() { "Inventory · view only" } else { "Inventory copies · unsupported stacks hidden" };
+        d.text(inventory_label, [panel[0] + 8.0, panel[1] + 186.0], MUTED, false);
         let inv = self.player_items();
         let inv_sel = if self.sel >= PAGE_SLOTS { Some(self.sel - PAGE_SLOTS) } else { None };
         draw_grid(d, Self::inv_origin(panel), &inv, inv_sel, mouse, &[]);
 
         let row = Self::buttons_rect(panel);
-        for (i, label) in BUTTONS.iter().enumerate() {
-            button(d, button_row(row, BUTTONS.len(), i), label, mouse, false, true);
+        let buttons = self.buttons();
+        for (i, label) in buttons.iter().enumerate() {
+            button(d, button_row(row, buttons.len(), i), label, mouse, false, true);
         }
 
         // Hovered cell info, else the notice line.
@@ -885,9 +1220,18 @@ impl VaultScreen {
             Some((_, st)) => format!("{} ×{}{}", st.id, st.count, if st.components.is_empty() { "" } else { " · components" }),
             None => self.notice.clone(),
         };
+        let status = match self.archive.as_ref().and_then(|a| a.destination.as_ref()) {
+            Some(value) => format!("Destination chest page (empty only): {value}_"),
+            None => status,
+        };
         let status = fit(d, &status, panel[2] - 16.0);
         d.text(&status, [panel[0] + 8.0, panel[1] + 312.0], TEXT, false);
-        let hint = fit(d, "Enter act · Ctrl+Enter right · Shift+Enter copy", panel[2] - 16.0);
+        let hint = match &self.draft.cursor {
+            Some(stack) => format!("Cursor: {} ×{}", stack.id, stack.count),
+            None if self.archive.is_some() => "C: copy page · Shift: give · PgUp/PgDn".into(),
+            None => "Enter act · Ctrl+Enter right · Shift+Enter copy".into(),
+        };
+        let hint = fit(d, &hint, panel[2] - 16.0);
         d.text(&hint, [panel[0] + 8.0, panel[1] + 328.0], MUTED, false);
         if let Some(e) = &self.error {
             error_line(d, size, e);
@@ -922,6 +1266,181 @@ mod tests {
 
     fn slotted(slot: u8, id: &str, count: i32) -> SlottedStack {
         SlottedStack { slot, stack: stack(id, count) }
+    }
+
+    #[test]
+    fn forced_close_cancel_and_failed_write_keep_one_cursor() {
+        use mod_api::{ConfigEntry, ConfigFileError, ConfigPath, ConfigStat};
+        use crate::storage::VAULT_FILE;
+        struct FailCurrent(MockFiles, std::cell::Cell<bool>);
+        impl ConfigFiles for FailCurrent {
+            fn read(&self, path: &ConfigPath) -> Result<Vec<u8>, ConfigFileError> { self.0.read(path) }
+            fn stat(&self, path: &ConfigPath) -> Result<Option<ConfigStat>, ConfigFileError> { self.0.stat(path) }
+            fn list(&self, path: &ConfigPath, after: Option<&str>, limit: u32) -> Result<Vec<ConfigEntry>, ConfigFileError> {
+                self.0.list(path, after, limit)
+            }
+            fn delete(&self, path: &ConfigPath) -> Result<(), ConfigFileError> { self.0.delete(path) }
+            fn write(&self, path: &ConfigPath, data: &[u8]) -> Result<(), ConfigFileError> {
+                if self.1.get() && path.as_str() == VAULT_FILE { return Err(ConfigFileError::Io("disk full".into())); }
+                self.0.write(path, data)
+            }
+        }
+        let f = Box::leak(Box::new(FailCurrent(MockFiles::new(), false.into())));
+        let mut v = Vault::default();
+        page_mut(&mut v, 7).items.push(slotted(8, "stone", 7));
+        v.save(f).unwrap();
+        let mut s = VaultScreen::new(f, &snap(None));
+        s.goto_page(7);
+        f.1.set(true);
+        s.activate_cell(8, true, false);
+        assert!(s.error.is_some());
+        assert_eq!(s.draft.items[8], Some(stack("stone", 7)));
+        assert!(s.draft.cursor.is_none());
+        f.1.set(false);
+        s.activate_cell(8, true, false);
+        drop(s);
+        let mut s = VaultScreen::new(f, &snap(None));
+        assert_eq!((s.page, s.draft.source), (7, Some(8)));
+        let before = Vault::load(f).unwrap();
+        assert_eq!(before.cursor, Some(stack("stone", 4)));
+        assert_eq!(before.cursor_source, Some((7, 8)));
+        let a = VaultScreen::local_origin(VaultScreen::panel(SIZE));
+        let b = [a[0] + CELL, a[1]];
+        for cancel in [true, false] {
+            assert!(s.begin_drag(a, SIZE, false, false));
+            s.drag(b, SIZE);
+            if cancel {
+                assert_eq!(s.key("key.keyboard.escape", 0), ScreenAction::None);
+                assert!(!s.end_drag(b, SIZE, false));
+            } else {
+                f.1.set(true);
+                assert!(s.end_drag(b, SIZE, false));
+                assert!(s.error.is_some());
+                assert!(matches!(s.close(), ScreenAction::Toast(_)));
+            }
+            assert_eq!(s.draft.cursor, before.cursor);
+            assert_eq!(s.draft.source, Some(8));
+            assert_eq!(s.draft.to_slotted(), before.page(7).items);
+            assert_eq!(Vault::load(f).unwrap(), before);
+        }
+        f.1.set(false);
+        let mut other = crate::screens::chest::ChestScreen::new(f, &snap(None));
+        assert_eq!(other.key("key.keyboard.escape", 0), ScreenAction::Back);
+        assert_ne!(s.close(), ScreenAction::Back);
+        assert!(s.draft.cursor.is_none());
+        let after = Vault::load(f).unwrap();
+        assert_eq!(after.page(7).items, v.page(7).items);
+        assert_eq!((after.cursor, after.cursor_source), (None, None));
+    }
+
+    #[test]
+    fn archive_menu_empty_unreadable_failed_and_stale() {
+        let read = |slots: Vec<Option<Option<u8>>>, cursor, stable| {
+            read_archive_menu(0..slots.len(), |i| slots[i], || cursor,
+                |n| (*n != 9).then(|| format!("item{n}")), || stable)
+        };
+        assert_eq!(read(vec![Some(None)], Some(None), true), Some(vec![InventorySlot::Empty; 2]));
+        assert_eq!(read(vec![None], Some(None), true), None);
+        assert_eq!(read(vec![], None, true), None);
+        assert_eq!(read(vec![], Some(Some(2)), true), Some(vec![InventorySlot::Serialized("item2".into())]));
+        assert_eq!(read(vec![Some(Some(1))], Some(Some(2)), false), None);
+        assert_eq!(read(vec![Some(Some(1))], Some(Some(9)), true),
+            Some(vec![InventorySlot::Serialized("item1".into()), InventorySlot::SerializationFailed]));
+    }
+
+    #[test]
+    fn archive_menu_capture_deduplicates_preserves_inventory_and_pauses_atomically() {
+        let f = files();
+        let mut vault = Vault { cursor: Some(stack("dirt", 2)), cursor_source: Some((4, 7)), ..Vault::default() };
+        vault.save(f).unwrap();
+        let initial = Vault::load(f).unwrap();
+        let main = Some(vec![InventorySlot::Empty; 36]);
+        let item = |id| InventorySlot::Serialized(format!(r#"{{id:"minecraft:{id}",components:{{"minecraft:custom_data":{{x:1}}}}}}"#));
+        let mut capture = ArchiveCapture::default();
+        assert!(!capture.observe_menu(f, &main, &[InventorySlot::Empty]).unwrap());
+        let menu = vec![item("stone"), item("stone"), item("diamond")];
+        assert!(capture.observe_menu(f, &main, &menu).unwrap());
+        let saved = Vault::load(f).unwrap();
+        assert_eq!(saved.archive.len(), 2);
+        assert_eq!(saved.pages_revision, initial.pages_revision);
+        assert_eq!((&saved.cursor, saved.cursor_source), (&initial.cursor, initial.cursor_source));
+        assert!(!capture.observe_menu(f, &main, &menu).unwrap());
+        assert!(!capture.observe_menu(f, &main, &[]).unwrap());
+        assert!(!capture.observe_menu(f, &main, &menu).unwrap());
+        assert_eq!(Vault::load(f).unwrap(), saved);
+        assert_eq!(main.as_ref().unwrap(), &vec![InventorySlot::Empty; 36]);
+        assert!(capture.observe_menu(f, &main, &[item("emerald"), InventorySlot::SerializationFailed]).is_err());
+        assert_eq!(Vault::load(f).unwrap(), saved);
+        assert!(!capture.observe_menu(f, &main, &[item("emerald")]).unwrap());
+        capture.resume();
+        assert!(capture.observe_menu(f, &main, &[item("emerald")]).unwrap());
+        assert_eq!(Vault::load(f).unwrap().archive.len(), 3);
+    }
+
+    #[test]
+    fn archive_captures_modified_variants_once_preserving_nested_data_and_cursor() {
+        let f = files();
+        let mut v = Vault { cursor: Some(stack("dirt", 2)), cursor_source: Some((4, 7)), ..Vault::default() };
+        v.save(f).unwrap();
+        let mut slots = vec![InventorySlot::Empty; 36];
+        let patch = r#"{"minecraft:custom_data":{note:'a,b}c',list:[1,2]}}"#;
+        let item = |n| InventorySlot::Serialized(format!(r#"{{components:{patch},count:{n},id:"minecraft:stone"}}"#));
+        slots[0] = item(1);
+        slots[1] = item(1);
+        slots[2] = item(5);
+        slots[3] = InventorySlot::Serialized("{id:dirt}".into());
+        let mut snap = snap(Some(GameMode::Creative));
+        snap.inventory_slots = Some(slots);
+        let mut s = VaultScreen::archive(f, &snap);
+        assert_eq!(s.vault.archive.len(), 2);
+        assert_eq!(s.vault.archive[0].components, patch);
+        assert_eq!(s.draft.items[0].as_ref().unwrap().count, 5);
+        assert_eq!(s.vault.pages_revision, 0);
+        let before = s.vault.clone();
+        s.update_inventory_slots(&snap.inventory_slots);
+        s.activate_cell(0, true, false);
+        assert_eq!(s.draft.cursor.as_ref().unwrap().count, 3);
+        assert!(!s.begin_drag(VaultScreen::local_origin(VaultScreen::panel(SIZE)), SIZE, false, false));
+        assert_eq!(s.key("key.keyboard.escape", 0), ScreenAction::None);
+        assert!(s.draft.cursor.is_none());
+        assert_eq!(Vault::load(f).unwrap(), before);
+        s.key("key.keyboard.c", 0);
+        s.ch('4');
+        s.key("key.keyboard.enter", 0);
+        let saved = Vault::load(f).unwrap();
+        assert_eq!(saved.page(4).items[0].stack, before.archive[1]);
+        assert_eq!(saved.cursor, before.cursor);
+        assert_eq!(saved.cursor_source, before.cursor_source);
+        assert!(s.copy_archive("4").is_err());
+        assert_eq!(Vault::load(f).unwrap(), saved);
+        assert_eq!(stack_give_command(&before.archive[1]).unwrap(),
+            "/give @s minecraft:stone[minecraft:custom_data={note:'a,b}c',list:[1,2]}] 5");
+    }
+
+    #[test]
+    fn archive_scroll_filter_pause_and_resume() {
+        let f = files();
+        let mut v = Vault::default();
+        for i in 0..55 { v.archive.push(StackRef { components: format!("{{tag:{i}}}"), ..stack("stone", 1) }); }
+        v.archive[0].components = "{label:precious}".into();
+        v.save(f).unwrap();
+        let mut s = VaultScreen::archive(f, &snap(None));
+        s.scroll(-1.0);
+        assert_eq!(s.draft.items[0].as_ref(), Some(&v.archive[0]));
+        s.key("key.keyboard.tab", 0);
+        for c in "precious".chars() { s.ch(c); }
+        assert_eq!(s.page, 1);
+        assert_eq!(s.draft.to_slotted().len(), 1);
+        let mut slots = vec![InventorySlot::Empty; 36];
+        slots[0] = InventorySlot::Serialized("{id:stone,components:{x:[1}}".into());
+        s.update_inventory_slots(&Some(slots.clone()));
+        assert!(s.error.is_some());
+        slots[0] = InventorySlot::Serialized("{id:stone,components:{x:1}}".into());
+        s.update_inventory_slots(&Some(slots));
+        assert_eq!(Vault::load(f).unwrap(), v);
+        let r = VaultScreen::resume_rect(VaultScreen::panel(SIZE));
+        s.click([r[0], r[1]], SIZE);
+        assert_eq!(Vault::load(f).unwrap().archive.len(), 56);
     }
 
     #[test]
@@ -1143,7 +1662,7 @@ mod tests {
     // --- screen ---------------------------------------------------------------
 
     #[test]
-    fn inventory_copy_uses_slots_and_refuses_component_loss() {
+    fn inventory_copy_uses_slots_and_preserves_components() {
         let f = files();
         let mut s = VaultScreen::new(f, &snap(Some(GameMode::Creative)));
         let mut slots = vec![InventorySlot::Empty; 36];
@@ -1152,10 +1671,13 @@ mod tests {
         s.update_inventory_slots(&Some(slots));
         assert_eq!(s.activate_cell(PAGE_SLOTS, true, false), ScreenAction::None);
         assert_eq!(s.draft.cursor.as_ref().unwrap().count, 3);
-        s.draft.cursor = None;
+        assert_eq!(Vault::load(f).unwrap().cursor, s.draft.cursor);
+        s.activate_cell(0, false, false);
         assert_eq!(s.activate_cell(PAGE_SLOTS + 27, false, false), ScreenAction::None);
-        assert!(s.error.as_deref().unwrap().contains("losslessly"));
-        assert!(s.draft.cursor.is_none());
+        let saved = Vault::load(f).unwrap();
+        assert_eq!(saved.cursor, s.draft.cursor);
+        assert_eq!(saved.cursor.unwrap().components, r#"{"minecraft:custom_name":"x"}"#);
+        assert_eq!(saved.cursor_source, None);
     }
 
     #[test]

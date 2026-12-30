@@ -12,6 +12,7 @@ use mod_api::{
     ClientSetupEvent, ClientStoppingEvent, ClientTickPostEvent, Flow, GuiLayer, GuiLayerDrawEvent,
     GuiLayerPlacement, Hooks, KeyRegistration, MusicEvent, RegisterGuiLayersEvent,
     RegistrationContext, Registrar, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenKeyPressedPostEvent, ScreenClosingEvent,
     ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
     Identifier, RegisterTextureAtlasesEvent, TextureAtlasRegistration,
 };
@@ -27,6 +28,7 @@ mod custom_commands;
 mod fuzzy;
 mod games;
 mod heads;
+mod inventory_index;
 mod music;
 mod palette;
 mod palette_model;
@@ -37,6 +39,7 @@ mod settings;
 mod storage;
 mod themes;
 mod toast;
+mod utilities;
 mod world;
 
 use app::{State, MOD_ID};
@@ -57,7 +60,7 @@ struct Mod;
 
 impl Mod {
     fn own_screen(host: &dyn ClientHost) -> bool {
-        host.mod_screen() == Some(MOD_ID)
+        STATE.with(|s| app::owns_input(host, &s.borrow()))
     }
 }
 
@@ -96,18 +99,66 @@ impl Hooks for Mod {
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
+        STATE.with(|s| app::tick(host, &mut s.borrow_mut()));
+        // Screen transitions may synchronously dispatch lifecycle hooks; release STATE first.
+        let requests = STATE.with(|s| app::take_screen_requests(&mut s.borrow_mut()));
+        for request in requests {
+            let result = app::perform_screen_request(host, request);
+            STATE.with(|s| app::screen_request_result(host, &mut s.borrow_mut(), result));
+        }
+        if STATE.with(|s| app::take_close(&mut s.borrow_mut())) {
+            host.mod_screen_close(MOD_ID);
+        }
+        if !Self::own_screen(host) && host.consume_click(MOD_ID, "palette") && host.mod_screen_open(MOD_ID) {
+            STATE.with(|s| app::open_palette(host, &mut s.borrow_mut(), false, None));
+        }
+    }
+
+    fn right_click_block(&self, host: mod_api::HostSide, event: &mut mod_api::RightClickBlockEvent<'_>) -> Flow {
+        if let mod_api::HostSide::Client(host) = host {
+            STATE.with(|s| app::note_block_interaction(host, &mut s.borrow_mut(), event.click.pos));
+        }
+        Flow::Continue
+    }
+
+    fn entity_interact(&self, host: mod_api::HostSide, _event: &mut mod_api::EntityInteractEvent<'_>) -> Option<mod_api::InteractionResult> {
+        if matches!(host, mod_api::HostSide::Client(_)) {
+            STATE.with(|s| app::cancel_inventory_interaction(&mut s.borrow_mut()));
+        }
+        None
+    }
+
+    fn tags_updated(&self, host: mod_api::HostSide, _event: &mut mod_api::TagsUpdatedEvent) {
+        if matches!(host, mod_api::HostSide::Client(_)) {
+            STATE.with(|s| app::request_item_metadata_refresh(&mut s.borrow_mut()));
+        }
+    }
+
+    fn client_resources_reloaded(&self, _host: &mut dyn ClientHost, _event: &mut mod_api::ClientResourcesReloadedEvent) {
+        STATE.with(|s| app::request_item_metadata_refresh(&mut s.borrow_mut()));
+    }
+
+    fn input_key(&self, host: &mut dyn ClientHost, event: &mut mod_api::InputKeyEvent<'_>) {
+        // Screens already dispatch in their cancellable pre-hooks. Gameplay taps can
+        // begin and end between ticks, so polling alone loses ordered chords.
+        if host.current_screen().is_some() || host.local_player().is_none() || event.action == mod_api::KeyAction::Repeat {
+            return;
+        }
         STATE.with(|s| {
-            let mut st = s.borrow_mut();
-            app::tick(host, &mut st);
-            if host.consume_click(MOD_ID, "palette") && host.mod_screen_open(MOD_ID) {
-                st.view = app::View::Palette;
-                st.palette.reset();
-                if let Err(error) = st.palette.load_preferences(host.config_files()) {
-                    st.toasts.push("Spotlight", &format!("Preferences unavailable: {error}"), host.millis());
-                }
-                st.palette.load_items(host);
-            }
+            app::hotkey_input(host, &mut s.borrow_mut(), event.key, event.modifiers, event.action == mod_api::KeyAction::Press, false);
         });
+    }
+
+    fn screen_key_pressed_post(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPostEvent<'_>) -> Flow {
+        if event.repeat || Self::own_screen(host) || !host.key_mapping_matches(MOD_ID, "palette", event.key, event.modifiers) {
+            return Flow::Continue;
+        }
+        STATE.with(|s| app::open_palette(host, &mut s.borrow_mut(), true, Some(event.key)));
+        Flow::Cancel
+    }
+
+    fn screen_closing(&self, _host: &dyn ClientHost, _event: &mut ScreenClosingEvent<'_>) {
+        STATE.with(|s| app::screen_closed(&mut s.borrow_mut()));
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
@@ -121,11 +172,21 @@ impl Hooks for Mod {
     }
 
     fn screen_key_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
-        if !Self::own_screen(host) {
+        let owned = Self::own_screen(host);
+        if STATE.with(|s| app::hotkey_input(host, &mut s.borrow_mut(), event.key, event.modifiers, true, event.repeat)) {
+            return Flow::Cancel;
+        }
+        if !owned {
             return Flow::Continue;
         }
         STATE.with(|s| {
             let mut st = s.borrow_mut();
+            if st.opening_key.as_deref() == Some(event.key) && event.repeat {
+                st.suppress_open_char = true;
+                return;
+            }
+            st.opening_key = None;
+            st.suppress_open_char = false;
             app::on_key(host, &mut st, event);
         });
         // Cancel every key while Spotlight owns input: stops Escape-close, focus
@@ -134,9 +195,14 @@ impl Hooks for Mod {
     }
 
     fn screen_key_released_pre(&self, host: &dyn ClientHost, event: &mut ScreenKeyReleasedPreEvent<'_>) -> Flow {
-        if !Self::own_screen(host) { return Flow::Continue; }
-        STATE.with(|s| app::on_key_release(&mut s.borrow_mut(), event.key));
-        Flow::Cancel
+        let owned = Self::own_screen(host);
+        let cancel = STATE.with(|s| {
+            let mut st = s.borrow_mut();
+            let cancel = app::hotkey_input(host, &mut st, event.key, event.modifiers, false, false);
+            if owned { app::on_key_release_with_modifiers(&mut st, event.key, event.modifiers); }
+            cancel
+        });
+        if owned || cancel { Flow::Cancel } else { Flow::Continue }
     }
 
     fn screen_char_typed_pre(&self, host: &dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow {
@@ -169,7 +235,11 @@ impl Hooks for Mod {
 
     fn screen_mouse_button_released_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonReleasedPreEvent<'_>) -> Flow {
         if !Self::own_screen(host) { return Flow::Continue; }
-        STATE.with(|s| app::on_release(&mut s.borrow_mut(), event));
+        STATE.with(|s| {
+            let mut st = s.borrow_mut();
+            app::on_release(&mut st, event);
+            app::drain_release_input(host, &mut st);
+        });
         Flow::Cancel
     }
 
@@ -188,6 +258,7 @@ impl Hooks for Mod {
         if event.layer == TOAST_LAYER {
             STATE.with(|s| {
                 let mut st = s.borrow_mut();
+                st.toasts.set_animation_settings(settings::animations(host), settings::percent_value(host, settings::ANIMATION_SPEED) as u32);
                 st.toasts.draw(event.draw, host.millis());
             });
         }

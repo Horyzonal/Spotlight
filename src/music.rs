@@ -5,15 +5,13 @@
 //! core/MusicMetadata.kt (static table), platform/MusicTracks.kt (resolve),
 //! platform/SoundControls.kt (play/pause/stop), ui/MusicPlayerScreen.kt (skip).
 //!
-//! Deviations (documented per plan):
-//! - No resource-pack read API → catalog is the static metadata table, not a
-//!   sounds.json graph walk. `is_music_sound` kept for parity/tests.
-//! - No engine channel access → pause/stop go through `sound_source_pause` /
-//!   `sound_source_stop(Music)`; vanilla ambient music is left to the host.
-//!   `endless` flag; `endless` is persisted for UI parity (Kotlin playTrack
-//!   loops too). Endless-gated vanilla resume is not modelled.
+//! `runtime_catalog` reads selected sound definitions, never recording bytes.
+//! No active-channel enumeration or exact-file playback API: owned state is
+//! hook intent, not a snapshot of ambient MUSIC/RECORDS playback. Controls use
+//! the whole Music source. Endless-gated vanilla resume is not modelled.
 
-use mod_api::{ClientHost, ConfigFiles, Music, MusicEvent, SoundPlay, SoundSource};
+use mod_api::{ClientHost, ConfigFiles, Identifier, Music, MusicEvent, PackType, SoundPlay, SoundSource};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::storage::{MusicPrefs, StoreError};
 
@@ -111,9 +109,7 @@ const DISCS: &[(&str, &str, &str)] = &[
 
 /// core/MusicMetadata.kt:37-41.
 pub fn track(id: &str, event_ids: Vec<String>) -> MusicTrack {
-    if let Some((_, title, artist)) = DISCS.iter().find(|(file, _, _)| id == format!("minecraft:records/{file}")) {
-        return MusicTrack { id: id.to_string(), title: (*title).to_string(), artist: Some((*artist).to_string()), event_ids };
-    }
+
     for (artist, folder, entry) in known() {
         let mut parts = entry.splitn(2, '=');
         let file = parts.next().unwrap_or("");
@@ -149,12 +145,105 @@ pub fn catalog() -> Vec<MusicTrack> {
     out
 }
 
+/// Translation metadata takes precedence; malformed/missing translations retain
+/// known music metadata. Discs without translations have unknown artists.
+pub fn translated_track(id: &str, events: Vec<String>, translate: impl Fn(&str) -> Option<String>) -> MusicTrack {
+    let mut result = track(id, events);
+    let key = id.strip_prefix("minecraft:").and_then(|path| {
+        if path.starts_with("music/") { Some(path.replace('/', ".")) }
+        else { path.strip_prefix("records/").map(|disc| format!("jukebox_song.minecraft.{disc}")) }
+    });
+    if let Some((artist, title)) = key.and_then(|key| translate(&key))
+        .as_deref().and_then(|s| s.split_once(" - "))
+        .filter(|(artist, title)| !artist.trim().is_empty() && !title.trim().is_empty()) {
+        result.title = title.to_owned();
+        result.artist = Some(artist.to_owned());
+    }
+    result
+}
+
+#[derive(Clone)]
+struct SoundEntry { id: String, event: bool }
+type Definitions = BTreeMap<String, Vec<SoundEntry>>;
+
+fn registry_id(id: &str) -> Option<String> {
+    let id = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
+    Identifier::parse_namespaced(&id).map(|id| id.to_string())
+}
+
+fn merge_definitions(definitions: &mut Definitions, namespace: &str, bytes: &[u8]) {
+    if bytes.len() > 8 * 1024 * 1024 { return; }
+    let Ok(serde_json::Value::Object(parsed)) = serde_json::from_slice(bytes) else { return; };
+    for (name, registration) in parsed {
+        let Some(id) = registry_id(&format!("{namespace}:{name}")) else { continue; };
+        let Some(sounds) = registration.get("sounds").and_then(|s| s.as_array()) else { continue; };
+        let target = definitions.entry(id).or_default();
+        if registration.get("replace").and_then(|s| s.as_bool()) == Some(true) { target.clear(); }
+        for sound in sounds {
+            let name = sound.as_str().or_else(|| sound.get("name").and_then(|s| s.as_str()));
+            let kind = sound.get("type").and_then(|s| s.as_str()).unwrap_or("file");
+            if !matches!(kind, "file" | "event") { continue; }
+            if let Some(id) = name.and_then(registry_id) { target.push(SoundEntry { id, event: kind == "event" }); }
+        }
+    }
+}
+
+fn resolve_tracks(definitions: &Definitions, loaded: &BTreeSet<String>, files: &BTreeSet<String>) -> Vec<MusicTrack> {
+    let mut recordings: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for root in definitions.keys().filter(|id| loaded.contains(*id)) {
+        let mut remaining = 100_000usize;
+        let mut stack = vec![(root.clone(), is_music_sound(root), vec![])];
+        while let Some((event, music, mut visiting)) = stack.pop() {
+            if remaining == 0 { break; }
+            remaining -= 1;
+            if visiting.len() > 64 || !loaded.contains(&event) || visiting.contains(&event) { continue; }
+            visiting.push(event.clone());
+            for sound in definitions.get(&event).into_iter().flatten() {
+                if remaining == 0 { break; }
+                remaining -= 1;
+                let music = music || is_music_sound(&sound.id);
+                if sound.event {
+                    stack.push((sound.id.clone(), music, visiting.clone()));
+                } else if music && files.contains(&sound.id) {
+                    recordings.entry(sound.id.clone()).or_default().insert(root.clone());
+                }
+            }
+        }
+    }
+    let mut tracks: Vec<_> = recordings.into_iter().map(|(id, events)| track(&id, events.into_iter().collect())).collect();
+    tracks.sort_by_cached_key(|t| t.label().to_lowercase());
+    tracks
+}
+
+/// Selected resource-pack graph, constrained to registered events and existing
+/// file names. No recording is opened or downloaded. Event playback may select
+/// another file from the same event; the SDK cannot force a specific recording.
+pub fn runtime_catalog(host: &dyn ClientHost) -> Vec<MusicTrack> {
+    let pack = PackType::ClientResources;
+    let mut definitions = Definitions::new();
+    for id in host.list_resources(pack, "", "sounds.json") {
+        if id.path() != "sounds.json" { continue; }
+        for bytes in host.resource_stack(pack, &id) { merge_definitions(&mut definitions, id.namespace(), &bytes); }
+    }
+    let loaded = host.sound_events().into_iter().map(|id| id.to_string()).collect();
+    let files = host.list_resources(pack, "sounds", ".ogg").into_iter().filter_map(|id| {
+        let path = id.path().strip_prefix("sounds/")?.strip_suffix(".ogg")?;
+        Some(format!("{}:{path}", id.namespace()))
+    }).collect();
+    let mut tracks: Vec<_> = resolve_tracks(&definitions, &loaded, &files).into_iter()
+        .map(|t| translated_track(&t.id, t.event_ids, |key| host.translate(key))).collect();
+    tracks.sort_by_cached_key(|t| t.label().to_lowercase());
+    tracks
+}
+
 /// platform/SoundControls.kt:169-173.
 pub fn is_music_sound(id: &str) -> bool {
-    let path = id.split(':').nth(1).unwrap_or(id);
+    let path = id.split_once(':').map_or(id, |(_, path)| path);
     path == "music"
         || path.starts_with("music.")
         || path.starts_with("music/")
+        || path.starts_with("music_disc.")
+        || path.starts_with("records/")
         || path.contains(".music.")
         || path.ends_with(".music")
         || path.contains("/music/")
@@ -205,6 +294,17 @@ impl Default for MusicPlayer {
 impl MusicPlayer {
     pub fn new() -> Self {
         MusicPlayer { tracks: catalog(), selected: None, playing: None, paused: false, endless: false }
+    }
+
+    /// Call on screen open/resource reload/language change, on the client hook.
+    /// Preserve selection/owned intent by recording ID, never by stale index.
+    pub fn refresh_catalog(&mut self, host: &dyn ClientHost) {
+        let selected = self.selected_id().map(str::to_owned);
+        let playing = self.now_playing().map(|t| t.id.clone());
+        self.tracks = runtime_catalog(host);
+        self.selected = selected.and_then(|id| self.tracks.iter().position(|t| t.id == id));
+        self.playing = playing.and_then(|id| self.tracks.iter().position(|t| t.id == id));
+        if self.playing.is_none() { self.paused = false; }
     }
 
     pub fn tracks(&self) -> &[MusicTrack] {
@@ -266,17 +366,19 @@ impl MusicPlayer {
         if self.playing.is_none() {
             return false;
         }
+        if !host.sound_source_pause(SoundSource::Music, !self.paused) { return false; }
         self.paused = !self.paused;
-        host.sound_source_pause(SoundSource::Music, self.paused)
+        true
     }
 
     pub fn stop(&mut self, host: &dyn ClientHost) -> bool {
         if self.playing.is_none() {
             return false;
         }
+        if !host.sound_source_stop(SoundSource::Music) { return false; }
         self.playing = None;
         self.paused = false;
-        host.sound_source_stop(SoundSource::Music)
+        true
     }
 
     /// `Hooks::music`: select the owned track (delay 0, replace) so the game
@@ -300,13 +402,58 @@ mod tests {
         for (file, title, artist) in DISCS {
             let id = format!("minecraft:records/{file}");
             let event = event_id(&id);
-            let t = track(&id, vec![event.clone()]);
+            let t = translated_track(&id, vec![event.clone()], |_| Some(format!("{artist} - {title}")));
             assert_eq!((&*t.title, t.artist.as_deref()), (*title, Some(*artist)));
             assert!(catalog().contains(&t));
             assert_eq!(sounds[event.trim_start_matches("spotlight:")]["sounds"][0]["name"], id);
         }
         assert_eq!(track("minecraft:records/unknown", vec![]).artist, None);
     }
+    #[test]
+    fn runtime_registry_graph_and_missing_metadata() {
+        let mut definitions = Definitions::new();
+        merge_definitions(&mut definitions, "pack", br#"{
+            "music.root":{"sounds":[{"name":"pack:cycle","type":"event"},"pack:music/new_piece","pack:music/missing"]},
+            "cycle":{"sounds":[{"name":"pack:music.root","type":"event"},"pack:records/custom"]},
+            "unregistered":{"sounds":["pack:music/hidden"]},
+            "invalid id":{"sounds":["pack:music/invalid"]}
+        }"#);
+        let loaded = ["pack:music.root", "pack:cycle"].map(str::to_owned).into_iter().collect();
+        let files = ["pack:music/new_piece", "pack:records/custom", "pack:music/hidden"].map(str::to_owned).into_iter().collect();
+        let tracks = resolve_tracks(&definitions, &loaded, &files);
+        assert_eq!(tracks.len(), 2);
+        let new = tracks.iter().find(|t| t.id == "pack:music/new_piece").unwrap();
+        assert_eq!(new.title, "New Piece");
+        assert_eq!(new.artist, None);
+        assert_eq!(new.event_ids, ["pack:cycle", "pack:music.root"]);
+        assert!(!definitions.contains_key("pack:invalid id"));
+        merge_definitions(&mut definitions, "pack", br#"{"music.root":{"replace":true,"sounds":[]}}"#);
+        assert_eq!(resolve_tracks(&definitions, &loaded, &files).len(), 1);
+        assert_eq!(registry_id("music.menu").as_deref(), Some("minecraft:music.menu"));
+        assert_eq!(registry_id("bad:ID"), None);
+    }
+
+    #[test]
+    fn disc_translation_precedence_and_absence() {
+        let disc = "minecraft:records/new_disc";
+        let t = translated_track(disc, vec![], |key| {
+            assert_eq!(key, "jukebox_song.minecraft.new_disc");
+            Some("Composer - New - Disc".into())
+        });
+        assert_eq!(t.title, "New - Disc");
+        assert_eq!(t.artist.as_deref(), Some("Composer"));
+        for value in [None, Some("Missing separator"), Some(" - Title"), Some("Artist - ")] {
+            let t = translated_track(disc, vec![], |_| value.map(str::to_owned));
+            assert_eq!(t.title, "New Disc");
+            assert_eq!(t.artist, None);
+        }
+        assert_eq!(track("minecraft:records/cat", vec![]).artist, None);
+        let t = translated_track("other:records/cat", vec![], |_| panic!("non-vanilla translation"));
+        assert_eq!(t.artist, None);
+        let t = translated_track("minecraft:music/game/sweden", vec![], |_| Some("Local artist - Local title".into()));
+        assert_eq!(t.title, "Local title");
+    }
+
     #[test]
     fn humanize_splits_and_titlecases() {
         assert_eq!(humanize("dry_hands"), "Dry Hands");
@@ -342,6 +489,8 @@ mod tests {
     fn is_music_sound_rules() {
         assert!(is_music_sound("minecraft:music/game/sweden"));
         assert!(is_music_sound("minecraft:music.menu"));
+        assert!(is_music_sound("minecraft:music_disc.cat"));
+        assert!(is_music_sound("pack:records/custom"));
         assert!(is_music_sound("spotlight:music.game.clark"));
         assert!(!is_music_sound("minecraft:entity.pig.ambient"));
     }

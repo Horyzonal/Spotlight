@@ -14,8 +14,8 @@ use super::{button, draw_panel, in_rect, panel_rect, screen_bg, ScreenAction, MU
 
 /// GUI-atlas name of `spotlight:gui/pfp` inside atlas `spotlight:pfp`.
 pub const PFP_SPRITE: &str = "spotlight:gui/atlases/pfp/spotlight/gui/pfp";
-/// Horizon release (horizon-mod.toml), not the native crate version.
-const VERSION: &str = "1.2.0";
+/// Coordinator keeps Cargo and Horizon release versions aligned.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const WEBSITE: &str = "https://hory.zone/";
 const SOURCE: &str = "https://codeberg.org/horyzon/Spotlight/";
@@ -127,7 +127,8 @@ mod tests {
     #[test]
     fn matches_horizon_metadata() {
         let manifest = include_str!("../../horizon-mod.toml");
-        assert!(manifest.contains(&format!("version = \"{VERSION}\"")));
+        assert_eq!(VERSION, env!("CARGO_PKG_VERSION"));
+        assert_eq!(crate::heads::UA, format!("Spotlight/{VERSION} (Minecraft head browser)"));
         assert!(manifest.contains(&format!("homepage = \"{HOMEPAGE}\"")));
     }
 
@@ -190,7 +191,7 @@ mod tests {
         let texts: Vec<&str> = d.texts.iter().map(|(t, _, _)| t.as_str()).collect();
         assert!(texts.contains(&"Spotlight"));
         assert!(texts.contains(&"Made by Horyzon"));
-        assert!(texts.contains(&"Version 1.2.0"));
+        assert!(texts.contains(&format!("Version {}", env!("CARGO_PKG_VERSION")).as_str()));
         assert!(texts.contains(&"Personal website"));
         assert!(texts.contains(&"Source repository"));
         assert!(texts.contains(&"Mod homepage"));

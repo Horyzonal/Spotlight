@@ -2,20 +2,19 @@
 //! BannerLayersWidget.kt + platform/CreativeBanner.kt (give path).
 //! Draft/history persist via storage::Banners (commit before publish, rollback
 //! on failure). Give is server-authoritative `/give` with SNBT components
-//! (ScreenAction::Send), gated on Creative like vault.rs.
-//!
-//! pattern list (1.21). Modded patterns are refused at the give boundary;
-//! upgrade when a registry API lands.
-//! stack components can be passed through the screen boundary.
-//! preview is an abstract base rect + per-layer color bands (bottom first).
-//! (storage validates shape only); same-millis identical drafts collide.
+//! (ScreenAction::Send), gated on Creative and permission level 2.
+//! Import reads effective components through the host codec, including data-pack
+//! pattern IDs. The picker and abstract preview only know vanilla patterns.
+//! History IDs can collide for identical drafts created in the same millisecond.
 
-use mod_api::{ConfigFiles, DrawContext, GameMode};
+use mod_api::{ClientHost, ComponentId, ConfigFiles, DrawContext, GameMode, Identifier, ItemResource, Tag};
+
+use crate::permissions::permission_granted;
 
 use crate::storage::{sha256_hex, BannerDraft, BannerHistoryEntry, BannerLayer, Banners, StackRef, DYE_COLORS};
-use crate::world::Snapshot;
+use crate::world::{InventorySlot, Snapshot};
 
-use super::vault::{creative_gate, stack_give_command};
+use super::vault::{creative_gate, inventory_stack, stack_give_command};
 use super::{
     button, button_row, draw_panel, error_line, fit, in_rect, panel_rect, screen_bg, title,
     ScreenAction, ACCENT, BORDER, BTN, BTN_HOT, MUTED, TEXT,
@@ -51,9 +50,7 @@ pub(crate) fn dye_argb(name: &str) -> u32 {
 /// Security boundary: stored pattern text is untrusted (disk). Whitelist the
 /// id charset so quotes/newlines cannot smuggle extra SNBT or command lines.
 pub(crate) fn valid_pattern(p: &str) -> bool {
-    !p.is_empty()
-        && p.len() <= 256
-        && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-:/".contains(&b))
+    !p.starts_with(':') && p.len() <= 256 && Identifier::parse(p).is_ok_and(|id| !id.path().is_empty())
 }
 
 /// SNBT for the BANNER_PATTERNS / BASE_COLOR data components. DyeColor codes
@@ -120,13 +117,51 @@ pub(crate) fn move_layer(layers: &mut Vec<BannerLayer>, index: usize, target: us
 
 /// Base dye from a banner item id (`minecraft:light_blue_banner` → LIGHT_BLUE).
 pub(crate) fn banner_base(id: &str) -> Option<&'static str> {
-    let stem = id.rsplit(':').next().unwrap_or(id).strip_suffix("_banner")?;
-    let upper = stem.to_uppercase();
+    let stem = id.strip_prefix("minecraft:").unwrap_or(id).strip_suffix("_banner")?;
+    let upper = stem.to_ascii_uppercase();
     DYE_COLORS.iter().find(|c| **c == upper).copied()
 }
 
 pub(crate) fn is_shield(id: &str) -> bool {
-    id.rsplit(':').next() == Some("shield")
+    matches!(id, "minecraft:shield" | "shield")
+}
+
+fn tag_text(tag: &Tag) -> Result<String, String> {
+    let Tag::String(text) = tag else { return Err("Expected a string".into()) };
+    text.to_string().map_err(|_| "Invalid component text".into())
+}
+
+fn read_dye(tag: &Tag) -> Result<String, String> {
+    let dye = tag_text(tag)?.to_ascii_uppercase();
+    if !DYE_COLORS.contains(&dye.as_str()) { return Err("Unknown dye color".into()); }
+    Ok(dye)
+}
+
+fn read_design(id: &str, base: Option<Tag>, patterns: Option<Tag>) -> Result<BannerDraft, String> {
+    let base = if is_shield(id) {
+        // CreativeBanner.baseColor: an undecorated shield has no base component.
+        base.as_ref().map(read_dye).transpose()?.unwrap_or_else(|| "WHITE".into())
+    } else {
+        banner_base(id).ok_or("Not a banner")?.to_string()
+    };
+    let mut draft = BannerDraft { base, layers: Vec::new() };
+    let Some(patterns) = patterns else { return Ok(draft) };
+    let Tag::List(layers) = patterns else { return Err("Invalid banner patterns".into()) };
+    if layers.len() > MAX_LAYERS { return Err(format!("Editor limit: {MAX_LAYERS} layers")); }
+    for layer in layers {
+        let pattern = tag_text(layer.get("pattern").ok_or("Missing pattern")?)?;
+        if !valid_pattern(&pattern) { return Err("Invalid pattern ID".into()); }
+        let dye = read_dye(layer.get("color").ok_or("Missing pattern color")?)?;
+        draft.layers.push(BannerLayer { pattern, dye });
+    }
+    Ok(draft)
+}
+
+#[derive(PartialEq)]
+struct ImportSource {
+    slot: usize,
+    label: String,
+    design: Result<BannerDraft, String>,
 }
 
 fn now_millis() -> i64 {
@@ -171,7 +206,8 @@ pub struct BannerScreen {
     action_sel: usize,
     panel_sel: usize,
     panel_scroll: usize,
-    inventory: Vec<(String, u32)>,
+    sources: Option<Vec<ImportSource>>,
+    can_give: bool,
     in_world: bool,
     gamemode: Option<GameMode>,
     error: Option<String>,
@@ -203,7 +239,8 @@ impl BannerScreen {
             action_sel: 0,
             panel_sel: 0,
             panel_scroll: 0,
-            inventory: snap.inventory.clone(),
+            sources: None,
+            can_give: permission_granted(2, snap.permission_level),
             in_world: snap.in_world,
             gamemode: snap.gamemode,
             error,
@@ -211,29 +248,69 @@ impl BannerScreen {
         }
     }
 
-    pub fn update_inventory(&mut self, inv: &[(String, u32)]) {
-        self.inventory = inv.to_vec();
+    pub fn update_inventory(&mut self, _inv: &[(String, u32)]) {
+        self.sources = None;
+        self.can_give = false;
+    }
+
+    pub fn refresh_world(&mut self, host: &dyn ClientHost, snap: &Snapshot) {
+        self.refresh_sources(snap, |raw, id| {
+            let stack = host.item_from_snbt(raw).ok_or("Unreadable inventory stack")?;
+            if host.item_to_snbt(&stack).as_deref() != Some(raw) {
+                return Err("Inventory stack did not round-trip".into());
+            }
+            let item = ItemResource::of(&stack);
+            let component = |key| item.value(host, &ComponentId::new(key).unwrap());
+            read_design(id, component("minecraft:base_color"), component("minecraft:banner_patterns"))
+        });
+    }
+
+    fn refresh_sources(&mut self, snap: &Snapshot, decode: impl Fn(&str, &str) -> Result<BannerDraft, String>) {
+        self.in_world = snap.in_world;
+        self.gamemode = snap.gamemode;
+        self.can_give = permission_granted(2, snap.permission_level);
+        let sources = snap.inventory_slots.as_ref().filter(|slots| snap.in_world && matches!(slots.len(), 36 | 41))
+            .map(|slots| slots.iter().enumerate().filter_map(|(slot, raw)| {
+                let (label, design) = match inventory_stack(raw) {
+                    Ok(Some(stack)) if banner_base(&stack.id).is_some() || is_shield(&stack.id) => {
+                        let InventorySlot::Serialized(text) = raw else { return None };
+                        (format!("{} ×{}", stack.id, stack.count), decode(text, &stack.id))
+                    }
+                    Err(e) => ("Unreadable stack".into(), Err(e)),
+                    _ => return None,
+                };
+                Some(ImportSource { slot, label, design })
+            }).collect());
+        // Never let a fresh read redirect a click to a different filtered row.
+        if self.panel == Panel::Import && self.sources != sources {
+            self.sources = None;
+        } else {
+            self.sources = sources;
+        }
     }
 
     fn layers(&self) -> &[BannerLayer] {
         &self.banners.draft.layers
     }
 
-    /// Commit before publish: disk write must succeed or the draft rolls back.
-    fn commit(&mut self, f: impl FnOnce(&mut BannerDraft)) -> Result<(), String> {
-        if !self.load_ok {
-            return Err("Banners failed to load; edits refused".into());
+    fn persist(&mut self, next: Banners) -> Result<(), String> {
+        if !self.load_ok { return Err("Banners failed to load; edits refused".into()); }
+        if Banners::load(self.files).map_err(|e| e.to_string())? != self.banners {
+            return Err("Banner storage changed; reopen editor".into());
         }
-        let before = self.banners.clone();
-        f(&mut self.banners.draft);
-        self.banners.save(self.files).map_err(|e| {
-            self.banners = before;
-            e.to_string()
-        })
+        next.save(self.files).map_err(|e| e.to_string())?;
+        self.banners = next;
+        Ok(())
     }
 
-    fn import_sources(&self) -> Vec<&(String, u32)> {
-        self.inventory.iter().filter(|(id, _)| banner_base(id).is_some() || is_shield(id)).collect()
+    fn commit(&mut self, f: impl FnOnce(&mut BannerDraft)) -> Result<(), String> {
+        let mut next = self.banners.clone();
+        f(&mut next.draft);
+        self.persist(next)
+    }
+
+    fn import_sources(&self) -> &[ImportSource] {
+        self.sources.as_deref().unwrap_or_default()
     }
 
     fn history_entries(&self) -> Vec<&BannerHistoryEntry> {
@@ -256,6 +333,7 @@ impl BannerScreen {
             return Some("Banner store unavailable; join a world and reopen".into());
         }
         creative_gate(self.in_world, self.gamemode).err()
+            .or_else(|| (!self.can_give).then(|| "Requires permission level 2".into()))
     }
 
     fn sync_base(&mut self) {
@@ -344,35 +422,42 @@ impl BannerScreen {
 
     fn load_history(&mut self, i: usize) {
         let Some(entry) = self.history_entries().get(i).copied().cloned() else { return };
-        match self.commit(|d| *d = entry.draft.clone()) {
+        self.load_design(entry.draft, "Loaded from history".into());
+    }
+
+    fn load_design(&mut self, draft: BannerDraft, notice: String) {
+        match self.commit(|d| *d = draft) {
             Ok(()) => {
                 self.error = None;
                 self.editing_layer = None;
                 self.layer_sel = 0;
                 self.layer_scroll = 0;
                 self.sync_base();
-                self.notice = "Loaded from history".into();
+                self.notice = notice;
             }
             Err(e) => self.error = Some(e),
         }
     }
 
     fn clear_history(&mut self) {
-        if !self.load_ok {
-            self.error = Some("Banners failed to load; edits refused".into());
-            return;
-        }
-        let before = self.banners.clone();
-        self.banners.history.clear();
-        match self.banners.save(self.files) {
+        let next = Banners { draft: self.banners.draft.clone(), history: Vec::new() };
+        match self.persist(next) {
             Ok(()) => { self.error = None; self.notice = "History cleared".into(); self.panel_sel = 0; }
-            Err(e) => { self.banners = before; self.error = Some(format!("Cannot clear history: {e}")); }
+            Err(e) => self.error = Some(format!("Cannot clear history: {e}")),
         }
     }
 
     fn import(&mut self, i: usize) {
-        if self.import_sources().get(i).is_some() {
-            self.error = Some("Import unavailable: inventory snapshot omits banner components; draft preserved".into());
+        let Some(source) = self.import_sources().get(i) else {
+            self.error = Some("Inventory unavailable; draft preserved".into());
+            return;
+        };
+        match &source.design {
+            Ok(draft) => {
+                let notice = format!("Imported {}: {} layers", source.label, draft.layers.len());
+                self.load_design(draft.clone(), notice);
+            }
+            Err(e) => self.error = Some(format!("Import failed: {e}; draft preserved")),
         }
     }
 
@@ -394,12 +479,11 @@ impl BannerScreen {
         };
         let mut next = self.banners.clone();
         next.push_history(entry);
-        if let Err(e) = next.save(self.files) {
+        if let Err(e) = self.persist(next) {
             // Give already validated; history is best-effort (Kotlin addHistory
             // failure surfaces as a notice, the item request still stands).
             self.notice = format!("Cannot save history: {e}");
         } else {
-            self.banners = next;
             self.notice = if shield { "Shield give requested".into() } else { "Banner give requested".into() };
         }
         self.error = None;
@@ -825,7 +909,13 @@ impl BannerScreen {
     fn draw_panel_list(&self, d: &mut dyn DrawContext, panel: [f32; 4], mouse: [f32; 2]) {
         let r = Self::panel_list_rect(panel);
         let entries: Vec<String> = match self.panel {
-            Panel::Import => self.import_sources().iter().map(|(id, n)| format!("{id} ×{n} · components unavailable")).collect(),
+            Panel::Import => self.import_sources().iter().map(|s| {
+                let detail = match &s.design {
+                    Ok(draft) => format!("{} · {} layers", draft.base, draft.layers.len()),
+                    Err(e) => e.clone(),
+                };
+                format!("Slot {} · {} · {detail}", s.slot + 1, s.label)
+            }).collect(),
             Panel::History => {
                 let mut v: Vec<String> = self.history_entries().iter().map(|e| {
                     format!("{} · {}L · {}", if e.shield { "Shield" } else { "Banner" }, e.draft.layers.len(), e.timestamp_millis)
@@ -838,7 +928,11 @@ impl BannerScreen {
             Panel::None => Vec::new(),
         };
         if entries.is_empty() {
-            let msg = if self.panel == Panel::Import { "No banners or shields in inventory" } else { "No saved banners yet" };
+            let msg = match self.panel {
+                Panel::Import if self.sources.is_none() => "Inventory changed or unavailable; reopen Import",
+                Panel::Import => "No banners or shields in inventory",
+                _ => "No saved banners yet",
+            };
             d.text(msg, [r[0] + 4.0, r[1] + 4.0], MUTED, false);
             return;
         }
@@ -890,6 +984,7 @@ mod tests {
         Snapshot {
             in_world: true,
             gamemode,
+            permission_level: Some(2),
             inventory: vec![
                 ("minecraft:red_banner".into(), 2),
                 ("minecraft:shield".into(), 1),
@@ -1065,8 +1160,7 @@ mod tests {
     fn import_preserves_draft_when_components_unavailable() {
         let f = files();
         let mut s = BannerScreen::new(f, &snap(Some(GameMode::Creative)));
-        let sources = s.import_sources();
-        assert_eq!(sources.len(), 2); // red_banner + shield, stone filtered
+        assert!(s.import_sources().is_empty());
         s.choose_base(dye_index("BLUE"));
         s.add_layer("base");
         s.import(0);
@@ -1075,6 +1169,122 @@ mod tests {
         assert_eq!(s.banners.draft.base, "BLUE");
         assert_eq!(s.layers().len(), 1);
         assert_eq!(Banners::load(f).unwrap().draft.layers.len(), 1);
+    }
+
+    fn patterns() -> Tag {
+        Tag::List([("minecraft:stripe_top", "red"), ("mod:custom/star", "light_blue")].map(|(pattern, color)| {
+            Tag::compound([("pattern", Tag::String(pattern.into())), ("color", Tag::String(color.into()))])
+        }).to_vec())
+    }
+
+    #[test]
+    fn import_uses_slot_order_and_effective_design_without_giving() {
+        let f = files();
+        let mut world = snap(Some(GameMode::Survival));
+        let mut slots = vec![InventorySlot::Empty; 36];
+        slots[0] = InventorySlot::Serialized("{id:stone}".into());
+        slots[2] = InventorySlot::Serialized(r#"{id:"mod:red_banner"}"#.into());
+        slots[7] = InventorySlot::Serialized(r#"{id:"minecraft:red_banner",count:2}"#.into());
+        slots[35] = InventorySlot::Serialized(r#"{id:"minecraft:shield",components:{"minecraft:base_color":"lime"}}"#.into());
+        world.inventory_slots = Some(slots);
+        let mut s = BannerScreen::new(f, &world);
+        let decode = |raw: &str, id: &str| {
+            if raw.contains("lime") {
+                read_design(id, Some(Tag::String("lime".into())), Some(patterns()))
+            } else { read_design(id, None, None) }
+        };
+        s.refresh_sources(&world, decode);
+        assert_eq!(s.import_sources().iter().map(|i| i.slot).collect::<Vec<_>>(), [7, 35]);
+        s.toggle_panel(Panel::Import);
+        s.key("key.keyboard.enter", 0);
+        assert_eq!(s.banners.draft.base, "RED");
+        s.key("key.keyboard.down", 0);
+        assert_eq!(s.key("key.keyboard.enter", 0), ScreenAction::None);
+        assert_eq!(s.layers(), [layer("minecraft:stripe_top", "RED"), layer("mod:custom/star", "LIGHT_BLUE")]);
+        assert_eq!(s.banners.draft.base, "LIME");
+        assert_eq!(s.base_sel, dye_index("LIME"));
+        assert_eq!(s.banners, Banners::load(f).unwrap());
+        assert!(s.banners.history.is_empty());
+        world.inventory_slots.as_mut().unwrap()[7] = InventorySlot::Empty;
+        s.refresh_sources(&world, decode);
+        s.import(0);
+        assert!(s.error.is_some());
+        assert_eq!(read_design("minecraft:shield", None, None).unwrap(), BannerDraft::default());
+    }
+
+    #[test]
+    fn malformed_and_failed_slots_never_replace_draft() {
+        let f = files();
+        let mut world = snap(None);
+        let mut slots = vec![InventorySlot::Empty; 36];
+        slots[0] = InventorySlot::SerializationFailed;
+        slots[1] = InventorySlot::Serialized("{id:shield,count:0}".into());
+        slots[3] = InventorySlot::Serialized("{id:shield,components:{x:[}}".into());
+        slots[4] = InventorySlot::Serialized("{id:shield}".into());
+        world.inventory_slots = Some(slots);
+        let mut s = BannerScreen::new(f, &world);
+        s.add_layer("base");
+        let before = s.banners.clone();
+        struct Reject;
+        impl mod_api::Host for Reject {}
+        impl mod_api::prelude::ItemsHost for Reject {
+            fn item_from_snbt(&self, raw: &str) -> Option<mod_api::ItemStack> {
+                assert_eq!(raw, "{id:shield}");
+                None
+            }
+        }
+        mod_api::impl_host_areas!(Reject, except(items));
+        impl ClientHost for Reject {}
+        mod_api::impl_client_host_areas!(Reject);
+        s.refresh_world(&Reject, &world);
+        assert_eq!(s.import_sources().len(), 4);
+        assert_eq!(s.import_sources()[3].design.as_ref().unwrap_err(), "Unreadable inventory stack");
+        for i in 0..4 {
+            s.import(i);
+            assert!(s.error.is_some());
+            assert_eq!(s.banners, before);
+            assert_eq!(Banners::load(f).unwrap(), before);
+        }
+        for invalid in [Tag::Int(1), Tag::List(vec![Tag::Int(1)]), Tag::List(vec![Tag::Int(1); 21]),
+            Tag::List(vec![Tag::compound([("pattern", Tag::String("a:b:c".into())), ("color", Tag::String("blue".into()))])]),
+            Tag::List(vec![Tag::compound([("pattern", Tag::String("minecraft:base".into())), ("color", Tag::String("bogus".into()))])])] {
+            assert!(read_design("shield", None, Some(invalid)).is_err());
+        }
+        assert!(read_design("shield", Some(Tag::String("bogus".into())), None).is_err());
+    }
+
+    #[test]
+    fn failed_import_write_preserves_draft_history_and_selection() {
+        use crate::screens::kits::tests::ReadOnly;
+        let f = Box::leak(Box::new(ReadOnly(MockFiles::new())));
+        let mut world = snap(Some(GameMode::Creative));
+        let mut slots = vec![InventorySlot::Empty; 36];
+        slots[3] = InventorySlot::Serialized("{id:red_banner}".into());
+        world.inventory_slots = Some(slots);
+        let mut s = BannerScreen::new(&f.0, &world);
+        s.add_layer("base");
+        s.give(false);
+        s.editing_layer = Some(0);
+        s.files = f;
+        let before = s.banners.clone();
+        s.refresh_sources(&world, |_, id| read_design(id, None, None));
+        s.import(0);
+        assert!(s.error.as_deref().unwrap().contains("disk full"));
+        assert_eq!(s.banners, before);
+        assert_eq!(s.editing_layer, Some(0));
+        assert_eq!(Banners::load(f).unwrap(), before);
+        let mut foreign = before.clone();
+        foreign.draft.base = "PURPLE".into();
+        foreign.save(&f.0).unwrap();
+        s.files = &f.0;
+        s.import(0);
+        assert!(s.error.as_deref().unwrap().contains("storage changed"));
+        assert_eq!(Banners::load(f).unwrap(), foreign);
+        assert_eq!(s.banners, before);
+        world.permission_level = None;
+        s.refresh_sources(&world, |_, id| read_design(id, None, None));
+        assert_eq!(s.give(true), ScreenAction::None);
+        assert_eq!(s.banners, before);
     }
 
     #[test]

@@ -1898,6 +1898,21 @@ mod tests {
     // --- engine ---------------------------------------------------------------
 
     #[test]
+    fn preview_raw_literal_and_invalid_values_match_execution() {
+        let values = pairs(&[("m", "{Player}\"\\payload")]);
+        for template in ["/cmd '{Argument=m}'", "/cmd {Argument=m:raw}", "/say {Argument=m}"] {
+            assert_eq!(preview(template, &values, &[]).unwrap(), expand(template, &values, &[]).unwrap());
+        }
+        assert!(preview("/cmd {Argument=m}", &values, &[]).is_err());
+        for value in ["bad\n/kill", "bad\rtext", "bad\0text"] {
+            let values = pairs(&[("m", value)]);
+            assert!(preview("/say {Argument=m:raw}", &values, &[]).is_err());
+            assert!(expand("/say {Argument=m:raw}", &values, &[]).is_err());
+        }
+        assert_eq!(preview("/cmd '{Clipboard}'", &[], &pairs(&[("Clipboard", "x'y")])).unwrap(), "/cmd 'x\\'y'");
+    }
+
+    #[test]
     fn literal_interpolation_and_raw() {
         let args = pairs(&[("m", "a\"b\\c")]);
         assert_eq!(expand("/cmd \"{Argument=m}\"", &args, &[]).unwrap(), "/cmd \"a\\\"b\\\\c\"");

@@ -94,12 +94,28 @@ pub enum ScreenKind {
     ClipboardHistory,
     Uuid,
     Ping,
+    Mods,
+    Quit,
+    Diagnostics(commands::diagnostics::Tool),
+    InventorySearch,
+    LocalUtilities(screens::local_utilities::LocalUtilitiesTab),
 }
 
 impl ScreenKind {
     /// `ScreenAction::Open(id)` ids (see screens/mod.rs).
     fn from_id(id: &str) -> Option<Self> {
+        if let Some(route) = commands::utility_screen(id) {
+            return Some(match route {
+                commands::UtilityScreen::Mods => Self::Mods,
+                commands::UtilityScreen::Quit => Self::Quit,
+                commands::UtilityScreen::Diagnostics(tool) => Self::Diagnostics(tool),
+            });
+        }
+        if let Some(tab) = screens::local_utilities::LocalUtilitiesTab::from_command(id) {
+            return Some(Self::LocalUtilities(tab));
+        }
         Some(match id {
+            "inventory_search" => Self::InventorySearch,
             "about" => Self::About,
             "tasks" => Self::Tasks,
             "notifications" => Self::Notifications,
@@ -227,6 +243,12 @@ pub enum ScreenInstance {
     ClipboardHistory(screens::clipboard_history::ClipboardHistoryScreen),
     TargetBlock(screens::target_block::TargetBlockScreen),
     Players(screens::players::PlayersScreen),
+    Mods(commands::mods::ModsScreen),
+    Quit(commands::quit::QuitScreen),
+    Diagnostics(commands::diagnostics::DiagnosticsScreen),
+    InventorySearch(screens::inventory_search::InventorySearchScreen),
+    LocalUtilities(screens::local_utilities::LocalUtilitiesScreen),
+    HotkeyCapture(screens::settings_ui::HotkeyCaptureScreen),
 }
 
 /// Forward the shared screen contract to whichever concrete screen is active.
@@ -265,6 +287,12 @@ macro_rules! each_screen {
             ScreenInstance::ClipboardHistory($s) => $body,
             ScreenInstance::TargetBlock($s) => $body,
             ScreenInstance::Players($s) => $body,
+            ScreenInstance::Mods($s) => $body,
+            ScreenInstance::Quit($s) => $body,
+            ScreenInstance::Diagnostics($s) => $body,
+            ScreenInstance::InventorySearch($s) => $body,
+            ScreenInstance::LocalUtilities($s) => $body,
+            ScreenInstance::HotkeyCapture($s) => $body,
         }
     };
 }
@@ -304,9 +332,20 @@ macro_rules! input_screen {
             ScreenInstance::ClipboardHistory($s) => $body,
             ScreenInstance::TargetBlock($s) => $body,
             ScreenInstance::Players($s) => $body,
+            ScreenInstance::Mods($s) => $body,
+            ScreenInstance::Quit($s) => $body,
+            ScreenInstance::Diagnostics($s) => $body,
+            ScreenInstance::InventorySearch($s) => $body,
+            ScreenInstance::LocalUtilities($s) => $body,
+            ScreenInstance::HotkeyCapture($s) => $body,
         }
     };
 }
+
+trait IdleScreen { fn tick(&mut self) {} }
+impl IdleScreen for commands::mods::ModsScreen {}
+impl IdleScreen for commands::quit::QuitScreen {}
+impl IdleScreen for commands::diagnostics::DiagnosticsScreen {}
 
 impl ScreenInstance {
     fn key(&mut self, key: &str, modifiers: u32, history: &mut ChatHistory) -> ScreenAction {
@@ -343,6 +382,10 @@ pub enum View {
 // ---------------------------------------------------------------------------
 
 pub struct State {
+    pub overlay: bool,
+    pub opening_key: Option<String>,
+    pub suppress_open_char: bool,
+    draw_size: Option<[f32; 2]>,
     pub view: View,
     recipe_parent: Option<screens::recipes::RecipesScreen>,
     music_parent: bool,
@@ -351,17 +394,39 @@ pub struct State {
     pub animations: bool,
     pub intro_started: u64,
     pub theme: crate::themes::Theme,
+    safe_mode: bool,
     recommendations: Vec<usize>,
     bundles: Vec<custom_commands::BundleInfo>,
     bundle_tick: u8,
     bundle_error: Option<String>,
+    bundle_fingerprint: Option<custom_commands::BundleFingerprint>,
     pub toasts: toast::Toasts,
     /// Palette action queued for `client_tick_post` (`&mut` host).
     pub pending: Option<palette::Action>,
     /// Screen `Send` intents queued for `client_tick_post`.
     pending_sends: Vec<String>,
+    pending_item_copies: Vec<String>,
     pending_open_chat: Option<String>,
     close_requested: bool,
+    screen_requests: Vec<ScreenRequest>,
+    hotkey_parent: Option<Box<View>>,
+    command_settings: crate::storage::CommandSettings,
+    hotkey_matcher: settings::hotkeys::HotkeyMatcher,
+    retain_chat_history: bool,
+    close_key: Option<String>,
+    close_key_pristine: bool,
+    release_action: Option<ScreenAction>,
+    pub inventory_index: crate::inventory_index::SharedInventoryIndex,
+    refresh_metadata: bool,
+    refresh_music: bool,
+    inventory_active: bool,
+    vault_files: Option<&'static dyn mod_api::ConfigFiles>,
+    archive_capture: screens::vault::ArchiveCapture,
+    death_recorder: crate::utilities::LocalDeathRecorder<(u64, String)>,
+    death_retry: u8,
+    report_serial: u64,
+    palette_scale: f32,
+    hotkey_actions: Vec<palette::Action>,
 
     pub music: MusicPlayer,
     sound_previews: Vec<(u64, String, mod_api::SoundRef)>,
@@ -386,6 +451,10 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         State {
+            overlay: false,
+            opening_key: None,
+            suppress_open_char: false,
+            draw_size: None,
             view: View::Palette,
             recipe_parent: None,
             music_parent: false,
@@ -394,15 +463,37 @@ impl Default for State {
             animations: true,
             intro_started: 0,
             theme: crate::themes::Theme::default(),
+            safe_mode: false,
             recommendations: Vec::new(),
             bundles: Vec::new(),
             bundle_tick: 0,
             bundle_error: None,
+            bundle_fingerprint: None,
             toasts: toast::Toasts::new(),
             pending: None,
             pending_sends: Vec::new(),
+            pending_item_copies: Vec::new(),
             pending_open_chat: None,
             close_requested: false,
+            screen_requests: Vec::new(),
+            hotkey_parent: None,
+            command_settings: crate::storage::CommandSettings::default(),
+            hotkey_matcher: settings::hotkeys::HotkeyMatcher::default(),
+            retain_chat_history: false,
+            close_key: None,
+            close_key_pristine: true,
+            release_action: None,
+            inventory_index: crate::inventory_index::InventoryIndex::shared(),
+            refresh_metadata: false,
+            refresh_music: true,
+            inventory_active: false,
+            vault_files: None,
+            archive_capture: screens::vault::ArchiveCapture::default(),
+            death_recorder: crate::utilities::LocalDeathRecorder::new(),
+            death_retry: 0,
+            report_serial: 0,
+            palette_scale: 1.0,
+            hotkey_actions: Vec::new(),
             music: MusicPlayer::new(),
             sound_previews: Vec::new(),
             next_sound_id: 0,
@@ -423,6 +514,263 @@ impl Default for State {
             search: None,
         }
     }
+}
+
+/// Drain outside STATE's RefCell borrow; SDK transitions can synchronously call hooks.
+pub enum ScreenRequest {
+    OpenPalette,
+    DismissOverlay,
+    OpenChat(String),
+    OpenInventory {
+        index: crate::inventory_index::SharedInventoryIndex,
+        request: crate::inventory_index::OpenRequest,
+    },
+}
+
+pub fn take_screen_requests(st: &mut State) -> Vec<ScreenRequest> {
+    std::mem::take(&mut st.screen_requests)
+}
+
+/// Main calls this after releasing STATE. Inventory targets are revalidated immediately
+/// before transitioning; no remembered source causes an interaction.
+/// Ok(true): Spotlight was dismissed/replaced; call screen_closed under a new borrow.
+/// Ok(false): Spotlight opened; preserve its already-constructed view and pending actions.
+pub fn perform_screen_request(host: &mut dyn ClientHost, request: ScreenRequest) -> Result<bool, String> {
+    match request {
+        ScreenRequest::DismissOverlay => Ok(true),
+        ScreenRequest::OpenPalette => {
+            if host.mod_screen_open(MOD_ID) { Ok(false) } else { Err("Could not open Spotlight".into()) }
+        }
+        ScreenRequest::OpenChat(text) => {
+            if host.local_player().is_none() { return Err("Join a world first".into()); }
+            if host.mod_screen() == Some(MOD_ID) { host.mod_screen_close(MOD_ID); }
+            host.open_chat(&text).map(|_| true)
+        }
+        ScreenRequest::OpenInventory { index, request } => {
+            if host.local_player().is_none() { return Err("Join a world first".into()); }
+            let source = index.borrow().resolve_open(host, &request).map_err(|e| e.to_string())?;
+            match source {
+                crate::inventory_index::LiveSource::Player => {
+                    if host.mod_screen() == Some(MOD_ID) { host.mod_screen_close(MOD_ID); }
+                    if host.open_inventory() { Ok(true) } else { Err("Live player inventory unavailable; close the current menu first".into()) }
+                }
+                crate::inventory_index::LiveSource::Container(_) => {
+                    if host.mod_screen() == Some(MOD_ID) { host.mod_screen_close(MOD_ID); }
+                    Ok(true)
+                }
+            }
+        }
+    }
+}
+
+pub fn screen_request_result(host: &dyn ClientHost, st: &mut State, result: Result<bool, String>) {
+    match result {
+        Ok(true) => screen_closed(st),
+        Ok(false) => {},
+        Err(error) => {
+            st.hotkey_actions.clear();
+            st.toasts.push("Spotlight", &error, host.millis());
+        }
+    }
+}
+
+/// Reloading hooks may only mark dirty. Read metadata on the next in-world tick.
+pub fn request_item_metadata_refresh(st: &mut State) {
+    st.refresh_metadata = true;
+    st.refresh_music = true;
+}
+
+fn refresh_music_catalog(host: &dyn ClientHost, st: &mut State) {
+    st.music.refresh_catalog(host);
+    match &mut st.view {
+        View::Utility(ScreenInstance::Music(screen)) => {
+            screen.sync_catalog(st.music.tracks().to_vec());
+            screen.sync(now_playing(&st.music), st.music.endless());
+        }
+        View::Utility(ScreenInstance::Sounds(screen)) => screen.sync_catalog(host.sound_events().into_iter().map(|id| id.to_string()).collect()),
+        _ => {}
+    }
+    st.refresh_music = false;
+}
+
+pub fn refresh_item_metadata(host: &dyn ClientHost, st: &mut State) {
+    if host.local_player().is_some() {
+        st.palette.refresh_item_metadata(host);
+        st.refresh_metadata = false;
+    }
+}
+
+pub fn note_block_interaction(host: &dyn ClientHost, st: &mut State, position: [i32; 3]) {
+    if host.local_player().is_some() {
+        st.inventory_index.borrow_mut().note_block_interaction(host, position, crate::utilities::now_millis());
+    }
+}
+
+pub fn cancel_inventory_interaction(st: &mut State) {
+    st.inventory_index.borrow_mut().cancel_interaction();
+}
+
+fn reload_command_settings(host: &dyn ClientHost, st: &mut State) {
+    match crate::storage::CommandSettings::load(config_files(host)) {
+        Ok(settings) => st.command_settings = settings,
+        Err(error) => st.toasts.push("Hotkeys", &format!("Bindings unavailable: {error}"), host.millis()),
+    }
+}
+
+pub fn open_hotkey_capture(host: &dyn ClientHost, st: &mut State, id: String, title: String) {
+    match screens::settings_ui::HotkeyCaptureScreen::new(config_files(host), id, title, cfg!(target_os = "macos")) {
+        Ok(mut screen) => {
+            screen.set_keybinds(host.all_keybinds());
+            let parent = std::mem::replace(&mut st.view, View::Utility(ScreenInstance::HotkeyCapture(screen)));
+            st.hotkey_parent = Some(Box::new(parent));
+        }
+        Err(error) => st.toasts.push("Hotkeys", &error.to_string(), host.millis()),
+    }
+}
+
+/// Event-time matching supplements polling: fast press/release pairs must not disappear.
+/// Call for every press/release, including non-owned GUIs, before regular input routing.
+pub fn hotkey_input(host: &dyn ClientHost, st: &mut State, key: &str, modifiers: u32, pressed: bool, repeat: bool) -> bool {
+    if !st.command_settings.bindings().any(|(_, binding)| !binding.chord.is_empty()) { return false; }
+    let keys = settings::hotkeys::event_pressed(host, key, modifiers, pressed, cfg!(target_os = "macos"));
+    evaluate_hotkeys(host, st, &keys, !repeat, true)
+}
+
+fn evaluate_hotkeys(host: &dyn ClientHost, st: &mut State, keys: &[String], enabled: bool, input_event: bool) -> bool {
+    let gui = host.current_screen().is_some();
+    let capture = owns_input(host, st) && (matches!(st.view, View::Utility(ScreenInstance::HotkeyCapture(_)))
+        || matches!(&st.view, View::Utility(ScreenInstance::Settings(screen)) if screen.recording));
+    let allowed = enabled && host.window_focused() && !capture && (gui || (host.local_player().is_some() && !st.overlay));
+    let triggers = st.hotkey_matcher.evaluate(&st.command_settings, keys, gui, allowed);
+    let mut cancel = false;
+    for trigger in triggers {
+        let name = trigger.id.strip_prefix("spotlight:").unwrap_or(&trigger.id);
+        if let Some(index) = commands::catalog().iter().position(|def| def.name == name) {
+            cancel |= trigger.cancel;
+            if matches!(name, "copy_coordinates" | "copy_item_id") && input_event {
+                queue_palette_action(host, st, palette::Action::Execute(index));
+                if !owns_input(host, st) { st.pending = None; }
+            } else {
+                st.hotkey_actions.push(palette::Action::Execute(index));
+            }
+        } else if !st.safe_mode && let Some(index) = st.palette.custom.iter().position(|def| format!("server:{}", def.name) == trigger.id) {
+            cancel |= trigger.cancel;
+            st.hotkey_actions.push(palette::Action::Execute(commands::catalog().len() + index));
+        }
+    }
+    if !st.hotkey_actions.is_empty() && !owns_input(host, st) && !st.screen_requests.iter().any(|r| matches!(r, ScreenRequest::OpenPalette)) {
+        // Never replace or close a native GUI to dispatch a binding.
+        let actions = std::mem::take(&mut st.hotkey_actions);
+        open_palette(host, st, gui, None);
+        st.hotkey_actions = actions;
+        if !gui { st.screen_requests.push(ScreenRequest::OpenPalette); }
+    }
+    cancel
+}
+
+// The SDK exposes persistent files only in-world. Never acknowledge discarded writes.
+struct MenuFiles;
+static MENU_FILES: MenuFiles = MenuFiles;
+impl mod_api::ConfigFiles for MenuFiles {
+    fn read(&self, _: &mod_api::ConfigPath) -> Result<Vec<u8>, mod_api::ConfigFileError> { Err(mod_api::ConfigFileError::NoWorld) }
+    fn write(&self, _: &mod_api::ConfigPath, _: &[u8]) -> Result<(), mod_api::ConfigFileError> { Err(mod_api::ConfigFileError::NoWorld) }
+    fn list(&self, _: &mod_api::ConfigPath, _: Option<&str>, _: u32) -> Result<Vec<mod_api::ConfigEntry>, mod_api::ConfigFileError> { Err(mod_api::ConfigFileError::NoWorld) }
+    fn stat(&self, _: &mod_api::ConfigPath) -> Result<Option<mod_api::ConfigStat>, mod_api::ConfigFileError> { Err(mod_api::ConfigFileError::NoWorld) }
+    fn delete(&self, _: &mod_api::ConfigPath) -> Result<(), mod_api::ConfigFileError> { Err(mod_api::ConfigFileError::NoWorld) }
+}
+
+fn config_files(host: &dyn ClientHost) -> &'static dyn mod_api::ConfigFiles {
+    if host.local_player().is_some() { host.config_files() } else { &MENU_FILES }
+}
+
+// Keep an existing config vault (including revision-only recovery) in its original root.
+// A refused legacy path is expected: modern Horizon confines config to the mod's namespace.
+fn vault_files(host: &dyn ClientHost) -> &'static dyn mod_api::ConfigFiles {
+    if host.local_player().is_none() { return &MENU_FILES; }
+    let legacy = host.config_files();
+    if use_legacy_vault(legacy) { legacy } else { host.data_files() }
+}
+
+fn use_legacy_vault(files: &dyn mod_api::ConfigFiles) -> bool {
+    let path = mod_api::ConfigPath::new(crate::storage::VAULT_FILE).expect("valid vault path");
+    match files.stat(&path) {
+        Err(mod_api::ConfigFileError::NotOwned) => false,
+        Ok(None) | Err(mod_api::ConfigFileError::NotFound) => {
+            !matches!(crate::storage::Vault::history(files), Ok(revisions) if revisions.is_empty())
+        }
+        // Never start a second store on a transient read failure.
+        Ok(Some(_)) | Err(_) => true,
+    }
+}
+
+pub fn owns_input(host: &dyn ClientHost, st: &State) -> bool {
+    st.overlay || host.mod_screen() == Some(MOD_ID)
+}
+
+pub fn screen_closed(st: &mut State) {
+    st.overlay = false;
+    st.opening_key = None;
+    st.suppress_open_char = false;
+    st.draw_size = None;
+    st.close_key = None;
+    st.hotkey_parent = None;
+    st.screen_requests.clear();
+    st.release_action = None;
+    st.hotkey_actions.clear();
+    if let View::Utility(ScreenInstance::Settings(s)) = &mut st.view { s.cancel_drag(); }
+    if let View::Utility(ScreenInstance::TextEditor(s)) = &mut st.view { s.release(); }
+    st.drag_button = None;
+    st.pending = None;
+    st.pending_sends.clear();
+    st.pending_item_copies.clear();
+    st.pending_open_chat = None;
+    st.pending_chat_send = false;
+    st.close_requested = false;
+    if matches!(st.view, View::Utility(ScreenInstance::InventorySearch(_) | ScreenInstance::LocalUtilities(_) | ScreenInstance::HotkeyCapture(_) | ScreenInstance::Diagnostics(_) | ScreenInstance::Quit(_) | ScreenInstance::Mods(_) | ScreenInstance::Vault(_) | ScreenInstance::Chest(_) | ScreenInstance::Kits(_) | ScreenInstance::Banner(_))) {
+        st.view = View::Palette;
+    }
+    st.palette.cancel_search();
+}
+
+fn request_close(st: &mut State) {
+    st.close_requested = true;
+}
+
+pub fn take_close(st: &mut State) -> bool {
+    if !st.close_requested { return false; }
+    let mod_screen = !st.overlay;
+    screen_closed(st);
+    mod_screen
+}
+
+pub fn open_palette(host: &dyn ClientHost, st: &mut State, overlay: bool, opening_key: Option<&str>) {
+    screen_closed(st);
+    st.overlay = overlay;
+    st.opening_key = opening_key.map(str::to_owned);
+    st.close_key = opening_key.map(str::to_owned);
+    st.close_key_pristine = true;
+    st.suppress_open_char = opening_key.is_some();
+    st.view = View::Palette;
+    st.recipe_parent = None;
+    st.music_parent = false;
+    st.palette.reset();
+    st.palette_scale = settings::percent_value(host, settings::PALETTE_SIZE) as f32 / 100.0;
+    st.intro_started = host.millis();
+    if host.local_player().is_some() {
+        if let Err(error) = st.palette.load_preferences(config_files(host)) {
+            st.toasts.push("Spotlight", &format!("Preferences unavailable: {error}"), host.millis());
+        }
+        st.palette.load_items(host);
+    } else {
+        st.palette = palette::Palette::new();
+        st.bundles.clear();
+        st.recommendations.clear();
+    }
+}
+
+fn input_size(st: &State, rect: [f32; 4]) -> [f32; 2] {
+    let size = if st.overlay { st.draw_size.unwrap_or([rect[2], rect[3]]) } else { [rect[2], rect[3]] };
+    if matches!(st.view, View::Palette) { size.map(|v| v / st.palette_scale) } else { size }
 }
 
 // ---------------------------------------------------------------------------
@@ -650,12 +998,45 @@ fn update_recommendations(host: &dyn ClientHost, st: &mut State, snap: &Snapshot
 // Opening views
 // ---------------------------------------------------------------------------
 
-fn build_screen(kind: ScreenKind, host: &dyn ClientHost, history: &ChatHistory) -> ScreenInstance {
-    let files = host.config_files();
+fn settings_screen(host: &dyn ClientHost, files: &'static dyn mod_api::ConfigFiles) -> screens::SettingsScreen {
+    let initial = SpotlightSettings {
+        replace_command_key: settings::replace_command_key(host),
+        animations: settings::animations(host),
+        grid_mode: settings::grid_mode(host),
+        auto_run_argument_free_macros: settings::auto_run_argument_free_macros(host),
+        retain_clipboard_history: settings::bool_value(host, settings::RETAIN_CLIPBOARD_HISTORY, false),
+        recommendations: settings::recommendations(host),
+    };
+    let mut screen = screens::SettingsScreen::new(files, initial);
+    screen.sync_options(host);
+    screen
+}
+
+fn build_screen(kind: ScreenKind, host: &dyn ClientHost, st: &State) -> ScreenInstance {
+    let files = match kind {
+        ScreenKind::Vault | ScreenKind::Chest | ScreenKind::Kits => st.vault_files.unwrap_or_else(|| vault_files(host)),
+        _ => config_files(host),
+    };
     let snap = Snapshot::read(host);
     match kind {
+        ScreenKind::Mods => ScreenInstance::Mods(commands::mods::ModsScreen::new(commands::mods::loaded_mods(host.loaded_mod_ids(), &host.mods()))),
+        ScreenKind::Quit => ScreenInstance::Quit(commands::quit::QuitScreen::new()),
+        ScreenKind::Diagnostics(tool) => {
+            let data = diagnostic_data(host, tool, "", &diagnostic_metrics(st));
+            ScreenInstance::Diagnostics(commands::diagnostics::DiagnosticsScreen::new(tool, data))
+        }
+        ScreenKind::InventorySearch => ScreenInstance::InventorySearch(screens::inventory_search::InventorySearchScreen::new(st.inventory_index.clone(), "")),
+        ScreenKind::LocalUtilities(tab) => {
+            let mut screen = screens::local_utilities::LocalUtilitiesScreen::new(files, local_utility_scope(host), tab, &snap);
+            if snap.in_world {
+                if let Ok(locations) = crate::storage::Locations::load(files) { screen.set_locations(locations.records); }
+            }
+            screen.set_pending_deaths(st.death_recorder.pending_count());
+            screen.drain_host_input(host);
+            ScreenInstance::LocalUtilities(screen)
+        }
         ScreenKind::Uuid | ScreenKind::Ping => ScreenInstance::Players(screens::players::PlayersScreen::new(kind == ScreenKind::Ping, player_rows(host), host.client_session().client_latency())),
-        ScreenKind::Chat => ScreenInstance::Chat(screens::chat::ChatScreen::new(history)),
+        ScreenKind::Chat => ScreenInstance::Chat(screens::chat::ChatScreen::new(&st.history)),
         ScreenKind::About => ScreenInstance::About(screens::AboutScreen::new()),
         ScreenKind::Emoji => ScreenInstance::Emoji(screens::emoji::EmojiScreen::new(false)),
         ScreenKind::TextEditor => ScreenInstance::TextEditor(screens::text_editor::TextEditorScreen::new()),
@@ -670,20 +1051,17 @@ fn build_screen(kind: ScreenKind, host: &dyn ClientHost, history: &ChatHistory) 
             ScreenInstance::Locations(screens::LocationsScreen::new(files, scope(host), &snap))
         }
         ScreenKind::Settings => {
-            let initial = SpotlightSettings {
-                replace_command_key: settings::replace_command_key(host),
-                animations: settings::animations(host),
-                grid_mode: settings::grid_mode(host),
-                auto_run_argument_free_macros: settings::auto_run_argument_free_macros(host),
-                retain_clipboard_history: host.setting_bool(settings::RETAIN_CLIPBOARD_HISTORY).unwrap_or(false),
-                recommendations: settings::recommendations(host),
-            };
-            ScreenInstance::Settings(screens::SettingsScreen::new(files, initial))
+            let mut screen = settings_screen(host, files);
+            screen.set_keybinds(host.all_keybinds());
+            if let Some((key, modifiers)) = host.mod_key(MOD_ID, "palette") {
+                screen.set_binding_label(&key, modifiers.bits);
+            }
+            ScreenInstance::Settings(screen)
         }
         ScreenKind::Banner => ScreenInstance::Banner(screens::banner::BannerScreen::new(files, &snap)),
-        ScreenKind::Vault => ScreenInstance::Vault(screens::vault::VaultScreen::new(files, &snap)),
+        ScreenKind::Vault => ScreenInstance::Vault(screens::vault::VaultScreen::archive(files, &snap)),
         ScreenKind::Kits => ScreenInstance::Kits(screens::kits::KitsScreen::new(files, &snap)),
-        ScreenKind::Chest => ScreenInstance::Chest(screens::chest::ChestScreen::new(files, &snap)),
+        ScreenKind::Chest => ScreenInstance::Chest(screens::chest::ChestScreen::templates(files, &snap)),
         ScreenKind::Heads => ScreenInstance::Heads(screens::heads::HeadsScreen::new(
             Vec::new(),
             String::new(),
@@ -730,18 +1108,37 @@ fn build_screen(kind: ScreenKind, host: &dyn ClientHost, history: &ChatHistory) 
 }
 
 fn open_screen(st: &mut State, kind: ScreenKind, host: &dyn ClientHost) {
-
+    if st.safe_mode && matches!(kind, ScreenKind::Macros | ScreenKind::CustomCommands | ScreenKind::Themes) {
+        st.toasts.push("Safe mode", "Custom commands, macros and theme editing are disabled", host.millis());
+        return;
+    }
+    if host.local_player().is_none() && !matches!(kind,
+        ScreenKind::About | ScreenKind::Tasks | ScreenKind::Notifications | ScreenKind::Settings |
+        ScreenKind::TextEditor | ScreenKind::Wiki | ScreenKind::ClipboardHistory | ScreenKind::Emoji |
+        ScreenKind::Music | ScreenKind::CurrentSong | ScreenKind::Sounds | ScreenKind::Themes |
+        ScreenKind::CustomCommands | ScreenKind::Mods | ScreenKind::Quit |
+        ScreenKind::Diagnostics(commands::diagnostics::Tool::Performance | commands::diagnostics::Tool::Diagnostics | commands::diagnostics::Tool::Report) |
+        ScreenKind::LocalUtilities(screens::local_utilities::LocalUtilitiesTab::Screenshots | screens::local_utilities::LocalUtilitiesTab::Calculators)) {
+        st.toasts.push("Spotlight", "Join a world first; this screen needs world services", host.millis());
+        return;
+    }
+    if matches!(kind, ScreenKind::Music | ScreenKind::CurrentSong | ScreenKind::Sounds) {
+        refresh_music_catalog(host, st);
+    }
     let mut inst = if kind == ScreenKind::ClipboardHistory {
-        let enabled = host.setting_bool(settings::RETAIN_CLIPBOARD_HISTORY).unwrap_or(false);
-        st.clipboard_history.load(host.config_files(), enabled);
+        let enabled = settings::bool_value(host, settings::RETAIN_CLIPBOARD_HISTORY, false);
+        st.clipboard_history.load(config_files(host), enabled);
         ScreenInstance::ClipboardHistory(screens::clipboard_history::ClipboardHistoryScreen::new(&st.clipboard_history, enabled))
-    } else { build_screen(kind, host, &st.history) };
+    } else { build_screen(kind, host, st) };
     // Feed snapshot-driven screens from the owning state on open.
     match &mut inst {
+        ScreenInstance::Vault(_) => st.archive_capture.resume(),
+        ScreenInstance::Fill(screen) => screen.sync_host(host),
         ScreenInstance::Heads(s) => {
             s.sync(st.heads.heads(None), st.heads.status().to_string());
         }
         ScreenInstance::Music(s) => {
+            s.sync_catalog(st.music.tracks().to_vec());
             s.sync(now_playing(&st.music), st.music.endless());
         }
         ScreenInstance::CurrentSong(s) => s.sync(now_playing(&st.music)),
@@ -768,7 +1165,11 @@ fn open_target_block(host: &dyn ClientHost, st: &mut State) -> bool {
         Ok(screens::target_block::TargetBlockScreen::new(pos, &state, eye, level.biome_at(host, pos), light))
     })();
     match result {
-        Ok(screen) => { st.view = View::Utility(ScreenInstance::TargetBlock(screen)); true }
+        Ok(mut screen) => {
+            screen.sync_host(host);
+            st.view = View::Utility(ScreenInstance::TargetBlock(screen));
+            true
+        }
         Err(reason) => { st.toasts.push("targeted_block", reason, host.millis()); false }
     }
 }
@@ -785,6 +1186,7 @@ enum Open {
 }
 
 /// Palette command → view; access gates run before opening.
+
 fn command_open(name: &str) -> Option<Open> {
     Some(match name {
         "uuid" => Open::Utility(ScreenKind::Uuid),
@@ -822,7 +1224,7 @@ fn command_open(name: &str) -> Option<Open> {
         "fill" => Open::Utility(ScreenKind::Fill),
         "clone" => Open::Utility(ScreenKind::Clone),
         "sync_locations" => Open::Utility(ScreenKind::Locations),
-        _ => return None,
+        _ => Open::Utility(ScreenKind::from_id(name)?),
     })
 }
 
@@ -841,10 +1243,31 @@ fn apply_screen_action(host: &dyn ClientHost, st: &mut State, action: ScreenActi
     match action {
         ScreenAction::None => {}
         ScreenAction::Toast(t) => st.toasts.push("Spotlight", &t, host.millis()),
+        ScreenAction::Send(cmd) if matches!(st.view, View::Utility(ScreenInstance::Banner(_) | ScreenInstance::Chest(_) | ScreenInstance::Vault(_))) => st.pending_item_copies.push(cmd),
+        ScreenAction::Send(_) if st.safe_mode && matches!(st.view, View::Utility(ScreenInstance::Macros(_))) => {
+            st.toasts.push("Safe mode", "Macros are disabled", host.millis());
+        }
         ScreenAction::Send(cmd) => st.pending_sends.push(cmd),
         ScreenAction::OpenChat(p) => st.pending_open_chat = Some(p),
         ScreenAction::Open("chat_send") => st.pending_chat_send = true,
         ScreenAction::Open("targeted_block") => { open_target_block(host, st); }
+        ScreenAction::Open("enchantment_compatibility") => {
+            if host.local_player().is_none() { return; }
+            let target = match &st.view {
+                View::Utility(ScreenInstance::Recipes(screen)) => match screen.selected_output() {
+                    Some(stack) => Some(stack),
+                    None => {
+                        st.toasts.push("Compatibility", "Recipe output unavailable; no held-item substitution", host.millis());
+                        return;
+                    }
+                },
+                _ => None,
+            };
+            if let View::Utility(ScreenInstance::Recipes(parent)) = std::mem::replace(&mut st.view, View::Palette) {
+                st.recipe_parent = Some(parent);
+            }
+            st.view = View::Utility(ScreenInstance::Enchants(screens::enchants::EnchantsScreen::compatibility(target)));
+        }
         ScreenAction::Open(id) => {
             if id == "enchants" {
                 if let Some(reason) = commands::find("enchants").and_then(|def| commands::unavailable_reason(def, &Snapshot::read(host))) {
@@ -865,6 +1288,10 @@ fn apply_screen_action(host: &dyn ClientHost, st: &mut State, action: ScreenActi
             }
         }
         ScreenAction::Back => {
+            if matches!(st.view, View::Utility(ScreenInstance::HotkeyCapture(_))) {
+                reload_command_settings(host, st);
+                if let Some(parent) = st.hotkey_parent.take() { st.view = *parent; return; }
+            }
             if st.music_parent && matches!(st.view, View::Utility(ScreenInstance::Music(_))) {
                 st.music_parent = false;
                 open_screen(st, ScreenKind::CurrentSong, host);
@@ -881,7 +1308,7 @@ fn apply_screen_action(host: &dyn ClientHost, st: &mut State, action: ScreenActi
             st.view = View::Palette;
             st.palette.reset();
             st.palette.grid_mode = settings::grid_mode(host);
-            st.palette.theme = screens::themes_ui::ThemesUiScreen::current(host.config_files()).1;
+            st.palette.theme = session_theme(host, st.safe_mode);
         }
         ScreenAction::Close => {
             st.recipe_parent = None;
@@ -902,14 +1329,34 @@ fn emoji_clipboard_result(text: &str, write: impl FnOnce(&str) -> bool) -> Resul
 
 fn copy_spotlight(host: &dyn ClientHost, st: &mut State, text: &str) -> bool {
     if !host.set_clipboard_text(text) { return false; }
-    let enabled = host.setting_bool(settings::RETAIN_CLIPBOARD_HISTORY).unwrap_or(false);
+    let enabled = settings::bool_value(host, settings::RETAIN_CLIPBOARD_HISTORY, false);
     let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis().min(u64::MAX as u128) as u64).unwrap_or(0);
-    st.clipboard_history.add(host.config_files(), enabled, text, time);
-    if let View::Utility(ScreenInstance::ClipboardHistory(s)) = &mut st.view { s.refresh(&st.clipboard_history); }
+    st.clipboard_history.add(config_files(host), enabled, text, time);
+    if let View::Utility(ScreenInstance::ClipboardHistory(s)) = &mut st.view { s.refresh_enabled(&st.clipboard_history, enabled); }
     true
 }
 
+/// Used by the release hook while still inside the input event.
+pub fn drain_release_input(host: &dyn ClientHost, st: &mut State) {
+    drain_screen_input(host, st);
+    if let Some(action) = st.release_action.take() { apply_screen_action(host, st, action); }
+}
+
+fn local_utility_scope(host: &dyn ClientHost) -> Option<String> {
+    host.local_player()?;
+    host.client_session().client_server().and_then(|s| s.address.or(s.save_folder)).filter(|s| !s.trim().is_empty())
+}
+
+fn refresh_local_utilities(host: &dyn ClientHost, st: &mut State) {
+    if let View::Utility(ScreenInstance::LocalUtilities(screen)) = &mut st.view {
+        let snap = Snapshot::read(host);
+        let current = local_utility_scope(host);
+        screen.refresh_world(current.as_deref(), &snap);
+    }
+}
+
 fn drain_screen_input(host: &dyn ClientHost, st: &mut State) -> bool {
+    drain_utility_input(host, st);
     enum Intent {
         Clip(String),
         ClearHistory,
@@ -922,7 +1369,7 @@ fn drain_screen_input(host: &dyn ClientHost, st: &mut State) -> bool {
         RecipeClip(String),
         EditorPaste,
         ThemePaste,
-        Writes(Vec<(&'static str, bool)>),
+        Writes(Vec<(&'static str, String)>),
         Apply(String),
         Music(MusicOp),
         Sound(screens::sounds::SoundOp, f32, f32),
@@ -930,6 +1377,18 @@ fn drain_screen_input(host: &dyn ClientHost, st: &mut State) -> bool {
     }
     let intent = match &mut st.view {
         View::Utility(ScreenInstance::About(s)) => s.pending_clipboard.take().map(Intent::Clip),
+        View::Utility(ScreenInstance::Chest(s)) => {
+            if s.pending_save_held {
+                use crate::world::InventorySlot;
+                let held = host.local_player().and_then(|_| host.local_held_stack(mod_api::Hand::Main));
+                let slot = match held {
+                    None => InventorySlot::Empty,
+                    Some(stack) => host.item_to_snbt(&stack).map_or(InventorySlot::SerializationFailed, InventorySlot::Serialized),
+                };
+                s.save_held(&slot);
+            }
+            s.pending_clipboard.take().map(Intent::Clip)
+        }
         View::Utility(ScreenInstance::ClipboardHistory(s)) => {
             if std::mem::take(&mut s.pending_clear) { Some(Intent::ClearHistory) }
             else { s.pending_clipboard.take().map(Intent::Clip) }
@@ -947,12 +1406,10 @@ fn drain_screen_input(host: &dyn ClientHost, st: &mut State) -> bool {
         View::Utility(ScreenInstance::Themes(s)) => {
             if std::mem::take(&mut s.pending_paste) { Some(Intent::ThemePaste) } else { None }
         },
-        View::Utility(ScreenInstance::Settings(s)) => {
-            if s.pending_writes.is_empty() {
-                None
-            } else {
-                Some(Intent::Writes(s.pending_writes.drain(..).collect()))
-            }
+        View::Utility(ScreenInstance::Settings(s)) if host.local_player().is_some() => {
+            let writes: Vec<_> = s.pending_writes.drain(..).map(|(k, v)| (k, v.to_string()))
+                .chain(s.pending_percent_writes.drain(..).map(|(k, v)| (k, v.to_string()))).collect();
+            if writes.is_empty() { None } else { Some(Intent::Writes(writes)) }
         }
         View::Utility(ScreenInstance::Selector(s)) => s.pending_apply.take().map(Intent::Apply),
         View::Utility(ScreenInstance::Music(s)) => s.pending.take().map(Intent::Music),
@@ -967,10 +1424,11 @@ fn drain_screen_input(host: &dyn ClientHost, st: &mut State) -> bool {
             if let View::Utility(ScreenInstance::Recipes(s)) = &mut st.view { s.clipboard_result(success); }
         }
         Some(Intent::ClearHistory) => {
-            let result = st.clipboard_history.clear(host.config_files());
+            let result = st.clipboard_history.clear(config_files(host));
             if let View::Utility(ScreenInstance::ClipboardHistory(s)) = &mut st.view {
-                s.refresh(&st.clipboard_history);
-                if let Err(e) = result { s.error = Some(format!("Could not clear clipboard history: {e}")); }
+                let enabled = settings::bool_value(host, settings::RETAIN_CLIPBOARD_HISTORY, false);
+                s.refresh_enabled(&st.clipboard_history, enabled);
+                if let Err(e) = result { s.error = Some(e); }
             }
         }
         Some(Intent::Clip(text)) => {
@@ -1016,9 +1474,11 @@ fn drain_screen_input(host: &dyn ClientHost, st: &mut State) -> bool {
             if let View::Utility(ScreenInstance::Themes(s)) = &mut st.view { s.paste(text); }
         }
         Some(Intent::Writes(writes)) => {
-            for (key, value) in writes {
-                host.set_setting(MOD_ID, key, &value.to_string());
+            if host.local_player().is_none() {
+                st.toasts.push("Settings", "Settings unavailable outside a world", host.millis());
+                return false;
             }
+            apply_settings_writes(host, st, writes);
         }
         Some(Intent::Apply(text)) => {
             copy_spotlight(host, st, &text);
@@ -1073,21 +1533,107 @@ fn drain_screen_input(host: &dyn ClientHost, st: &mut State) -> bool {
     true
 }
 
+fn drain_utility_input(host: &dyn ClientHost, st: &mut State) {
+    enum Intent { Copy(String), InventoryCopy(String), Clear(u64), Paste, Folder, Url(String), Report(String) }
+    let mut intents = Vec::new();
+    match &mut st.view {
+        View::Utility(ScreenInstance::InventorySearch(s)) => {
+            if let Some(text) = s.pending_clipboard.take() { intents.push(Intent::InventoryCopy(text)); }
+            if let Some(epoch) = s.pending_clear.take() { intents.push(Intent::Clear(epoch)); }
+        }
+        View::Utility(ScreenInstance::LocalUtilities(s)) => {
+            s.drain_host_input(host);
+            if let Some(text) = s.pending_clipboard.take() { intents.push(Intent::Copy(text)); }
+            if std::mem::take(&mut s.pending_paste) { intents.push(Intent::Paste); }
+            if std::mem::take(&mut s.pending_open_screenshots) { intents.push(Intent::Folder); }
+        }
+        View::Utility(ScreenInstance::Mods(s)) => {
+            if let Some(url) = s.pending_open_url.take() { intents.push(Intent::Url(url)); }
+        }
+        View::Utility(ScreenInstance::Diagnostics(s)) => {
+            if let Some(text) = s.pending_clipboard.take() { intents.push(Intent::Copy(text)); }
+            if let Some(report) = s.pending_report.take() { intents.push(Intent::Report(report)); }
+        }
+        _ => {}
+    }
+    for intent in intents {
+        match intent {
+            Intent::Copy(text) => {
+                if !copy_spotlight(host, st, &text) { st.toasts.push("Clipboard", "Clipboard unavailable; not copied", host.millis()); }
+            }
+            Intent::InventoryCopy(text) => {
+                let success = copy_spotlight(host, st, &text);
+                if let View::Utility(ScreenInstance::InventorySearch(s)) = &mut st.view { s.clipboard_result(success); }
+            }
+            Intent::Clear(epoch) => {
+                let result = if host.local_player().is_none() {
+                    Err(crate::inventory_index::IndexError::Invalid("Join a world first".into()))
+                } else {
+                    let mut index = st.inventory_index.borrow_mut();
+                    index.tick(host, crate::utilities::now_millis()).and_then(|_| {
+                        if index.epoch() != epoch { Err(crate::inventory_index::IndexError::Invalid("World changed; clear cancelled".into())) }
+                        else { index.clear_remembered(config_files(host)) }
+                    })
+                };
+                if let View::Utility(ScreenInstance::InventorySearch(s)) = &mut st.view { s.clear_result(result); }
+            }
+            Intent::Paste => {
+                let text = host.clipboard_text();
+                if let View::Utility(ScreenInstance::LocalUtilities(s)) = &mut st.view { s.paste(text); }
+            }
+            Intent::Folder => {
+                if !host.open_folder(mod_api::ClientFolder::Screenshots) { st.toasts.push("Screenshots", "Could not open screenshots folder", host.millis()); }
+            }
+            Intent::Url(url) => {
+                let success = commands::mods::web_url(&url).is_some() && host.open_url(&url);
+                if let View::Utility(ScreenInstance::Mods(s)) = &mut st.view {
+                    s.set_status(if success { "Opened confirmed link" } else { "Could not open link" }.into());
+                }
+            }
+            Intent::Report(report) => {
+                st.report_serial = st.report_serial.wrapping_add(1);
+                let result = write_report(config_files(host), &report, crate::utilities::now_millis(), st.report_serial);
+                if let View::Utility(ScreenInstance::Diagnostics(s)) = &mut st.view { s.report_result(result); }
+            }
+        }
+    }
+}
+
+fn write_report(files: &dyn mod_api::ConfigFiles, report: &str, time: i64, serial: u64) -> Result<(), String> {
+    let path = mod_api::ConfigPath::new(&format!("spotlight/reports/report-{time}-{serial}.txt")).map_err(|e| e.to_string())?;
+    if files.stat(&path).map_err(|e| e.to_string())?.is_some() { return Err("Report destination already exists; not overwritten".into()); }
+    match files.read(&path) {
+        Err(mod_api::ConfigFileError::NotFound) => {},
+        Ok(_) => return Err("Report destination already exists; not overwritten".into()),
+        Err(error) => return Err(error.to_string()),
+    }
+    files.write(&path, report.as_bytes()).map_err(|e| e.to_string())
+}
+
 fn apply_music_op(host: &dyn ClientHost, st: &mut State, op: MusicOp) {
     match op {
         MusicOp::Play(id) => {
-            st.music.select(&id);
-            st.music.play(host);
+            if !st.music.select(&id) || !st.music.play(host) {
+                st.toasts.push("Music", "Track unavailable; request not applied", host.millis());
+            }
         }
         MusicOp::TogglePause => {
-            st.music.toggle_pause(host);
+            if !st.music.toggle_pause(host) {
+                st.toasts.push("Music", "Pause request rejected; playback state unchanged", host.millis());
+            }
         }
         MusicOp::Stop => {
-            st.music.stop(host);
+            if !st.music.stop(host) {
+                st.toasts.push("Music", "Stop request rejected; playback state unchanged", host.millis());
+            }
         }
         MusicOp::Endless(v) => {
+            let previous = st.music.endless();
             st.music.set_endless(v);
-            let _ = st.music.save_prefs(host.config_files());
+            if let Err(error) = st.music.save_prefs(config_files(host)) {
+                st.music.set_endless(previous);
+                st.toasts.push("Music", &format!("Preferences not saved: {error}"), host.millis());
+            }
         }
     }
 }
@@ -1097,11 +1643,29 @@ fn apply_music_op(host: &dyn ClientHost, st: &mut State, op: MusicOp) {
 // ---------------------------------------------------------------------------
 
 pub fn on_key(host: &dyn ClientHost, st: &mut State, event: &ScreenKeyPressedPreEvent<'_>) {
-    update_chat_scope(host, st, Snapshot::read(host).in_world);
+    if event.repeat && matches!(st.view, View::Utility(ScreenInstance::Quit(_) | ScreenInstance::Settings(_)))
+        && !matches!(event.key, "key.keyboard.left" | "key.keyboard.right" | "key.keyboard.up" | "key.keyboard.down") { return; }
+    let opened_by_mapping = st.close_key.is_none() && host.local_player().is_some()
+        && host.key_mapping_matches(MOD_ID, "palette", event.key, event.modifiers);
+    if st.close_key_pristine && st.palette.query.is_empty() && st.palette.is_root() && !event.repeat
+        && (st.close_key.as_deref() == Some(event.key) || opened_by_mapping) && st.opening_key.is_none()
+        && settings::close_on_open_key(host) && matches!(st.view, View::Palette) {
+        request_close(st);
+        st.suppress_open_char = true;
+        return;
+    }
+    if !st.palette.query.is_empty() || matches!(event.key, "key.keyboard.backspace" | "key.keyboard.delete") { st.close_key_pristine = false; }
+
+    refresh_local_utilities(host, st);
+    let snap = Snapshot::read(host);
+    update_chat_scope(host, st, snap.in_world);
+    refresh_storage_screen(host, st, &snap);
     let key = event.key;
     let modifiers = event.modifiers;
     if st.drag_button.take().is_some() {
         match &mut st.view {
+            View::Utility(ScreenInstance::TextEditor(s)) => s.release(),
+            View::Utility(ScreenInstance::Settings(s)) => s.cancel_drag(),
             View::Utility(ScreenInstance::Vault(s)) => s.cancel_drag(),
             View::Utility(ScreenInstance::Chest(s)) => s.cancel_drag(),
             View::Utility(ScreenInstance::Themes(s)) => { s.release(); }
@@ -1109,10 +1673,11 @@ pub fn on_key(host: &dyn ClientHost, st: &mut State, event: &ScreenKeyPressedPre
             View::Utility(ScreenInstance::Macros(s)) => s.release(),
             _ => {}
         }
+        if key == "key.keyboard.escape" { return; }
     }
     match &mut st.view {
         View::Palette => {
-            st.palette.update_access(&Snapshot::read(host));
+            st.palette.update_access(&snap);
             let primary = if cfg!(target_os = "macos") { 8 } else { 2 };
             if modifiers == primary {
                 match key {
@@ -1125,6 +1690,7 @@ pub fn on_key(host: &dyn ClientHost, st: &mut State, event: &ScreenKeyPressedPre
                     _ => {}
                 }
             }
+
             let action = st.palette.key(key, modifiers);
             queue_palette_action(host, st, action);
         }
@@ -1162,6 +1728,7 @@ pub fn on_key(host: &dyn ClientHost, st: &mut State, event: &ScreenKeyPressedPre
             }
             if modifiers == primary && key == "key.keyboard.v" {
                 match s {
+                    ScreenInstance::InventorySearch(screen) => { if let Some(text) = host.clipboard_text() { screen.paste(&text); } return; }
                     ScreenInstance::Music(music) => { if let Some(text) = host.clipboard_text() { music.paste(&text); } return; }
                     ScreenInstance::Sounds(sound) if sound.selected_text().is_some() => { if let Some(text) = host.clipboard_text() { sound.paste(&text); } return; }
                     _ => {}
@@ -1192,11 +1759,23 @@ pub fn on_key(host: &dyn ClientHost, st: &mut State, event: &ScreenKeyPressedPre
     }
 }
 
+pub fn on_key_release_with_modifiers(st: &mut State, key: &str, modifiers: u32) {
+    if let View::Utility(ScreenInstance::HotkeyCapture(screen)) = &mut st.view { screen.key_released(key, modifiers); }
+    on_key_release(st, key);
+}
+
 pub fn on_key_release(st: &mut State, key: &str) {
+    if st.opening_key.as_deref() == Some(key) {
+        st.opening_key = None;
+        st.suppress_open_char = false;
+    }
     if let View::Game(GameInstance::Dino(game)) = &mut st.view { game.key_release(key); }
 }
 
 pub fn on_ch(host: &dyn ClientHost, st: &mut State, event: &ScreenCharTypedPreEvent<'_>) {
+    if std::mem::take(&mut st.suppress_open_char) { return; }
+    st.close_key_pristine = false;
+    refresh_local_utilities(host, st);
     match &mut st.view {
         View::Palette => st.palette.ch(event.c),
         View::Game(_) => {}
@@ -1212,15 +1791,23 @@ pub fn on_ch(host: &dyn ClientHost, st: &mut State, event: &ScreenCharTypedPreEv
 }
 
 pub fn on_click(host: &dyn ClientHost, st: &mut State, event: &ScreenMouseButtonPressedPreEvent<'_>) {
-    update_chat_scope(host, st, Snapshot::read(host).in_world);
+    st.close_key_pristine = false;
+    refresh_local_utilities(host, st);
+    let snap = Snapshot::read(host);
+    update_chat_scope(host, st, snap.in_world);
+    refresh_storage_screen(host, st, &snap);
     if event.button != 0 && event.button != 1 { return; }
-    if event.button == 1 && !matches!(st.view, View::Utility(ScreenInstance::Vault(_) | ScreenInstance::Chest(_))) { return; }
-    let size = [event.screen.rect[2], event.screen.rect[3]];
-    let mouse = event.screen.mouse;
+    if event.button == 1 && !matches!(st.view, View::Palette | View::Utility(ScreenInstance::Vault(_) | ScreenInstance::Chest(_))) { return; }
+    let size = input_size(st, event.screen.rect);
+    let mouse = if matches!(st.view, View::Palette) { event.screen.mouse.map(|v| v / st.palette_scale) } else { event.screen.mouse };
     match &mut st.view {
         View::Palette => {
-            st.palette.update_access(&Snapshot::read(host));
-            if st.music.now_playing().is_some() && st.palette.music_hit(mouse, size) {
+            st.palette.update_access(&snap);
+            if event.button == 1 {
+                st.palette.context_menu(mouse, size);
+                return;
+            }
+            if !st.palette.overlay_open() && st.music.now_playing().is_some() && st.palette.music_hit(mouse, size) {
                 open_screen(st, ScreenKind::CurrentSong, host);
                 return;
             }
@@ -1238,6 +1825,7 @@ pub fn on_click(host: &dyn ClientHost, st: &mut State, event: &ScreenMouseButton
         View::Utility(s) => {
             feed_clipboard(host, s);
             let captured = match s {
+                ScreenInstance::Settings(settings) => settings.begin_drag(mouse, size),
                 ScreenInstance::Vault(vault) => vault.begin_drag(mouse, size, event.button == 1, event.modifiers & 1 != 0),
                 ScreenInstance::Chest(chest) => chest.begin_drag(mouse, size, event.button == 1, event.modifiers & 1 != 0),
                 _ => false,
@@ -1248,6 +1836,11 @@ pub fn on_click(host: &dyn ClientHost, st: &mut State, event: &ScreenMouseButton
                 ScreenInstance::Chat(chat) => chat.click(mouse, size, &mut st.history),
                 ScreenInstance::Vault(vault) => vault.click_with_button(mouse, size, event.button == 1, event.modifiers & 1 != 0),
                 ScreenInstance::Chest(chest) => chest.click_with_button(mouse, size, event.button == 1, event.modifiers & 1 != 0),
+                ScreenInstance::TextEditor(editor) => {
+                    let action = editor.click(mouse, size);
+                    st.drag_button = Some(0);
+                    action
+                }
                 ScreenInstance::Themes(themes) => {
                     let action = themes.click(mouse, size);
                     if event.button == 0 { st.drag_button = Some(0); }
@@ -1272,8 +1865,10 @@ pub fn on_click(host: &dyn ClientHost, st: &mut State, event: &ScreenMouseButton
 
 pub fn on_drag(st: &mut State, event: &ScreenMouseDraggedPreEvent<'_>) {
     if st.drag_button != Some(event.button) { return; }
-    let size = [event.screen.rect[2], event.screen.rect[3]];
+    let size = input_size(st, event.screen.rect);
     match &mut st.view {
+        View::Utility(ScreenInstance::Settings(s)) => s.drag(event.screen.mouse, size),
+        View::Utility(ScreenInstance::TextEditor(s)) => s.drag(event.screen.mouse, size),
         View::Utility(ScreenInstance::Vault(s)) => s.drag(event.screen.mouse, size),
         View::Utility(ScreenInstance::Chest(s)) => s.drag(event.screen.mouse, size),
         View::Utility(ScreenInstance::Themes(s)) => { s.drag(event.screen.mouse, size); }
@@ -1286,8 +1881,10 @@ pub fn on_drag(st: &mut State, event: &ScreenMouseDraggedPreEvent<'_>) {
 pub fn on_release(st: &mut State, event: &ScreenMouseButtonReleasedPreEvent<'_>) {
     if st.drag_button != Some(event.button) { return; }
     st.drag_button = None;
-    let size = [event.screen.rect[2], event.screen.rect[3]];
+    let size = input_size(st, event.screen.rect);
     match &mut st.view {
+        View::Utility(ScreenInstance::Settings(s)) => st.release_action = Some(s.release()),
+        View::Utility(ScreenInstance::TextEditor(s)) => s.release(),
         View::Utility(ScreenInstance::Vault(s)) => { s.end_drag(event.screen.mouse, size, event.button == 1); }
         View::Utility(ScreenInstance::Chest(s)) => { s.end_drag(event.screen.mouse, size, event.button == 1); }
         View::Utility(ScreenInstance::Themes(s)) => { s.release(); }
@@ -1298,12 +1895,15 @@ pub fn on_release(st: &mut State, event: &ScreenMouseButtonReleasedPreEvent<'_>)
 }
 
 pub fn on_scroll(host: &dyn ClientHost, st: &mut State, event: &ScreenMouseScrolledPreEvent<'_>) {
+    let size = input_size(st, event.screen.rect);
     match &mut st.view {
         View::Palette => st.palette.scroll(event.scroll[1]),
         View::Game(_) => {}
         View::Utility(s) => {
             if let ScreenInstance::Heads(heads) = s {
-                heads.scroll_at(event.scroll[1], event.screen.mouse, [event.screen.rect[2], event.screen.rect[3]]);
+                heads.scroll_at(event.scroll[1], event.screen.mouse, size);
+            } else if let ScreenInstance::TextEditor(editor) = s {
+                editor.scroll_at(event.scroll[1], event.screen.mouse, size);
             } else {
                 s.scroll(event.scroll[1]);
             }
@@ -1325,23 +1925,63 @@ fn feed_clipboard(host: &dyn ClientHost, s: &mut ScreenInstance) {
 // Draw routing
 // ---------------------------------------------------------------------------
 
+// DrawContext has translation but no GUI scale; map palette primitives and input together.
+struct PaletteDraw<'a> { draw: &'a mut dyn DrawContext, scale: f32 }
+impl DrawContext for PaletteDraw<'_> {
+    fn size(&self) -> [f32; 2] { self.draw.size().map(|v| v / self.scale) }
+    fn fill(&mut self, rect: [f32; 4], color: u32) { self.draw.fill(rect.map(|v| v * self.scale), color); }
+    fn text(&mut self, text: &str, at: [f32; 2], color: u32, shadow: bool) {
+        if self.scale == 1.0 { self.draw.text(text, at, color, shadow); }
+        else { self.draw.text_scaled(text, at.map(|v| v * self.scale), color, shadow, self.scale); }
+    }
+    fn text_width(&self, text: &str) -> f32 { self.draw.text_width(text) }
+    fn item_stack(&mut self, stack: &mod_api::ItemStack, at: [f32; 2], size: f32) -> bool {
+        self.draw.item_stack(stack, at.map(|v| v * self.scale), size * self.scale)
+    }
+    fn push_clip(&mut self, rect: [f32; 4]) -> Result<(), mod_api::GuiClipRefusal> { self.draw.push_clip(rect.map(|v| v * self.scale)) }
+    fn pop_clip(&mut self) -> Result<(), mod_api::GuiClipRefusal> { self.draw.pop_clip() }
+}
+
 pub fn draw_view(host: &dyn ClientHost, st: &mut State, event: &mut ScreenRenderPostEvent<'_>) {
+    if st.safe_mode {
+        st.theme = crate::themes::Theme::default();
+        st.palette.theme = st.theme.clone();
+    }
+    if let View::Utility(ScreenInstance::ClipboardHistory(screen)) = &mut st.view {
+        screen.refresh_enabled(&st.clipboard_history, settings::bool_value(host, settings::RETAIN_CLIPBOARD_HISTORY, false));
+    }
     let size = event.draw.size();
+    st.draw_size = Some(size);
     let mouse = event.screen.mouse;
     let now = host.millis();
     match &mut st.view {
         View::Palette => {
             st.palette.update_access(&Snapshot::read(host));
             st.palette.poll_search();
-            let animation = if st.animations { ((now.saturating_sub(st.intro_started) as f32) / 180.0).clamp(0.0, 1.0) } else { 1.0 };
+            let speed = settings::percent_value(host, settings::ANIMATION_SPEED) as f32 / 100.0;
+            let animation = if st.animations { ((now.saturating_sub(st.intro_started) as f32) * speed / 180.0).clamp(0.0, 1.0) } else { 1.0 };
             let dy = (1.0 - animation) * 12.0;
             event.draw.fill([0.0, 0.0, size[0], size[1]], st.palette.theme.argb(crate::themes::ThemeColor::Overlay));
             if event.draw.push_clip([0.0, 0.0, size[0], size[1]]).is_ok() {
                 event.draw.translate([0.0, dy]);
-                let mc = mc_clock(host.clock().map_or(0, |clock| clock.day_time));
+                let mc = if host.local_player().is_some() { mc_clock(host.clock().map_or(0, |clock| clock.day_time)) } else { "—".into() };
                 let track = st.music.now_playing().map(|t| format!("{} {}", if st.music.paused() { "Paused" } else { "♫" }, t.label()));
-                st.palette.draw(event.draw, size, [mouse[0], mouse[1] - dy], now,
+                let scale = st.palette_scale;
+                let mut draw = PaletteDraw { draw: event.draw, scale };
+                st.palette.draw(&mut draw, size.map(|v| v / scale), [mouse[0] / scale, (mouse[1] - dy) / scale], now,
                     [&mc, &irl_clock()], track.as_deref(), &st.recommendations);
+                if st.palette.is_root() && settings::side_preview(host) && size[0] / scale >= st.palette.theme.metric(crate::themes::ThemeMetric::PaletteWidth) as f32 + 472.0 {
+                    if let Some(def) = st.palette.results.get(st.palette.selected).and_then(|&i| commands::catalog().get(i)) {
+                        let x = (size[0] / scale + st.palette.theme.metric(crate::themes::ThemeMetric::PaletteWidth) as f32) / 2.0 + 8.0;
+                        draw.fill([x, 70.0, 220.0, 82.0], st.palette.theme.argb(crate::themes::ThemeColor::PanelBackground));
+                        draw.text(def.name, [x + 8.0, 78.0], screens::TEXT, false);
+                        let text = screens::fit(&draw, def.description, 204.0);
+                        draw.text(&text, [x + 8.0, 96.0], screens::MUTED, false);
+                        let hint = if cfg!(target_os = "macos") { "Cmd+K · Actions" } else { "Ctrl+K · Actions" };
+                        draw.text(hint, [x + 8.0, 126.0], screens::MUTED, false);
+                    }
+                }
+                let _ = event.draw.translate([0.0, -dy]);
                 let _ = event.draw.pop_clip();
             }
         },
@@ -1370,9 +2010,11 @@ pub fn draw_view(host: &dyn ClientHost, st: &mut State, event: &mut ScreenRender
 // ---------------------------------------------------------------------------
 
 pub fn tick(host: &mut dyn ClientHost, st: &mut State) {
-    if !host.window_focused() || host.mod_screen() != Some(MOD_ID) {
+    if !host.window_focused() || !owns_input(host, st) {
         st.drag_button = None;
         match &mut st.view {
+            View::Utility(ScreenInstance::TextEditor(s)) => s.release(),
+            View::Utility(ScreenInstance::Settings(s)) => s.cancel_drag(),
             View::Utility(ScreenInstance::Vault(s)) => s.cancel_drag(),
             View::Utility(ScreenInstance::Chest(s)) => s.cancel_drag(),
             View::Utility(ScreenInstance::Themes(s)) => { s.release(); }
@@ -1383,26 +2025,56 @@ pub fn tick(host: &mut dyn ClientHost, st: &mut State) {
         }
     }
     let snap = Snapshot::read(host);
+    if st.refresh_music && owns_input(host, st) { refresh_music_catalog(host, st); }
+    if st.command_settings.bindings().any(|(_, binding)| !binding.chord.is_empty()) {
+        let pressed = settings::hotkeys::poll_pressed(host, cfg!(target_os = "macos"));
+        evaluate_hotkeys(host, st, &pressed, true, false);
+    }
+    if !snap.in_world {
+        if st.chat_scope.is_some() || st.inventory_active { disconnect(st); }
+        let _ = st.death_recorder.observe(None, None, None, None, crate::utilities::now_millis());
+        tick_menu(host, st, &snap);
+        return;
+    }
     st.animations = settings::animations(host);
-    st.theme = screens::themes_ui::ThemesUiScreen::current(host.config_files()).1;
+    st.palette_scale = settings::percent_value(host, settings::PALETTE_SIZE) as f32 / 100.0;
+    st.theme = session_theme(host, st.safe_mode);
     boot(host, st, &snap);
     update_chat_scope(host, st, snap.in_world);
+    st.retain_chat_history = settings::retain_chat_history(host);
+    if !st.retain_chat_history { st.history.clear_retained(); }
+    st.inventory_active = true;
+    let files = *st.vault_files.get_or_insert_with(|| vault_files(host));
+    // Don't invalidate an open editor's revision with a background archive commit.
+    if !matches!(st.view, View::Utility(ScreenInstance::Chest(_) | ScreenInstance::Kits(_) | ScreenInstance::Vault(_))) {
+        let menu = screens::vault::archive_menu(host).unwrap_or_default();
+        if let Err(error) = st.archive_capture.observe_menu(files, &snap.inventory_slots, &menu) {
+            st.toasts.push("Item archive", &format!("{error} · Reopen archive to retry"), host.millis());
+        }
+    }
+    let _ = st.inventory_index.borrow_mut().tick(host, crate::utilities::now_millis());
+    tick_local_deaths(host, st, &snap);
+    if st.refresh_metadata { refresh_item_metadata(host, st); }
 
-    if host.mod_screen() == Some(MOD_ID) && matches!(st.view, View::Palette) {
+    if owns_input(host, st) && matches!(st.view, View::Palette) {
         st.palette.poll_search();
+        st.palette.refresh_item_context(host);
     } else {
         st.palette.cancel_search();
     }
     if snap.in_world && matches!(st.view, View::Palette) {
         st.palette.grid_mode = settings::grid_mode(host);
-        st.palette.theme = screens::themes_ui::ThemesUiScreen::current(host.config_files()).1;
+        st.palette.theme = session_theme(host, st.safe_mode);
     }
-    if matches!(st.view, View::Palette) { update_recommendations(host, st, &snap); }
+    if matches!(st.view, View::Palette) && !st.palette.overlay_open() { update_recommendations(host, st, &snap); }
     drain_keygen(host, st);
 
     // Palette action queue (existing pattern).
     if let Some(action) = st.pending.take() {
         apply_palette_action(host, st, action, &snap);
+    }
+    if owns_input(host, st) {
+        for action in std::mem::take(&mut st.hotkey_actions) { apply_palette_action(host, st, action, &snap); }
     }
     let find = match &mut st.view {
         View::Utility(ScreenInstance::Find(s)) => s.pending.take().map(|id| (s.command, id)),
@@ -1417,10 +2089,11 @@ pub fn tick(host: &mut dyn ClientHost, st: &mut State) {
     };
     if let Some(op) = operation {
         let result = match op {
-            screens::custom_commands::Operation::Enable(source, enabled) => custom_commands::set_enabled(host.config_files(), &source, enabled),
-            screens::custom_commands::Operation::Remove(source) => custom_commands::remove(host.config_files(), &source),
+            screens::custom_commands::Operation::Enable(source, enabled) => custom_commands::set_enabled(config_files(host), &source, enabled),
+            screens::custom_commands::Operation::Remove(source) => custom_commands::remove(config_files(host), &source),
         };
         if let Err(error) = result { st.toasts.push("Custom commands", &error, host.millis()); }
+        st.bundle_fingerprint = None;
         st.bundle_tick = 20;
     }
     if st.bundle_tick >= 20 {
@@ -1433,15 +2106,11 @@ pub fn tick(host: &mut dyn ClientHost, st: &mut State) {
         let _ = host.send_chat(&cmd);
     }
     if let Some(prefill) = st.pending_open_chat.take() {
-        let _ = host.open_chat(&prefill);
-    }
-    if st.close_requested {
-        st.close_requested = false;
-        host.mod_screen_close(MOD_ID);
+        st.screen_requests.push(ScreenRequest::OpenChat(prefill));
     }
 
     // Heads worker results + profile keys.
-    st.heads.tick(host.config_files());
+    st.heads.tick(config_files(host));
     for reply in st.fetcher.drain() {
         if let Some(key) = reply.key {
             st.keyring.insert(reply.uuid, key);
@@ -1463,7 +2132,6 @@ pub fn tick(host: &mut dyn ClientHost, st: &mut State) {
     }
     if let View::Utility(ScreenInstance::Players(s)) = &mut st.view { s.refresh(player_rows(host), host.client_session().client_latency()); }
     // Screen tick + snapshot-driven refresh + pending drains.
-    let files = host.config_files();
     if let View::Utility(s) = &mut st.view {
         if let ScreenInstance::Notifications(screen) = s {
             screen.refresh(st.toasts.history().cloned().collect());
@@ -1482,14 +2150,67 @@ pub fn tick(host: &mut dyn ClientHost, st: &mut State) {
         }
     }
     refresh_screen(host, st, &snap);
-    drain_screen_tick(host, st, files);
+    if let View::Utility(ScreenInstance::Enchants(screen)) = &mut st.view { screen.update(host, &snap); }
+    drain_utility_tick(host, st);
+    drain_screen_tick(host, st);
+    drain_item_copies(host, st, &snap);
+}
+
+fn tick_menu(host: &mut dyn ClientHost, st: &mut State, snap: &Snapshot) {
+    if !owns_input(host, st) { st.palette.cancel_search(); return; }
+    for action in std::mem::take(&mut st.hotkey_actions) { apply_palette_action(host, st, action, snap); }
+    if matches!(st.view, View::Palette) { st.palette.poll_search(); }
+    else { st.palette.cancel_search(); }
+    if let Some(action) = st.pending.take() { apply_palette_action(host, st, action, snap); }
+    if !st.pending_sends.is_empty() || !st.pending_item_copies.is_empty() || st.pending_open_chat.is_some() || st.pending_chat_send {
+        st.toasts.push("Spotlight", "Join a world first", host.millis());
+        st.pending_sends.clear();
+        st.pending_item_copies.clear();
+        st.pending_open_chat = None;
+        st.pending_chat_send = false;
+    }
+    if let View::Game(game) = &mut st.view {
+        game.tick();
+        if game.over() && !st.game_over_toasted {
+            st.game_over_toasted = true;
+            st.toasts.push("Game", &game.status(), host.millis());
+        }
+    }
+    if let View::Utility(screen) = &mut st.view {
+        if let ScreenInstance::Notifications(notifications) = screen {
+            notifications.refresh(st.toasts.history().cloned().collect());
+        }
+        screen.tick();
+    }
+    refresh_local_utilities(host, st);
+    drain_utility_tick(host, st);
+    // These views have no world-backed refresh or mutation queues.
+    match &mut st.view {
+        View::Utility(ScreenInstance::Tasks(tasks)) => {
+            if tasks.pending_stop.take().is_some() { st.search = None; }
+            tasks.refresh(tasks_snapshot(&st.heads, st.search.as_ref()));
+        }
+        View::Utility(ScreenInstance::Music(screen)) => screen.sync(now_playing(&st.music), st.music.endless()),
+        View::Utility(ScreenInstance::CurrentSong(screen)) => screen.sync(now_playing(&st.music)),
+        _ => {}
+    }
 }
 
 fn reload_bundles(host: &dyn ClientHost, st: &mut State) {
-    match custom_commands::reload(host.config_files()) {
-        Ok(bundles) => {
+    if st.safe_mode { return; }
+    let files = config_files(host);
+    let result = custom_commands::fingerprint(files).and_then(|fingerprint| {
+        if st.bundle_fingerprint.as_ref() == Some(&fingerprint) { return Ok(None); }
+        let bundles = custom_commands::reload(files)?;
+        let fingerprint = custom_commands::fingerprint(files)?;
+        Ok(Some((bundles, fingerprint)))
+    });
+    match result {
+        Ok(None) => return,
+        Ok(Some((bundles, fingerprint))) => {
+            st.bundle_fingerprint = Some(fingerprint);
             st.bundle_error = None;
-            let custom: Vec<_> = bundles.iter().filter(|b| b.enabled).flat_map(|b| b.commands.iter().cloned()).collect();
+            let custom: Vec<_> = bundles.iter().filter(|b| b.enabled && b.error.is_none()).flat_map(|b| b.commands.iter().cloned()).collect();
             if st.palette.custom != custom {
                 st.palette.custom = custom;
                 st.palette.refresh();
@@ -1498,6 +2219,7 @@ fn reload_bundles(host: &dyn ClientHost, st: &mut State) {
             st.bundles = bundles;
         }
         Err(error) => {
+            st.bundle_fingerprint = None;
             if st.bundle_error.as_deref() != Some(&error) { st.toasts.push("Custom commands", &error, host.millis()); }
             st.bundle_error = Some(error);
             st.bundles.clear();
@@ -1513,8 +2235,13 @@ fn boot(host: &mut dyn ClientHost, st: &mut State, snap: &Snapshot) {
         return;
     }
     st.booted = true;
-    st.history.join(local_uuid(host), &server_label(host), false);
-    let files = host.config_files();
+    st.retain_chat_history = settings::retain_chat_history(host);
+    // Never retain under the fallback "local" label: it is not a connection identity.
+    if let Some(server) = host.client_session().client_server().and_then(|s| s.address.or(s.save_folder)).filter(|s| !s.trim().is_empty()) {
+        st.history.join(local_uuid(host), &server, st.retain_chat_history);
+    }
+    reload_command_settings(host, st);
+    let files = config_files(host);
     st.heads.load_caches(files);
     let _ = st.music.load_prefs(files);
     // Own keypair: load on the hook thread; generate off-thread when missing.
@@ -1544,7 +2271,7 @@ fn drain_keygen(host: &mut dyn ClientHost, st: &mut State) {
     match rx.try_recv() {
         Ok(keys) => {
             if !st.keygen_ephemeral {
-                let _ = keys.save(host.config_files());
+                let _ = keys.save(config_files(host));
             }
             st.chat_keys = Some(keys);
             st.keygen_rx = None;
@@ -1554,10 +2281,121 @@ fn drain_keygen(host: &mut dyn ClientHost, st: &mut State) {
     }
 }
 
+fn tick_local_deaths(host: &dyn ClientHost, st: &mut State, snap: &Snapshot) {
+    let Some(current_scope) = local_utility_scope(host) else {
+        let _ = st.death_recorder.observe(None, None, None, None, crate::utilities::now_millis());
+        return;
+    };
+    let location = snap.position.zip(snap.dimension.as_ref()).map(|(p, dimension)| crate::storage::SavedLocation {
+        id: "death".into(), name: "Death".into(), x: p[0], y: p[1], z: p[2],
+        dimension: dimension.clone(), scope: current_scope.clone(),
+    });
+    let alive = snap.health.and_then(|(health, _, _)| health.is_finite().then_some(health > 0.0));
+    let observed = st.death_recorder.observe(Some((st.session_id, current_scope)), alive, location, None, crate::utilities::now_millis());
+    if let Err(error) = &observed { st.toasts.push("Death history", &error.to_string(), host.millis()); }
+    st.death_retry = st.death_retry.saturating_add(1);
+    if matches!(observed, Ok(true)) || st.death_retry >= 100 {
+        st.death_retry = 0;
+        if st.death_recorder.pending_count() == 0 { return; }
+        for error in st.death_recorder.flush(config_files(host)) { st.toasts.push("Death history", &error, host.millis()); }
+        if let View::Utility(ScreenInstance::LocalUtilities(screen)) = &mut st.view {
+            screen.set_pending_deaths(st.death_recorder.pending_count());
+        }
+    }
+}
+
+fn diagnostic_data(host: &dyn ClientHost, tool: commands::diagnostics::Tool, query: &str, metrics: &commands::diagnostics::Metrics) -> commands::diagnostics::DiagnosticData {
+    use commands::diagnostics::{DiagnosticData, Tool};
+    // The client_session accessor itself is WorldOnly, even for frame statistics.
+    if host.local_player().is_none() {
+        return match tool {
+            Tool::Performance => DiagnosticData::new(commands::diagnostics::performance_lines(None)),
+            Tool::Report => DiagnosticData::report(host.game_version(), host.horizon_version(), None, metrics),
+            Tool::Diagnostics => commands::diagnostics::read_data(tool, host, query, metrics),
+            _ => DiagnosticData::new(vec!["Join a world first".into()]),
+        };
+    }
+    commands::diagnostics::read_data(tool, host, query, metrics)
+}
+
+fn diagnostic_metrics(st: &State) -> commands::diagnostics::Metrics {
+    commands::diagnostics::Metrics { safe_mode: st.safe_mode, inventory_cache_entries: Some(st.inventory_index.borrow().sources().len()), ..Default::default() }
+}
+
+fn drain_utility_tick(host: &mut dyn ClientHost, st: &mut State) {
+    let refresh = matches!(&st.view, View::Utility(ScreenInstance::Diagnostics(s)) if s.pending_refresh);
+    let metrics = refresh.then(|| diagnostic_metrics(st));
+    match &mut st.view {
+        View::Utility(ScreenInstance::Diagnostics(s)) => {
+            if let Some(metrics) = metrics {
+                s.set_data(diagnostic_data(host, s.tool(), s.query(), &metrics));
+            }
+        }
+        View::Utility(ScreenInstance::Settings(s)) => {
+            if let Some((key, modifiers)) = s.pending_binding.take() {
+                if host.set_keybind(MOD_ID, "palette", &key, modifiers) {
+                    s.set_binding_label(&key, modifiers);
+                    s.set_keybinds(host.all_keybinds());
+                } else {
+                    st.toasts.push("Spotlight", "Opening key unchanged: binding rejected", host.millis());
+                }
+            }
+        }
+        View::Utility(ScreenInstance::Quit(s)) => { s.drain_host_quit(host); }
+        View::Utility(ScreenInstance::LocalUtilities(s)) => {
+            if std::mem::take(&mut s.pending_screenshot) {
+                let message = match host.request_screenshot() {
+                    Ok(()) => "Screenshot requested; native save notification confirms completion".into(),
+                    Err(error) => format!("Screenshot request failed: {error:?}"),
+                };
+                st.toasts.push("Screenshots", &message, host.millis());
+            }
+        }
+        View::Utility(ScreenInstance::InventorySearch(s)) => {
+            if let Some(request) = s.pending_open.take() {
+                let result = st.inventory_index.borrow().resolve_open(host, &request);
+                match result {
+                    Ok(crate::inventory_index::LiveSource::Container(_)) if st.overlay => {
+                        st.screen_requests.push(ScreenRequest::DismissOverlay);
+                    }
+                    Ok(_) => st.screen_requests.push(ScreenRequest::OpenInventory { index: st.inventory_index.clone(), request }),
+                    Err(error) => s.open_result(Err(error)),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn refresh_storage_screen(host: &dyn ClientHost, st: &mut State, snap: &Snapshot) {
+    let location_scope = (snap.in_world && matches!(st.view, View::Utility(ScreenInstance::Locations(_)))).then(|| scope(host));
+    match &mut st.view {
+        View::Utility(ScreenInstance::Look(screen)) => screen.refresh(snap),
+        View::Utility(ScreenInstance::Locations(screen)) => screen.refresh(location_scope.as_deref().unwrap_or(""), snap),
+        View::Utility(ScreenInstance::Fill(screen)) if snap.in_world => screen.sync_host(host),
+        View::Utility(ScreenInstance::ClipboardHistory(screen)) => {
+            let enabled = settings::bool_value(host, settings::RETAIN_CLIPBOARD_HISTORY, false);
+            st.clipboard_history.load(config_files(host), enabled);
+            screen.refresh_enabled(&st.clipboard_history, enabled);
+        }
+        View::Utility(ScreenInstance::Banner(b)) => b.refresh_world(host, snap),
+        View::Utility(ScreenInstance::Chest(c)) => c.refresh_world(snap),
+        View::Utility(ScreenInstance::Kits(k)) => k.refresh_world(snap),
+        View::Utility(ScreenInstance::Vault(v)) => v.refresh_world(host, snap),
+        _ => {}
+    }
+}
+
 fn refresh_screen(host: &dyn ClientHost, st: &mut State, snap: &Snapshot) {
+    refresh_storage_screen(host, st, snap);
     // Disjoint field borrows: the screen lives in st.view; music/heads are read
     // from their own fields.
     match &mut st.view {
+        View::Utility(ScreenInstance::InventorySearch(s)) => s.set_origin(snap.dimension.as_deref(), snap.position),
+        View::Utility(ScreenInstance::LocalUtilities(s)) => {
+            let current = local_utility_scope(host);
+            s.refresh_world(current.as_deref(), snap);
+        }
         View::Utility(ScreenInstance::Chat(s)) => s.refresh(&st.history),
         View::Utility(ScreenInstance::Tasks(t)) => t.refresh(tasks_snapshot(&st.heads, st.search.as_ref())),
         View::Utility(ScreenInstance::Heads(h)) => {
@@ -1569,21 +2407,36 @@ fn refresh_screen(host: &dyn ClientHost, st: &mut State, snap: &Snapshot) {
             m.refresh_world(snap, Some(local_name(host)).filter(|n| !n.is_empty()));
             m.set_online_players(host.client_session().client_tab_list().map(|t| t.entries.into_iter().map(|e| e.name).collect()));
         }
-        View::Utility(ScreenInstance::Banner(b)) => b.update_inventory(&snap.inventory),
-        View::Utility(ScreenInstance::Chest(c)) => c.update_inventory_slots(&snap.inventory_slots),
-        View::Utility(ScreenInstance::Kits(k)) => k.update_inventory(&snap.inventory),
-        View::Utility(ScreenInstance::Vault(v)) => v.update_inventory_slots(&snap.inventory_slots),
+
         View::Utility(ScreenInstance::Recipes(r)) => {
             if std::mem::take(&mut r.pending_reload) { r.reload(host); }
             r.update_inventory(host);
         },
-        View::Utility(ScreenInstance::Enchants(e)) => e.sync(snap.in_world, host.enchantments()),
         View::Utility(ScreenInstance::Selector(s)) if snap.in_world && st.bundle_tick == 0 => s.update_catalogs(selector_catalogs(host)),
         _ => {}
     }
 }
 
-fn drain_screen_tick(host: &mut dyn ClientHost, st: &mut State, _files: &'static dyn mod_api::ConfigFiles) {
+fn drain_item_copies(host: &mut dyn ClientHost, st: &mut State, snap: &Snapshot) {
+    if st.pending_item_copies.is_empty() { return; }
+    let commands = std::mem::take(&mut st.pending_item_copies);
+    if let Err(reason) = screens::vault::creative_gate(snap.in_world, snap.gamemode) {
+        st.toasts.push("Item copies", &reason, host.millis());
+        return;
+    }
+    if !permissions::permission_granted(2, snap.permission_level) {
+        st.toasts.push("Item copies", "Cannot verify permission level 2; nothing sent", host.millis());
+        return;
+    }
+    for (sent, cmd) in commands.iter().enumerate() {
+        if let Err(error) = host.send_chat(cmd) {
+            st.toasts.push("Item copies", &format!("Sent {sent}/{} requests: {error}", commands.len()), host.millis());
+            break;
+        }
+    }
+}
+
+fn drain_screen_tick(host: &mut dyn ClientHost, st: &mut State) {
     match &mut st.view {
         View::Utility(ScreenInstance::Skull(sk)) => {
             if let Some(cmd) = sk.pending_give.take() {
@@ -1608,11 +2461,7 @@ fn drain_screen_tick(host: &mut dyn ClientHost, st: &mut State, _files: &'static
                 h.give_result(result);
             }
         }
-        View::Utility(ScreenInstance::Kits(k)) => {
-            for cmd in k.pending_sends.drain(..) {
-                let _ = host.send_chat(&cmd);
-            }
-        }
+        View::Utility(ScreenInstance::Kits(k)) => st.pending_item_copies.append(&mut k.pending_sends),
         View::Utility(ScreenInstance::Look(l)) => {
             if let Some([yaw, pitch]) = l.pending_look.take() {
                 let _ = host.set_local_rotation(yaw, pitch);
@@ -1637,13 +2486,109 @@ fn drain_screen_tick(host: &mut dyn ClientHost, st: &mut State, _files: &'static
 // Palette action application (existing lib.rs behavior, gates preserved)
 // ---------------------------------------------------------------------------
 
+fn session_theme(host: &dyn ClientHost, safe_mode: bool) -> crate::themes::Theme {
+    if safe_mode || host.local_player().is_none() { crate::themes::Theme::default() }
+    else { screens::themes_ui::ThemesUiScreen::current(config_files(host)).1 }
+}
+
+fn toggle_safe_mode(host: &dyn ClientHost, st: &mut State) {
+    st.safe_mode = !st.safe_mode;
+    st.theme = session_theme(host, st.safe_mode);
+    st.palette.theme = st.theme.clone();
+    st.pending_sends.clear();
+    st.pending_item_copies.clear();
+    st.pending_open_chat = None;
+    st.hotkey_actions.clear();
+    st.pending = None;
+    st.recipe_parent = None;
+    st.hotkey_parent = None;
+    st.view = View::Palette;
+    st.palette.reset();
+    st.bundle_fingerprint = None;
+    st.bundle_tick = 20;
+    st.toasts.push("Safe mode", if st.safe_mode {
+        "Enabled for this session; saved configurations unchanged"
+    } else { "Disabled; saved customizations restored" }, host.millis());
+}
+
 fn record_palette(host: &dyn ClientHost, st: &mut State, index: Option<usize>, item: Option<&str>) {
-    if let Err(error) = st.palette.record_success(host.config_files(), index, item) {
+    if host.local_player().is_none() { return; }
+    if let Err(error) = st.palette.record_success(config_files(host), index, item) {
         st.toasts.push("Spotlight", &format!("History not saved: {error}"), host.millis());
     }
 }
 
+fn apply_settings_writes(host: &dyn ClientHost, st: &mut State, writes: Vec<(&'static str, String)>) {
+    for (key, value) in writes {
+        host.set_setting(MOD_ID, key, &value);
+        if key == settings::RETAIN_CLIPBOARD_HISTORY && value == "false" {
+            st.clipboard_history = crate::clipboard::ClipboardHistory::default();
+        }
+        if key == settings::RETAIN_CHAT_HISTORY {
+            st.retain_chat_history = value == "true";
+            if !st.retain_chat_history { st.history.clear_retained(); }
+        }
+    }
+    st.animations = settings::animations(host);
+    st.palette.grid_mode = settings::grid_mode(host);
+    st.palette_scale = settings::percent_value(host, settings::PALETTE_SIZE) as f32 / 100.0;
+    if !settings::close_on_open_key(host) { st.close_key = None; }
+}
+
+fn adjust_palette_setting(host: &dyn ClientHost, st: &mut State, files: &'static dyn mod_api::ConfigFiles, id: &str, direction: i8) {
+    if !matches!(direction, -1 | 1) || !crate::palette_model::adjustable_setting(id) { return; }
+    if host.local_player().is_none() {
+        st.toasts.push("Settings", "Settings unavailable outside a world", host.millis());
+        return;
+    }
+    let mut screen = settings_screen(host, files);
+    screen.focus_setting(id);
+    let action = if crate::palette_model::slider_setting(id) {
+        let key = if direction < 0 { "key.keyboard.left" } else { "key.keyboard.right" };
+        // ponytail: five persisted 1% steps through the public screen API; batch if a setter is exposed.
+        let registrar_key = if id == "setting:palette_size" { settings::PALETTE_SIZE } else { settings::ANIMATION_SPEED };
+        let current = settings::percent_value(host, registrar_key);
+        let target = (current as i32 + i32::from(direction) * 5).clamp(50, 200) as u16;
+        let mut action = ScreenAction::None;
+        for _ in 0..current.abs_diff(target) {
+            action = screen.key(key, 0);
+            if matches!(action, ScreenAction::Toast(_)) { break; }
+        }
+        action
+    } else { screen.key("key.keyboard.enter", 0) };
+    let writes = screen.pending_writes.drain(..).map(|(k, v)| (k, v.to_string()))
+        .chain(screen.pending_percent_writes.drain(..).map(|(k, v)| (k, v.to_string()))).collect();
+    // A cleanup error may accompany a successful property write. Always drain it.
+    apply_settings_writes(host, st, writes);
+    apply_screen_action(host, st, action);
+}
+
 fn queue_palette_action(host: &dyn ClientHost, st: &mut State, action: palette::Action) {
+    if let Some(request) = st.palette.take_request() {
+        match request {
+            palette::Request::BindHotkey { id, title } => open_hotkey_capture(host, st, id, title),
+            palette::Request::AdjustSetting { id, direction } => {
+                adjust_palette_setting(host, st, config_files(host), id, direction);
+            }
+            palette::Request::FocusSetting(id) => {
+                open_screen(st, ScreenKind::Settings, host);
+                if let View::Utility(ScreenInstance::Settings(screen)) = &mut st.view {
+                    screen.focus_setting(id);
+                    if id == "setting:hotkey" { screen.key("key.keyboard.enter", 0); }
+                }
+            }
+            palette::Request::Native(request) => {
+                let result = match request.id.as_str() {
+                    "brew" => crate::utilities::brewing_path(host, &request.text),
+                    "map" if host.local_player().is_none() => Err("Join a world for block colors".into()),
+                    "map" => crate::utilities::map_colors(host, &request.text).map_err(|e| e.to_string()),
+                    _ => Err("Unknown calculator".into()),
+                };
+                st.palette.native_result(&request, result);
+            }
+        }
+        return;
+    }
     let screen = match action {
         palette::Action::OpenLocations => Some(ScreenKind::Locations),
         palette::Action::OpenMacros => Some(ScreenKind::Macros),
@@ -1651,7 +2596,7 @@ fn queue_palette_action(host: &dyn ClientHost, st: &mut State, action: palette::
         _ => None,
     };
     if let Some(screen) = screen {
-        st.view = View::Utility(build_screen(screen, host, &st.history));
+        open_screen(st, screen, host);
         return;
     }
     if let palette::Action::CopyCalculation(text) = &action {
@@ -1660,7 +2605,7 @@ fn queue_palette_action(host: &dyn ClientHost, st: &mut State, action: palette::
         return;
     }
     if action == palette::Action::Favorite {
-        if let Err(error) = st.palette.toggle_favorite(host.config_files()) {
+        if let Err(error) = st.palette.toggle_favorite(config_files(host)) {
             st.toasts.push("Spotlight", &format!("Favorite not saved: {error}"), host.millis());
         }
         return;
@@ -1704,7 +2649,7 @@ fn apply_palette_action(host: &mut dyn ClientHost, st: &mut State, action: palet
     match action {
         palette::Action::None | palette::Action::Favorite | palette::Action::CopyCalculation(_)
         | palette::Action::OpenLocations | palette::Action::OpenMacros | palette::Action::OpenSelector => {}
-        palette::Action::Close => host.mod_screen_close(MOD_ID),
+        palette::Action::Close => request_close(st),
         palette::Action::Execute(idx) => {
             if idx >= commands::catalog().len() {
                 if let Some(command) = st.palette.custom.get(idx - commands::catalog().len()).cloned() {
@@ -1713,16 +2658,25 @@ fn apply_palette_action(host: &mut dyn ClientHost, st: &mut State, action: palet
                 return;
             }
             let Some(def) = commands::catalog().get(idx) else { return };
+            if def.name == "safe_mode" {
+                toggle_safe_mode(host, st);
+                return;
+            }
+            if def.name == "find_inventory" && commands::unavailable_reason(def, snap).is_none() {
+                open_screen(st, ScreenKind::InventorySearch, host);
+                record_palette(host, st, Some(idx), None);
+                return;
+            }
             if matches!(def.name, "tp" | "add_location" | "spawn_location") {
                 if let Some(reason) = commands::unavailable_reason(def, snap) {
                     st.toasts.push(def.name, &reason, now);
                     return;
                 }
-                let mut locations = screens::LocationsScreen::new(host.config_files(), scope(host), snap);
+                let mut locations = screens::LocationsScreen::new(config_files(host), scope(host), snap);
                 if def.name == "spawn_location" {
                     match locations.teleport_id("spawn") {
                         ScreenAction::Send(cmd) => match host.send_chat(&cmd) {
-                            Ok(()) => { record_palette(host, st, Some(idx), None); host.mod_screen_close(MOD_ID); }
+                            Ok(()) => { record_palette(host, st, Some(idx), None); request_close(st); }
                             Err(e) => st.toasts.push(def.name, &format!("{e}"), now),
                         },
                         ScreenAction::Toast(text) => st.toasts.push(def.name, &text, now),
@@ -1764,7 +2718,7 @@ fn apply_palette_action(host: &mut dyn ClientHost, st: &mut State, action: palet
             if let Some(target) = command_open(def.name) {
                 if let Some(reason) = commands::unavailable_reason(def, snap) {
                     st.toasts.push(def.name, &reason.replace('\n', " · "), now);
-                    host.mod_screen_close(MOD_ID);
+                    request_close(st);
                 } else {
                     record_palette(host, st, Some(idx), None);
                     open(st, target, host);
@@ -1779,24 +2733,23 @@ fn apply_palette_action(host: &mut dyn ClientHost, st: &mut State, action: palet
                 commands::Outcome::Toast(text) => {
                     record_palette(host, st, Some(idx), None);
                     st.toasts.push(def.name, &text.replace('\n', " · "), now);
-                    host.mod_screen_close(MOD_ID);
+                    request_close(st);
                 }
                 commands::Outcome::Send(cmd) => {
                     if host.send_chat(&cmd).is_ok() { record_palette(host, st, Some(idx), None); }
                     st.toasts.push(def.name, &cmd, now);
-                    host.mod_screen_close(MOD_ID);
+                    request_close(st);
                 }
                 commands::Outcome::OpenChat(prefill) => {
-                    if host.open_chat(&prefill).is_ok() { record_palette(host, st, Some(idx), None); }
-                    host.mod_screen_close(MOD_ID);
+                    st.screen_requests.push(ScreenRequest::OpenChat(prefill));
                 }
                 commands::Outcome::Copy(_) => {
                     st.toasts.push(def.name, "Clipboard copy requires an input event", now);
-                    host.mod_screen_close(MOD_ID);
+                    request_close(st);
                 }
                 commands::Outcome::None => {
                     st.toasts.push(def.name, "Command unavailable", now);
-                    host.mod_screen_close(MOD_ID);
+                    request_close(st);
                 }
             }
         }
@@ -1807,10 +2760,14 @@ fn apply_palette_action(host: &mut dyn ClientHost, st: &mut State, action: palet
                 return;
             }
             match def.name {
+                "find_inventory" | "inventory_search" => {
+                    st.view = View::Utility(ScreenInstance::InventorySearch(screens::inventory_search::InventorySearchScreen::new(st.inventory_index.clone(), &item)));
+                    record_palette(host, st, Some(index), Some(&item));
+                }
                 "command_give" => {
                     let cmd = format!("/give @s {item} {quantity}");
                     match host.send_chat(&cmd) {
-                        Ok(()) => { record_palette(host, st, Some(index), Some(&item)); host.mod_screen_close(MOD_ID); }
+                        Ok(()) => { record_palette(host, st, Some(index), Some(&item)); request_close(st); }
                         Err(e) => st.toasts.push(def.name, &format!("{e}"), now),
                     }
                 }
@@ -1827,7 +2784,7 @@ fn apply_palette_action(host: &mut dyn ClientHost, st: &mut State, action: palet
                         Ok(()) => {
                             record_palette(host, st, Some(index), Some(&item));
                             st.toasts.push(def.name, "Creative give requested; server may reject", now);
-                            host.mod_screen_close(MOD_ID);
+                            request_close(st);
                         }
                         Err(e) => st.toasts.push(def.name, &e, now),
                     }
@@ -1836,26 +2793,39 @@ fn apply_palette_action(host: &mut dyn ClientHost, st: &mut State, action: palet
                     if let commands::Outcome::Toast(text) = commands::execute_checked(def, &item, snap) {
                         record_palette(host, st, Some(index), Some(&item));
                         st.toasts.push(def.name, &text, now);
-                        host.mod_screen_close(MOD_ID);
+                        request_close(st);
                     }
                 }
             }
         }
         palette::Action::Send(cmd) => {
+            if !snap.in_world {
+                st.toasts.push("Command", "Join a world first", now);
+                return;
+            }
             let input = cmd.strip_prefix('/').unwrap_or(&cmd);
             let end = input.find(char::is_whitespace).unwrap_or(input.len());
-            if let Some(command) = custom_commands::find(&st.bundles, &input[..end]).cloned() {
-                if run_custom(host, st, &command, input[end..].trim(), snap) { record_palette(host, st, None, None); }
-                return;
+            match custom_commands::resolve(&st.bundles, &input[..end]) {
+                Ok(Some(command)) => {
+                    let command = command.clone();
+                    if run_custom(host, st, &command, input[end..].trim(), snap) { record_palette(host, st, None, None); }
+                    return;
+                }
+                Err(error) => { st.toasts.push("Custom commands", &error, now); return; }
+                Ok(None) => {}
             }
             if host.send_chat(&cmd).is_ok() { record_palette(host, st, None, None); }
             st.toasts.push("Command", &cmd, now);
-            host.mod_screen_close(MOD_ID);
+            request_close(st);
         }
     }
 }
 
 fn run_custom(host: &mut dyn ClientHost, st: &mut State, command: &custom_commands::CustomCommand, args: &str, snap: &Snapshot) -> bool {
+    if st.safe_mode {
+        st.toasts.push("Safe mode", "Custom commands and macros are disabled", host.millis());
+        return false;
+    }
     let access = permissions::Access { menu_safe: command.menu_safe, min_permission: command.permission, gamemode: None };
     let ctx = permissions::Ctx { in_menu: !snap.in_world, permission_granted: permissions::permission_granted(command.permission, snap.permission_level), gamemode: snap.gamemode };
     if let Some(reason) = permissions::access_reason(access, &ctx).or_else(|| {
@@ -1871,14 +2841,18 @@ fn run_custom(host: &mut dyn ClientHost, st: &mut State, command: &custom_comman
     }
     let name = local_name(host);
     let expanded = custom_commands::expand_template(&command.template, args, Some(name.as_str()).filter(|n| !n.is_empty()), snap.position.map(|p| (p[0], p[1], p[2])), snap.dimension.as_deref());
-    for action in custom_commands::actions(&expanded) {
+    let actions = match custom_commands::checked_actions(&expanded) {
+        Ok(actions) => actions,
+        Err(error) => { st.toasts.push(&command.name, &error, host.millis()); return false; }
+    };
+    for action in actions {
         let text = match action { custom_commands::Action::Slash(s) | custom_commands::Action::Chat(s) => s };
         if let Err(error) = host.send_chat(&text) {
             st.toasts.push(&command.name, &format!("Send failed: {error:?}"), host.millis());
             return false;
         }
     }
-    host.mod_screen_close(MOD_ID);
+    request_close(st);
     true
 }
 
@@ -1903,7 +2877,8 @@ fn update_chat_scope(host: &dyn ClientHost, st: &mut State, in_world: bool) {
     if current != st.chat_scope {
         if st.chat_scope.is_some() { disconnect(st); }
         st.chat_scope = current;
-        if let Some((account, server)) = &st.chat_scope { st.history.join(*account, server, false); }
+        st.retain_chat_history = settings::retain_chat_history(host);
+        if let Some((account, server)) = &st.chat_scope { st.history.join(*account, server, st.retain_chat_history); }
     }
 }
 
@@ -1954,7 +2929,7 @@ fn route_ctx<'a>(
         private_key: keys.private(),
         online,
         session,
-        now_ms: host.millis(),
+        now_ms: crate::utilities::now_millis() as u64,
     }
 }
 
@@ -2078,6 +3053,362 @@ pub fn chat_send(host: &mut dyn ClientHost, st: &mut State, event: &mut mod_api:
             st.toasts.push("Chat", &e.to_string(), host.millis());
             Flow::Cancel
         }
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+    use crate::storage::tests::MockFiles;
+
+    struct TitleHost;
+    impl mod_api::Host for TitleHost {}
+    mod_api::impl_host_areas!(TitleHost);
+    impl mod_api::ClientHost for TitleHost {}
+    impl mod_api::prelude::MenusClientHost for TitleHost {
+        fn local_player(&self) -> Option<mod_api::PlayerRef> { None }
+    }
+    impl mod_api::prelude::ClientInputClientHost for TitleHost {
+        fn all_keybinds(&self) -> Vec<mod_api::RegisteredKeyBind> { Vec::new() }
+        fn mod_key(&self, _: &str, _: &str) -> Option<(String, mod_api::ClientModifiers)> { None }
+        fn set_keybind(&mut self, owner: &str, id: &str, key: &str, modifiers: u32) -> bool {
+            assert_eq!((owner, id, key, modifiers), (MOD_ID, "palette", "key.keyboard.k", 2));
+            true
+        }
+        fn millis(&self) -> u64 { 100 }
+        fn modifiers(&self) -> mod_api::ClientModifiers { mod_api::ClientModifiers::new(0) }
+    }
+    impl mod_api::prelude::ScreensClientHost for TitleHost {
+        fn current_screen(&self) -> Option<mod_api::ScreenIdentity> { None }
+        fn mod_screen(&self) -> Option<&str> { None }
+        fn is_key_down(&self, _: &str) -> bool { false }
+        fn window_focused(&self) -> bool { true }
+        fn mod_screen_open(&mut self, _: &str) -> bool { true }
+    }
+    mod_api::impl_client_host_areas!(TitleHost, except(menus, client_input, screens));
+
+    #[test]
+    fn safe_mode_blocks_all_custom_paths_without_world_or_file_reads() {
+        let mut state = State::default();
+        state.overlay = true;
+        state.pending_sends.push("/say queued macro".into());
+        let index = commands::catalog().iter().position(|def| def.name == "safe_mode").unwrap();
+        apply_palette_action(&mut TitleHost, &mut state, palette::Action::Execute(index), &Snapshot::default());
+        assert!(state.safe_mode);
+        assert!(state.overlay);
+        assert!(state.pending_sends.is_empty());
+        for kind in [ScreenKind::Macros, ScreenKind::CustomCommands, ScreenKind::Themes] {
+            open_screen(&mut state, kind, &TitleHost);
+            assert!(matches!(state.view, View::Palette));
+        }
+        let command = custom_commands::CustomCommand {
+            name: "test".into(), aliases: vec![], description: String::new(), template: "/say blocked".into(),
+            permission: 0, menu_safe: true, source: "test.json".into(),
+        };
+        assert!(!run_custom(&mut TitleHost, &mut state, &command, "", &Snapshot::default()));
+        assert!(diagnostic_metrics(&state).safe_mode);
+        disconnect(&mut state);
+        assert!(state.safe_mode, "safe mode lasts the client session, not one connection");
+        apply_palette_action(&mut TitleHost, &mut state, palette::Action::Execute(index), &Snapshot::default());
+        assert!(!state.safe_mode);
+        assert!(state.bundle_fingerprint.is_none());
+    }
+
+    #[test]
+    fn legacy_vault_is_not_shadowed_by_an_empty_bulk_store() {
+        use mod_api::ConfigFiles;
+        let files = MockFiles::new();
+        assert!(!use_legacy_vault(&files));
+        crate::storage::Vault::default().save(&files).unwrap();
+        assert!(use_legacy_vault(&files));
+        files.delete(&mod_api::ConfigPath::new(crate::storage::VAULT_FILE).unwrap()).unwrap();
+        assert!(use_legacy_vault(&files), "revision-only recovery must remain reachable");
+        let corrupt = MockFiles::new();
+        corrupt.put(crate::storage::VAULT_FILE, b"corrupt".to_vec());
+        assert!(use_legacy_vault(&corrupt));
+        assert_eq!(corrupt.get(crate::storage::VAULT_FILE).unwrap(), b"corrupt");
+    }
+
+    #[test]
+    fn item_copy_queue_cancels_on_lost_access_or_close() {
+        let mut state = State::default();
+        for (mode, level) in [(mod_api::GameMode::Creative, None), (mod_api::GameMode::Survival, Some(4))] {
+            state.pending_item_copies.push("/give @s stone 1".into());
+            let snap = Snapshot { in_world: true, gamemode: Some(mode), permission_level: level, ..Default::default() };
+            drain_item_copies(&mut TitleHost, &mut state, &snap);
+            assert!(state.pending_item_copies.is_empty());
+        }
+        state.pending_item_copies.push("/give @s stone 1".into());
+        screen_closed(&mut state);
+        assert!(state.pending_item_copies.is_empty());
+    }
+
+    #[test]
+    fn title_palette_dispatches_settings_and_binds_without_world_services() {
+        let mut state = State::default();
+        open_palette(&TitleHost, &mut state, true, None);
+        state.palette.paste("setting:hotkey");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while state.palette.results.is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            state.palette.poll_search();
+            std::thread::yield_now();
+        }
+        let action = state.palette.key("key.keyboard.enter", 0);
+        queue_palette_action(&TitleHost, &mut state, action);
+        let View::Utility(ScreenInstance::Settings(screen)) = &mut state.view else { panic!("expected settings") };
+        assert!(screen.recording);
+        screen.key("key.keyboard.k", 2);
+        assert!(screen.pending_binding.is_some());
+        drain_utility_tick(&mut TitleHost, &mut state);
+        assert!(matches!(&state.view, View::Utility(ScreenInstance::Settings(s)) if s.pending_binding.is_none()));
+        assert!(state.overlay);
+    }
+
+    #[derive(Default)]
+    struct SettingsHost {
+        values: std::cell::RefCell<std::collections::HashMap<String, String>>,
+        writes: std::cell::RefCell<Vec<(String, String)>>,
+    }
+    impl mod_api::Host for SettingsHost {}
+    impl mod_api::prelude::ConfigHost for SettingsHost {
+        fn set_setting(&self, owner: &str, key: &str, value: &str) {
+            assert_eq!(owner, MOD_ID);
+            self.values.borrow_mut().insert(key.into(), value.into());
+            self.writes.borrow_mut().push((key.into(), value.into()));
+        }
+    }
+    mod_api::impl_host_areas!(SettingsHost, except(config));
+    impl mod_api::ClientHost for SettingsHost {}
+    impl mod_api::prelude::ConfigClientHost for SettingsHost {
+        fn setting_bool(&self, key: &str) -> Option<bool> { self.values.borrow().get(key)?.parse().ok() }
+        fn setting_f64(&self, key: &str) -> Option<f64> { self.values.borrow().get(key)?.parse().ok() }
+    }
+    impl mod_api::prelude::MenusClientHost for SettingsHost {
+        fn local_player(&self) -> Option<mod_api::PlayerRef> {
+            Some(mod_api::__private::game::player_ref(mod_api::EntityRef::new(mod_api::WorldEpoch::new(1), 1), 1))
+        }
+    }
+    impl mod_api::prelude::ClientInputClientHost for SettingsHost {
+        fn millis(&self) -> u64 { 100 }
+    }
+    mod_api::impl_client_host_areas!(SettingsHost, except(config, menus, client_input));
+
+    #[test]
+    fn inline_settings_persist_registrar_bounds_and_preserve_other_properties() {
+        let files = Box::leak(Box::new(MockFiles::new()));
+        let host = SettingsHost::default();
+        let mut state = State::default();
+        state.safe_mode = true;
+        let mut mirror = SpotlightSettings::default();
+        mirror.recommendations = false;
+        mirror.save(files).unwrap();
+        for &(id, _, _) in crate::palette_model::SETTINGS {
+            if !crate::palette_model::adjustable_setting(id) || crate::palette_model::slider_setting(id) { continue; }
+            adjust_palette_setting(&host, &mut state, files, id, 1);
+        }
+        assert_eq!(host.writes.borrow().len(), 9);
+        assert!(SpotlightSettings::load(files).unwrap().replace_command_key);
+        assert!(!SpotlightSettings::load(files).unwrap().animations);
+        assert!(!SpotlightSettings::load(files).unwrap().recommendations);
+        assert!(state.palette.grid_mode);
+        assert!(state.safe_mode);
+        assert!(matches!(state.view, View::Palette));
+        for id in ["setting:palette_size", "setting:animation_speed"] {
+            adjust_palette_setting(&host, &mut state, files, id, 1);
+            let options = crate::storage::SpotlightOptions::load(files).unwrap();
+            assert_eq!(if id == "setting:palette_size" { options.palette_size } else { options.animation_speed }, 105);
+            for _ in 0..30 { adjust_palette_setting(&host, &mut state, files, id, -1); }
+            let count = host.writes.borrow().len();
+            adjust_palette_setting(&host, &mut state, files, id, -1);
+            assert_eq!(host.writes.borrow().len(), count);
+        }
+        assert_eq!(state.palette_scale, 0.5);
+        let count = host.writes.borrow().len();
+        for (id, direction) in [("setting:hotkey", 1), ("setting:unknown", 1), ("setting:grid", 0)] {
+            adjust_palette_setting(&host, &mut state, files, id, direction);
+        }
+        assert_eq!(host.writes.borrow().len(), count);
+        files.put(crate::storage::SETTINGS_FILE, b"corrupt=\\uZZZZ".to_vec());
+        adjust_palette_setting(&host, &mut state, files, "setting:grid", 1);
+        assert_eq!(host.writes.borrow().len(), count);
+    }
+
+    struct SettingsFiles {
+        inner: MockFiles,
+        saves: std::cell::Cell<usize>,
+        fail_after: usize,
+        fail_delete: bool,
+    }
+    impl mod_api::ConfigFiles for SettingsFiles {
+        fn read(&self, path: &mod_api::ConfigPath) -> Result<Vec<u8>, mod_api::ConfigFileError> { mod_api::ConfigFiles::read(&self.inner, path) }
+        fn write(&self, path: &mod_api::ConfigPath, bytes: &[u8]) -> Result<(), mod_api::ConfigFileError> {
+            if self.saves.get() >= self.fail_after { return Err(mod_api::ConfigFileError::Io("disk full".into())); }
+            self.saves.set(self.saves.get() + 1);
+            mod_api::ConfigFiles::write(&self.inner, path, bytes)
+        }
+        fn list(&self, path: &mod_api::ConfigPath, after: Option<&str>, limit: u32) -> Result<Vec<mod_api::ConfigEntry>, mod_api::ConfigFileError> { mod_api::ConfigFiles::list(&self.inner, path, after, limit) }
+        fn stat(&self, path: &mod_api::ConfigPath) -> Result<Option<mod_api::ConfigStat>, mod_api::ConfigFileError> { mod_api::ConfigFiles::stat(&self.inner, path) }
+        fn delete(&self, path: &mod_api::ConfigPath) -> Result<(), mod_api::ConfigFileError> {
+            if self.fail_delete { return Err(mod_api::ConfigFileError::Io("cannot delete".into())); }
+            mod_api::ConfigFiles::delete(&self.inner, path)
+        }
+    }
+
+    #[test]
+    fn inline_settings_save_failure_and_partial_slider_keep_mirror_registrar_coherent() {
+        let files = Box::leak(Box::new(SettingsFiles { inner: MockFiles::new(), saves: Default::default(), fail_after: 2, fail_delete: false }));
+        let host = SettingsHost::default();
+        let mut state = State::default();
+        adjust_palette_setting(&host, &mut state, files, "setting:palette_size", 1);
+        assert_eq!(crate::storage::SpotlightOptions::load(files).unwrap().palette_size, 102);
+        assert_eq!(settings::percent_value(&host, settings::PALETTE_SIZE), 102);
+        assert_eq!(host.writes.borrow().len(), 2);
+        adjust_palette_setting(&host, &mut state, files, "setting:animations", 1);
+        assert!(settings::animations(&host));
+        assert!(SpotlightSettings::load(files).unwrap().animations);
+        assert_eq!(host.writes.borrow().len(), 2);
+    }
+
+    #[test]
+    fn inline_settings_disable_clears_clipboard_cache_even_when_delete_fails() {
+        for fail_delete in [false, true] {
+            let files = Box::leak(Box::new(SettingsFiles { inner: MockFiles::new(), saves: Default::default(), fail_after: usize::MAX, fail_delete }));
+            let host = SettingsHost::default();
+            host.values.borrow_mut().insert(settings::RETAIN_CLIPBOARD_HISTORY.into(), "true".into());
+            host.values.borrow_mut().insert(settings::RETAIN_CHAT_HISTORY.into(), "true".into());
+            let mut state = State::default();
+            state.clipboard_history.add(files, true, "private", 1);
+            assert_eq!(state.clipboard_history.entries(true).len(), 1);
+            adjust_palette_setting(&host, &mut state, files, "setting:clipboard_history", -1);
+            assert!(!SpotlightSettings::load(files).unwrap().retain_clipboard_history);
+            assert!(!settings::bool_value(&host, settings::RETAIN_CLIPBOARD_HISTORY, true));
+            assert!(state.clipboard_history.entries(true).is_empty());
+            assert_eq!(files.inner.get("spotlight/clipboard-history.properties").is_some(), fail_delete);
+            state.retain_chat_history = true;
+            adjust_palette_setting(&host, &mut state, files, "setting:chat_history", -1);
+            assert!(!state.retain_chat_history);
+            assert!(!crate::storage::SpotlightOptions::load(files).unwrap().retain_chat_history);
+        }
+    }
+
+    #[test]
+    fn inline_settings_title_guard_and_pending_writes_are_not_discarded() {
+        let files = Box::leak(Box::new(MockFiles::new()));
+        let mut state = State::default();
+        adjust_palette_setting(&TitleHost, &mut state, files, "setting:grid", 1);
+        assert!(files.get(crate::storage::SETTINGS_FILE).is_none());
+        let mut screen = screens::SettingsScreen::new(files, Default::default());
+        screen.pending_writes.push((settings::ANIMATIONS, false));
+        state.view = View::Utility(ScreenInstance::Settings(screen));
+        drain_screen_input(&TitleHost, &mut state);
+        assert!(matches!(&state.view, View::Utility(ScreenInstance::Settings(s)) if s.pending_writes.len() == 1));
+        let host = SettingsHost::default();
+        drain_screen_input(&host, &mut state);
+        assert_eq!(&*host.writes.borrow(), &[(settings::ANIMATIONS.into(), "false".into())]);
+    }
+
+    #[test]
+    fn all_new_routes_resolve() {
+        for name in ["mods", "shutdown", "performance", "diagnostics", "report", "inspector", "registry", "components", "keybinds", "translations", "resources", "inventory_search", "death_history", "screenshots", "player_notes", "world_notes", "copy_location_formats", "calculators"] {
+            assert!(ScreenKind::from_id(name).is_some(), "{name}");
+            assert!(matches!(command_open(name), Some(Open::Utility(_))), "{name}");
+        }
+        assert!(ScreenKind::from_id("missing").is_none());
+        assert!(commands::find("inventory_search").is_some());
+    }
+
+    #[test]
+    fn title_rejects_world_screens_without_world_services() {
+        let mut state = State::default();
+        for kind in [ScreenKind::InventorySearch, ScreenKind::Diagnostics(commands::diagnostics::Tool::Registry), ScreenKind::LocalUtilities(screens::local_utilities::LocalUtilitiesTab::World)] {
+            open_screen(&mut state, kind, &TitleHost);
+            assert!(matches!(state.view, View::Palette));
+        }
+        open_screen(&mut state, ScreenKind::Diagnostics(commands::diagnostics::Tool::Performance), &TitleHost);
+        assert!(matches!(state.view, View::Utility(ScreenInstance::Diagnostics(_))));
+        open_screen(&mut state, ScreenKind::LocalUtilities(screens::local_utilities::LocalUtilitiesTab::Calculators), &TitleHost);
+        assert!(matches!(state.view, View::Utility(ScreenInstance::LocalUtilities(_))));
+        assert!(config_files(&TitleHost).write(&mod_api::ConfigPath::new("test").unwrap(), b"x").is_err());
+    }
+
+    #[test]
+    fn capture_saves_and_restores_parent() {
+        let files = Box::leak(Box::new(MockFiles::new()));
+        let mut capture = screens::settings_ui::HotkeyCaptureScreen::new(files, "spotlight:about".into(), "About".into(), false).unwrap();
+        assert_eq!(capture.key("key.keyboard.k", 2), ScreenAction::None);
+        let action = capture.key("key.keyboard.escape", 0);
+        assert_eq!(action, ScreenAction::Back);
+        let mut state = State::default();
+        state.hotkey_parent = Some(Box::new(View::Game(GameInstance::new(GameKind::Snake))));
+        state.view = View::Utility(ScreenInstance::HotkeyCapture(capture));
+        apply_screen_action(&TitleHost, &mut state, action);
+        assert!(matches!(state.view, View::Game(GameInstance::Snake(_))));
+        assert_eq!(crate::storage::CommandSettings::load(files).unwrap().binding("spotlight:about").unwrap().chord, "CTRL+K");
+    }
+
+    #[test]
+    fn title_tick_no_world_access_and_hotkey_gating() {
+        let mut state = State::default();
+        let files = MockFiles::new();
+        state.command_settings.set_hotkey(&files, "spotlight:about", "K", Default::default()).unwrap();
+        assert!(!hotkey_input(&TitleHost, &mut state, "key.keyboard.k", 0, true, false));
+        tick(&mut TitleHost, &mut state);
+        assert_eq!(screens::vault::archive_menu(&TitleHost), None);
+        assert!(state.hotkey_actions.is_empty());
+        assert!(take_screen_requests(&mut state).is_empty());
+        assert!(!state.booted);
+    }
+
+    #[test]
+    fn sdk_request_runs_after_state_borrow_and_reports_failure() {
+        let state = std::cell::RefCell::new(State::default());
+        state.borrow_mut().screen_requests.push(ScreenRequest::OpenPalette);
+        let requests = take_screen_requests(&mut state.borrow_mut());
+        for request in requests {
+            let result = perform_screen_request(&mut TitleHost, request);
+            assert_eq!(result, Ok(false));
+            screen_request_result(&TitleHost, &mut state.borrow_mut(), result);
+        }
+        assert!(perform_screen_request(&mut TitleHost, ScreenRequest::OpenChat("/tp".into())).is_err());
+        assert!(take_screen_requests(&mut state.borrow_mut()).is_empty());
+    }
+
+    #[test]
+    fn report_collision_preserves_previous_bytes() {
+        let files = MockFiles::new();
+        write_report(&files, "first", 10, 1).unwrap();
+        assert!(write_report(&files, "second", 10, 1).is_err());
+        assert_eq!(files.get("spotlight/reports/report-10-1.txt").unwrap(), b"first");
+        assert!(write_report(&MENU_FILES, "report", 10, 2).is_err());
+    }
+
+    #[test]
+    fn close_clears_deferred_work_but_preserves_shared_index() {
+        let mut state = State::default();
+        let index = state.inventory_index.clone();
+        state.overlay = true;
+        state.screen_requests.push(ScreenRequest::DismissOverlay);
+        state.hotkey_actions.push(palette::Action::Close);
+        state.close_key = Some("key.keyboard.k".into());
+        request_close(&mut state);
+        assert!(!take_close(&mut state));
+        assert!(!state.overlay);
+        assert!(state.close_key.is_none());
+        assert!(take_screen_requests(&mut state).is_empty());
+        assert!(state.hotkey_actions.is_empty());
+        assert!(std::rc::Rc::ptr_eq(&index, &state.inventory_index));
+    }
+
+    #[test]
+    fn palette_input_uses_matching_scaled_coordinates() {
+        let mut state = State::default();
+        state.overlay = true;
+        state.draw_size = Some([1000.0, 600.0]);
+        state.palette_scale = 2.0;
+        assert_eq!(input_size(&state, [0.0; 4]), [500.0, 300.0]);
+        state.view = View::Utility(ScreenInstance::About(screens::AboutScreen::new()));
+        assert_eq!(input_size(&state, [0.0; 4]), [1000.0, 600.0]);
     }
 }
 
@@ -2209,9 +3540,15 @@ fn parse_dm(msg: &str) -> Option<(&str, &str)> {
 }
 
 pub fn disconnect(st: &mut State) {
+    screen_closed(st);
     if let View::Utility(ScreenInstance::Heads(h)) = &mut st.view { h.sync_server(Err("Join a world first".into())); }
     st.palette.cancel_search();
-    st.history.disconnect();
+    st.history.disconnect_with_retention(st.retain_chat_history);
+    st.inventory_active = false;
+    st.vault_files = None;
+    st.archive_capture.resume();
+    st.inventory_index.borrow_mut().disconnect();
+    let _ = st.death_recorder.observe(None, None, None, None, crate::utilities::now_millis());
     st.keyring = KeyRing::new();
     st.fetcher = ProfileFetcher::new();
     st.session_id = st.session_id.wrapping_add(1);
@@ -2222,6 +3559,8 @@ pub fn disconnect(st: &mut State) {
 }
 
 pub fn stopping(st: &mut State) {
+    screen_closed(st);
+    st.inventory_index.borrow_mut().disconnect();
     st.history.client_stopping();
     st.pending_chat_send = false;
     st.chat_scope = None;

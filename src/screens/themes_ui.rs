@@ -96,6 +96,7 @@ pub struct ThemesUiScreen {
     library_selected: String,
     confirm_remove: Option<String>,
     confirm_edit: Option<String>,
+    editor_from_library: bool,
     import: Option<List>,
     import_name: String,
     import_text: String,
@@ -136,6 +137,7 @@ impl ThemesUiScreen {
             library_selected: "default".into(),
             confirm_remove: None,
             confirm_edit: None,
+            editor_from_library: false,
             import: None,
             import_name: String::new(),
             import_text: String::new(),
@@ -368,7 +370,7 @@ impl ThemesUiScreen {
             a if (22..22 + presets().len()).contains(&a) => self.load_preset(a - 22),
             a if a == 22 + presets().len() => self.save(false),
             a if a == 23 + presets().len() => self.save(true),
-            a if a == 24 + presets().len() => ScreenAction::Back,
+            a if a == 24 + presets().len() => self.editor_back(),
             a if (25 + presets().len()..25 + presets().len() + ThemeMetric::ALL.len()).contains(&a) => {
                 self.editing = Some((a, self.metrics[a - 25 - presets().len()].clone()));
                 self.rebuild();
@@ -380,6 +382,16 @@ impl ThemesUiScreen {
                 ScreenAction::None
             }
             _ => ScreenAction::None,
+        }
+    }
+
+    fn editor_back(&mut self) -> ScreenAction {
+        if self.editor_from_library {
+            self.editor_from_library = false;
+            self.open_library();
+            ScreenAction::None
+        } else {
+            ScreenAction::Back
         }
     }
 
@@ -453,6 +465,7 @@ impl ThemesUiScreen {
                             self.error = None;
                             self.notice = "Editing selected theme".into();
                             self.library = None;
+                            self.editor_from_library = true;
                             self.rebuild();
                             return ScreenAction::None;
                         }
@@ -564,13 +577,22 @@ impl ThemesUiScreen {
     }
 
     fn load_import_file(&mut self) -> Result<(), String> {
-        let path = ConfigPath::new(&self.import_path).map_err(|e| e.to_string())?;
+        let path = ConfigPath::new(self.import_path.trim()).map_err(|e| e.to_string())?;
         if !path.as_str().starts_with("spotlight/") || !path.as_str().ends_with(".properties") {
             return Err("Use a .properties file under spotlight/".into());
         }
         let bytes = self.files.read(&path).map_err(|e| format!("Cannot read theme file: {e}"))?;
         if bytes.len() >= 128 * 1024 { return Err("Theme exceeds 128 KiB".into()); }
         let text = String::from_utf8(bytes).map_err(|_| "Theme file must be UTF-8".to_string())?;
+        if text.trim().is_empty() { return Err("Enter theme properties".into()); }
+        let (_, warnings) = Theme::parse(&text);
+        if !warnings.is_empty() { return Err(warnings.join("; ")); }
+        if self.import_name.trim().is_empty() {
+            let name = text.lines().next().and_then(|line| line.strip_prefix("# name: "))
+                .filter(|name| valid_theme_name(name)).ok_or("Missing or invalid theme name")?;
+            self.import_name = name.into();
+            self.import_cursors[0] = (name.len(), name.len());
+        }
         self.import_text = text;
         self.import_cursors[1] = (self.import_text.len(), self.import_text.len());
         self.error = None;
@@ -597,7 +619,7 @@ impl ThemesUiScreen {
                     }
                 }
             }
-            4 => { self.import = None; self.error = None; self.library_rows(); return; }
+            4 => { self.import = None; self.import_paste = None; self.pending_paste = false; self.error = None; self.library_rows(); return; }
             5 => self.import_focus = 2,
             6 => if let Err(e) = self.load_import_file() { self.error = Some(e); },
             _ => {}
@@ -606,10 +628,11 @@ impl ThemesUiScreen {
     }
 
     fn library_key(&mut self, key: &str, modifiers: u32) -> ScreenAction {
-        if key == "key.keyboard.i" && modifiers == 2 && self.confirm_remove.is_none() && self.confirm_edit.is_none() {
+        let primary = if cfg!(target_os = "macos") { 8 } else { 2 };
+        if key == "key.keyboard.i" && (modifiers == primary || modifiers == 2) && self.confirm_remove.is_none() && self.confirm_edit.is_none() {
             self.open_import(); return ScreenAction::None;
         }
-        if key == "key.keyboard.e" && modifiers == 2 && self.confirm_remove.is_none() && self.confirm_edit.is_none() {
+        if key == "key.keyboard.e" && (modifiers == primary || modifiers == 2) && self.confirm_remove.is_none() && self.confirm_edit.is_none() {
             return self.library_action(self.matches().len() + 1);
         }
         if matches!(key, "key.keyboard.enter" | "key.keyboard.keypad.enter") && modifiers == 0
@@ -686,7 +709,13 @@ impl ThemesUiScreen {
                     }
                     self.import_insert(focus, ""); self.error = None; self.import_rows();
                 }
-                _ if modifiers == 0 => { if let Some(action) = self.import.as_mut().and_then(|list| list.key(key)) { self.import_action(action); } }
+                _ if modifiers == 0 => {
+                    if let Some(action) = self.import.as_mut().and_then(|list| list.key(key)) { self.import_action(action); }
+                    else if let Some(selected) = self.import.as_ref().map(|list| list.sel) {
+                        match selected { 0 | 1 => self.import_focus = selected, 5 => self.import_focus = 2, _ => {} }
+                        self.import_rows();
+                    }
+                }
                 _ => {}
             }
             return ScreenAction::None;
@@ -765,7 +794,8 @@ impl ThemesUiScreen {
                 return ScreenAction::None;
             }
         }
-        let ctrl = modifiers & 2 != 0;
+        let primary = if cfg!(target_os = "macos") { 8 } else { 2 };
+        let ctrl = modifiers & (primary | 2) != 0;
         let shift = modifiers & 1 != 0;
         match key {
             "key.keyboard.escape" => {
@@ -775,7 +805,7 @@ impl ThemesUiScreen {
                     self.rebuild();
                     ScreenAction::None
                 } else {
-                    ScreenAction::Back
+                    self.editor_back()
                 }
             }
             "key.keyboard.enter" | "key.keyboard.keypad.enter" if ctrl && modifiers & 4 == 0 => {
@@ -1213,6 +1243,106 @@ mod tests {
 
     fn screen(f: &'static dyn ConfigFiles) -> ThemesUiScreen {
         ThemesUiScreen::new(f, "My theme".into(), Theme::default())
+    }
+
+    #[test]
+    fn failed_save_and_apply_retry_keep_editor_identity_and_files() {
+        let f = Box::leak(Box::new(crate::themes::tests::ThemeFiles::new()));
+        let mut s = screen(f);
+        s.editing = Some((0, "Retry draft".into()));
+        f.fail.set(Some("spotlight/themes/"));
+        assert!(matches!(s.save(false), ScreenAction::Toast(_)));
+        assert_eq!(s.editing.as_ref().unwrap().1, "Retry draft");
+        assert!(s.saved_id.is_none());
+        f.fail.set(None);
+        s.save(false);
+        let id = s.saved_id.clone().unwrap();
+        let path = format!("spotlight/themes/{id}.properties");
+        let original = f.inner.get(&path).unwrap();
+        s.editing = Some((0, "Changed draft".into()));
+        f.fail.set(Some("spotlight/themes/"));
+        s.save(false);
+        assert_eq!(s.saved_id.as_deref(), Some(id.as_str()));
+        assert_eq!(f.inner.get(&path).unwrap(), original);
+        assert_eq!(s.editing.as_ref().unwrap().1, "Changed draft");
+        f.inner.put(ACTIVE_FILE, b"font=\n".to_vec());
+        f.fail.set(Some(ACTIVE_FILE));
+        s.save(true);
+        assert!(s.error.as_ref().unwrap().contains("apply failed"));
+        assert_eq!(s.saved_id.as_deref(), Some(id.as_str()));
+        assert_eq!(f.inner.get(ACTIVE_FILE).unwrap(), b"font=\n");
+        f.fail.set(None);
+        s.save(true);
+        assert!(s.error.is_none());
+        assert_eq!(s.saved_id.as_deref(), Some(id.as_str()));
+        assert_eq!(ThemeLibrary::new(f).list().unwrap().iter().filter(|entry| entry.name == "Changed draft").count(), 1);
+    }
+
+    #[test]
+    fn imported_editor_returns_to_library_and_safe_file_load_uses_header() {
+        let f = Box::leak(Box::new(crate::themes::tests::ThemeFiles::new()));
+        let mut s = screen(f);
+        s.open_library();
+        s.open_import();
+        s.import_text = "draft".into();
+        for path in ["/tmp/theme.properties", "file:///tmp/theme.properties", "https://example.org/theme.properties", "spotlight/../theme.properties", "spotlight\\theme.properties", "other/theme.properties"] {
+            s.import_path = path.into();
+            assert!(s.load_import_file().is_err());
+            assert_eq!(s.import_text, "draft");
+        }
+        s.import_path = "spotlight/source.properties".into();
+        f.inner.put(&s.import_path, b"# name: Broken\nunknown=value\n".to_vec());
+        assert!(s.load_import_file().is_err());
+        assert_eq!(s.import_text, "draft");
+        let source = b"# name: Imported\ncolors.accent=#FF123456\n";
+        f.inner.put(&s.import_path, source.to_vec());
+        s.load_import_file().unwrap();
+        assert_eq!(s.import_name, "Imported");
+        f.fail.set(Some("spotlight/themes/"));
+        s.import_action(3);
+        assert!(s.import.is_some());
+        assert_eq!(s.import_text.as_bytes(), source);
+        f.fail.set(None);
+        s.import_action(3);
+        let id = s.library_selected.clone();
+        assert!(s.import.is_none());
+        let count = s.matches().len();
+        s.library_action(count + 1);
+        s.library_action(0);
+        assert!(s.library.is_none());
+        assert_eq!(s.saved_id.as_deref(), Some(id.as_str()));
+        assert!(matches!(s.key("key.keyboard.escape", 0), ScreenAction::None));
+        assert!(s.library.is_some());
+        assert_eq!(s.library_selected, id);
+        assert_eq!(f.inner.get("spotlight/source.properties").unwrap(), source);
+        assert!(f.inner.get(ACTIVE_FILE).is_none());
+    }
+
+    #[test]
+    fn import_keyboard_navigation_targets_visible_field_and_cancels_paste() {
+        let mut s = screen(files());
+        s.open_library();
+        s.open_import();
+        s.key("key.keyboard.down", 0);
+        assert_eq!(s.import_focus, 1);
+        s.ch('x');
+        assert_eq!(s.import_text, "x");
+        assert!(s.import_name.is_empty());
+        s.import_action(2);
+        s.key("key.keyboard.escape", 0);
+        assert!(!s.pending_paste);
+        s.paste(Some("late clipboard".into()));
+        assert_eq!(s.import_text, "x");
+    }
+
+    #[test]
+    fn primary_modifier_saves_editor_draft() {
+        let mut s = screen(files());
+        s.editing = Some((0, "Primary save".into()));
+        let primary = if cfg!(target_os = "macos") { 8 } else { 2 };
+        s.key("key.keyboard.enter", primary);
+        assert!(s.saved_id.is_some());
+        assert_eq!(s.name, "Primary save");
     }
 
     #[test]

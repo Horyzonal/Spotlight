@@ -1,6 +1,6 @@
 //! Custom command bundles. Wire this module into the coordinator; see the public APIs below.
 //! Files use the mod-owned config root: `spotlight/commands/*.json` and
-//! `spotlight/commands-disabled.json`. Reload periodically to observe external edits.
+//! `spotlight/commands-disabled.json`. Poll `fingerprint` periodically; reload on change.
 
 use std::collections::BTreeSet;
 use mod_api::{ConfigEntryKind, ConfigFileError, ConfigFiles, ConfigPath};
@@ -46,24 +46,39 @@ struct RawCommand {
     #[serde(default)] menu_safe: bool,
 }
 
+fn command_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_:.+-".contains(&b))
+}
+
 pub fn parse_bundle(json: &str, source: &str) -> Result<(String, Vec<CustomCommand>), String> {
     let raw: RawBundle = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let mut seen = BTreeSet::new();
     let mut commands = Vec::new();
     for c in raw.commands {
         let name = c.name.trim().to_owned();
-        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_:.+-".contains(&b)) {
+        if !command_name(&name) {
             return Err(format!("invalid command name '{name}' in {source}"));
         }
         if !seen.insert(name.to_ascii_lowercase()) {
             return Err(format!("duplicate command '{name}' in {source}"));
         }
-        if c.template.trim().is_empty() {
-            return Err(format!("command '{name}' in {source} has a blank template"));
+        let mut aliases = Vec::new();
+        for alias in c.aliases {
+            let alias = alias.trim().to_owned();
+            if !command_name(&alias) || !seen.insert(alias.to_ascii_lowercase()) {
+                return Err(format!("invalid or duplicate alias '{alias}' in {source}"));
+            }
+            aliases.push(alias);
+        }
+        if !(0..=4).contains(&c.permission) {
+            return Err(format!("invalid permission for '{name}' in {source}"));
+        }
+        if checked_actions(&c.template).is_err() {
+            return Err(format!("command '{name}' in {source} has an invalid template"));
         }
         commands.push(CustomCommand {
-            name, aliases: c.aliases.into_iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect(),
-            description: c.description, template: c.template, permission: c.permission.clamp(0, 4) as u8,
+            name, aliases,
+            description: c.description, template: c.template, permission: c.permission as u8,
             menu_safe: c.menu_safe, source: source.to_owned(),
         });
     }
@@ -85,6 +100,32 @@ fn disabled(files: &dyn ConfigFiles) -> Result<BTreeSet<String>, String> {
 fn save_disabled(files: &dyn ConfigFiles, set: &BTreeSet<String>) -> Result<(), String> {
     let bytes = serde_json::to_vec(set).map_err(|e| e.to_string())?;
     files.write(&path(DISABLED).map_err(|e| e.to_string())?, &bytes).map_err(|e| e.to_string())
+}
+
+/// Metadata-only change token, including disabled state, additions and removals.
+/// Compare before calling `reload`; retain a new token only after successful reload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleFingerprint {
+    disabled: Option<mod_api::ConfigStat>,
+    entries: Vec<(String, mod_api::ConfigStat)>,
+}
+
+pub fn fingerprint(files: &dyn ConfigFiles) -> Result<BundleFingerprint, String> {
+    let disabled = files.stat(&path(DISABLED).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let folder = path(DIR).map_err(|e| e.to_string())?;
+    let mut entries = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = match files.list(&folder, cursor.as_deref(), 1024) {
+            Ok(page) => page,
+            Err(ConfigFileError::NotFound) if cursor.is_none() => break,
+            Err(e) => return Err(e.to_string()),
+        };
+        if page.is_empty() { break; }
+        cursor = page.last().map(|e| e.name.clone());
+        entries.extend(page.into_iter().filter(|e| e.name.ends_with(".json")).map(|e| (e.name, e.stat)));
+    }
+    Ok(BundleFingerprint { disabled, entries })
 }
 
 /// Creates the default bundle only if absent, then reads all bundles in filename order.
@@ -136,10 +177,18 @@ pub fn remove(files: &dyn ConfigFiles, source: &str) -> Result<(), String> {
 }
 
 pub fn find<'a>(bundles: &'a [BundleInfo], name: &str) -> Option<&'a CustomCommand> {
+    resolve(bundles, name).ok().flatten()
+}
+
+/// Distinguishes unknown names from collisions; callers must not fall through on errors.
+pub fn resolve<'a>(bundles: &'a [BundleInfo], name: &str) -> Result<Option<&'a CustomCommand>, String> {
     let name = name.trim();
-    if name.is_empty() { return None; }
-    bundles.iter().filter(|b| b.enabled).flat_map(|b| &b.commands).find(|c|
-        c.name.eq_ignore_ascii_case(name) || c.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
+    if name.is_empty() { return Ok(None); }
+    let mut matches = bundles.iter().filter(|b| b.enabled && b.error.is_none()).flat_map(|b| &b.commands).filter(|c|
+        c.name.eq_ignore_ascii_case(name) || c.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)));
+    let Some(command) = matches.next() else { return Ok(None) };
+    // Bundle order must never decide which conflicting command executes.
+    if matches.next().is_some() { Err(format!("Ambiguous custom command '{name}'")) } else { Ok(Some(command)) }
 }
 
 pub fn needs_args(template: &str) -> bool {
@@ -186,14 +235,147 @@ pub fn expand_template(template: &str, args: &str, player: Option<&str>, positio
 pub enum Action { Slash(String), Chat(String) }
 /// Caller must enforce menu/world and permission checks before dispatching these actions.
 pub fn actions(expanded: &str) -> Vec<Action> {
-    expanded.lines().map(str::trim).filter(|s| !s.is_empty()).map(|s| {
-        if s.starts_with('/') { Action::Slash(s.to_owned()) } else { Action::Chat(s.to_owned()) }
-    }).collect()
+    checked_actions(expanded).unwrap_or_default()
+}
+
+/// Validate the entire batch before sending any line; never partially execute bad input.
+pub fn checked_actions(expanded: &str) -> Result<Vec<Action>, String> {
+    if expanded.encode_utf16().count() > 32768 || expanded.chars().any(|c| c.is_control() && c != '\n' && c != '\r') {
+        return Err("Invalid custom command text".into());
+    }
+    let mut actions = Vec::new();
+    for line in expanded.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(command) = line.strip_prefix('/') {
+            if command.is_empty() || command.starts_with(char::is_whitespace) {
+                return Err("Invalid slash command".into());
+            }
+            actions.push(Action::Slash(line.to_owned()));
+        } else {
+            actions.push(Action::Chat(line.to_owned()));
+        }
+    }
+    if actions.is_empty() { return Err("Empty custom command".into()); }
+    Ok(actions)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct Files {
+        bytes: std::cell::RefCell<std::collections::BTreeMap<String, Vec<u8>>>,
+        revision: std::cell::Cell<u64>,
+        reads: std::cell::Cell<usize>,
+        fail_write: std::cell::Cell<bool>,
+    }
+    impl Files {
+        fn new() -> Self {
+            Self { bytes: Default::default(), revision: std::cell::Cell::new(1), reads: Default::default(), fail_write: Default::default() }
+        }
+        fn put(&self, name: &str, text: &str) {
+            self.bytes.borrow_mut().insert(name.into(), text.as_bytes().to_vec());
+            self.revision.set(self.revision.get() + 1);
+        }
+    }
+    impl ConfigFiles for Files {
+        fn read(&self, p: &ConfigPath) -> Result<Vec<u8>, ConfigFileError> {
+            self.reads.set(self.reads.get() + 1);
+            self.bytes.borrow().get(p.as_str()).cloned().ok_or(ConfigFileError::NotFound)
+        }
+        fn write(&self, p: &ConfigPath, bytes: &[u8]) -> Result<(), ConfigFileError> {
+            if self.fail_write.get() { return Err(ConfigFileError::Io("write failed".into())); }
+            self.bytes.borrow_mut().insert(p.as_str().into(), bytes.to_vec());
+            self.revision.set(self.revision.get() + 1);
+            Ok(())
+        }
+        fn stat(&self, p: &ConfigPath) -> Result<Option<mod_api::ConfigStat>, ConfigFileError> {
+            Ok(self.bytes.borrow().get(p.as_str()).map(|bytes| {
+                let mut w = mod_api::wire::Writer::new();
+                w.put(&ConfigEntryKind::File); w.put(&(bytes.len() as u64)); w.put(&self.revision.get());
+                mod_api::wire::Reader::decode(w.bytes()).unwrap()
+            }))
+        }
+        fn list(&self, folder: &ConfigPath, after: Option<&str>, limit: u32) -> Result<Vec<mod_api::ConfigEntry>, ConfigFileError> {
+            let prefix = format!("{}/", folder.as_str());
+            Ok(self.bytes.borrow().iter().filter_map(|(p, bytes)| {
+                let name = p.strip_prefix(&prefix)?;
+                if name.contains('/') || name <= after.unwrap_or("") { return None; }
+                let mut w = mod_api::wire::Writer::new();
+                w.put_str(name); w.put(&ConfigEntryKind::File); w.put(&(bytes.len() as u64)); w.put(&self.revision.get());
+                Some(mod_api::wire::Reader::decode(w.bytes()).unwrap())
+            }).take(limit as usize).collect())
+        }
+        fn delete(&self, p: &ConfigPath) -> Result<(), ConfigFileError> {
+            self.bytes.borrow_mut().remove(p.as_str()).ok_or(ConfigFileError::NotFound)?;
+            self.revision.set(self.revision.get() + 1);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn fingerprint_invalidation_and_user_bundle_preservation() {
+        let f = Files::new();
+        let user = r#"{"commands":[{"name":"home","aliases":["h"],"template":"/home {args}"}]}"#;
+        f.put(DEFAULT, user);
+        let bundles = reload(&f).unwrap();
+        assert_eq!(find(&bundles, " H ").unwrap().name, "home");
+        assert_eq!(f.read(&path(DEFAULT).unwrap()).unwrap(), user.as_bytes());
+        let fp = fingerprint(&f).unwrap();
+        let reads = f.reads.get();
+        assert_eq!(fingerprint(&f).unwrap(), fp);
+        assert_eq!(f.reads.get(), reads);
+        f.put("spotlight/commands/extra.json", user);
+        assert_ne!(fingerprint(&f).unwrap(), fp);
+        assert!(find(&reload(&f).unwrap(), "h").is_none());
+        assert!(resolve(&reload(&f).unwrap(), "h").is_err());
+        f.delete(&path("spotlight/commands/extra.json").unwrap()).unwrap();
+        let fp = fingerprint(&f).unwrap();
+        set_enabled(&f, "essentialsx", false).unwrap();
+        assert_ne!(fingerprint(&f).unwrap(), fp);
+        assert!(find(&reload(&f).unwrap(), "h").is_none());
+        f.put(DISABLED, "broken");
+        assert!(reload(&f).is_err());
+        assert!(set_enabled(&f, "essentialsx", true).is_err());
+        assert!(remove(&f, "essentialsx").is_err());
+        assert_eq!(f.read(&path(DEFAULT).unwrap()).unwrap(), user.as_bytes());
+        assert_eq!(f.read(&path(DISABLED).unwrap()).unwrap(), b"broken");
+    }
+
+    #[test]
+    fn changed_invalid_bundles_and_failed_saves() {
+        let f = Files::new();
+        reload(&f).unwrap();
+        let fp = fingerprint(&f).unwrap();
+        f.put(DEFAULT, "bad json");
+        assert_ne!(fingerprint(&f).unwrap(), fp);
+        let bundles = reload(&f).unwrap();
+        assert!(bundles[0].error.is_some());
+        assert!(bundles[0].commands.is_empty());
+        assert_eq!(f.read(&path(DEFAULT).unwrap()).unwrap(), b"bad json");
+        f.fail_write.set(true);
+        assert!(set_enabled(&f, "essentialsx", false).is_err());
+        assert!(f.stat(&path(DISABLED).unwrap()).unwrap().is_none());
+        assert!(remove(&f, "../escape").is_err());
+    }
+
+    #[test]
+    fn invalid_aliases_permissions_and_batches_fail_closed() {
+        for command in [
+            r#"{"name":"x","aliases":["bad alias"],"template":"/x"}"#,
+            r#"{"name":"x","aliases":["X"],"template":"/x"}"#,
+            r#"{"name":"x","aliases":["h","H"],"template":"/x"}"#,
+            r#"{"name":"x","permission":-1,"template":"/x"}"#,
+            r#"{"name":"x","permission":5,"template":"/x"}"#,
+            r#"{"name":"x","template":"/x\n/ bad"}"#,
+        ] {
+            assert!(parse_bundle(&format!("{{\"commands\":[{command}]}}"), "t").is_err(), "{command}");
+        }
+        assert!(parse_bundle(r#"{"commands":[{"name":"x","aliases":["y"],"template":"/x"},{"name":"Y","template":"/y"}]}"#, "t").is_err());
+        for text in ["/ok\n/ bad", "/ok\nhello\0", " ", "/"] {
+            assert!(checked_actions(text).is_err());
+            assert!(actions(text).is_empty());
+        }
+    }
+
     #[test]
     fn bundles_and_expansion() {
         let (name, commands) = parse_bundle(crate::embedded::ESSENTIALSX, "essentialsx").unwrap();

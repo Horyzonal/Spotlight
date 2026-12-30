@@ -5,17 +5,16 @@
 //! commands in `pub pending_sends` — coordinator drains them via send_chat in
 //! the input hook / client_tick_post (same pattern as look.rs pending_look).
 //!
-//! The SDK exposes main inventory slots and an ItemStack SNBT codec, but this
-//! screen receives only a lossy snapshot. Full kit capture needs equipment reads
-//! and coordinator integration. Restore cannot clear or target slots; the server
-//! places items and may reject stacks.
+//! The SDK exposes 36 main slots, not equipment. Never mark a partial kit as
+//! full or replace a kit whose saved slots extend beyond the current snapshot.
 
 use mod_api::{ConfigFiles, DrawContext, GameMode};
 
-use crate::storage::{Kit, StackRef, Vault};
-use crate::world::Snapshot;
+use crate::permissions::permission_granted;
+use crate::storage::{Kit, SlottedStack, StackRef, StoreError, Vault};
+use crate::world::{InventorySlot, Snapshot};
 
-use super::vault::{creative_gate, draw_grid, grid_hit, stack_give_command, vault_guard, CELL};
+use super::vault::{creative_gate, draw_grid, grid_hit, inventory_stack, load_vault, stack_give_command, CELL};
 use super::{
     button, button_row, draw_panel, error_line, fit, in_rect, list_panel, panel_rect, screen_bg,
     title, List, Row, ScreenAction, ACCENT, BTN, MUTED, TEXT,
@@ -23,7 +22,7 @@ use super::{
 
 const KIT_SLOTS: usize = 41;
 const PAGE: usize = 4; // Kotlin kits.drop(offset).take(4)
-const DETAIL_BUTTONS: [&str; 4] = ["Replace", "Restore", "Delete", "Back"];
+const DETAIL_BUTTONS: [&str; 4] = ["Replace", "Give copies", "Delete", "Back"];
 
 #[derive(Clone, PartialEq)]
 enum Mode {
@@ -37,7 +36,8 @@ pub struct KitsScreen {
     files: &'static dyn ConfigFiles,
     vault: Vault,
     load_ok: bool,
-    inventory: Vec<(String, u32)>,
+    inventory: Option<Vec<InventorySlot>>,
+    can_give: bool,
     in_world: bool,
     gamemode: Option<GameMode>,
     query: String,
@@ -52,15 +52,13 @@ pub struct KitsScreen {
 
 impl KitsScreen {
     pub fn new(files: &'static dyn ConfigFiles, snap: &Snapshot) -> Self {
-        let (vault, load_ok, error) = match Vault::load(files) {
-            Ok(v) => (v, true, None),
-            Err(e) => (Vault::default(), false, Some(format!("Cannot load vault: {e}. Original preserved."))),
-        };
+        let (vault, load_ok, error) = load_vault(files);
         let mut s = KitsScreen {
             files,
             vault,
             load_ok,
-            inventory: snap.inventory.clone(),
+            inventory: snap.inventory_slots.clone(),
+            can_give: permission_granted(2, snap.permission_level),
             in_world: snap.in_world,
             gamemode: snap.gamemode,
             query: String::new(),
@@ -68,15 +66,39 @@ impl KitsScreen {
             mode: Mode::List,
             list: List::new(Vec::new()),
             error,
-            notice: "Saved kits · inventory capture unavailable".into(),
+            notice: "Save copies only · give never clears or targets slots".into(),
             pending_sends: Vec::new(),
         };
         s.rebuild();
         s
     }
 
-    pub fn update_inventory(&mut self, inv: &[(String, u32)]) {
-        self.inventory = inv.to_vec();
+    pub fn update_inventory(&mut self, _inv: &[(String, u32)]) {
+        self.refresh_world(&Snapshot::default());
+    }
+
+    pub fn refresh_world(&mut self, snap: &Snapshot) {
+        self.in_world = snap.in_world;
+        self.gamemode = snap.gamemode;
+        self.can_give = permission_granted(2, snap.permission_level);
+        if !self.pending_sends.is_empty() && (!self.can_give || creative_gate(self.in_world, self.gamemode).is_err()) {
+            self.pending_sends.clear();
+            self.error = Some("Kit copies cancelled: give access changed".into());
+        }
+        self.inventory.clone_from(&snap.inventory_slots);
+    }
+
+    fn capture(&self) -> Result<(i32, Vec<SlottedStack>), String> {
+        if !self.in_world { return Err("Join a world first".into()); }
+        let slots = self.inventory.as_deref().filter(|s| matches!(s.len(), 36 | KIT_SLOTS))
+            .ok_or("Inventory slots unavailable or incomplete")?;
+        let mut items = Vec::new();
+        for (slot, raw) in slots.iter().enumerate() {
+            if let Some(stack) = inventory_stack(raw).map_err(|e| format!("Slot {slot}: {e}"))? {
+                items.push(SlottedStack { slot: slot as u8, stack });
+            }
+        }
+        Ok((slots.len() as i32, items))
     }
 
 
@@ -111,36 +133,56 @@ impl KitsScreen {
         self.vault.kits.iter().find(|k| k.id == id)
     }
 
-    /// Guard + mutate + save with rollback (vault.rs edit{} semantics).
-    fn edit_kits(&mut self, f: impl FnOnce(&mut Vault) -> Result<(), String>) -> Result<(), String> {
-        if !self.load_ok {
-            return Err("Vault failed to load; edits refused".into());
+    fn check_current(&self) -> Result<(), String> {
+        if !self.load_ok { return Err("Vault failed to load; edits refused".into()); }
+        if Vault::load(self.files).map_err(|e| e.to_string())? != self.vault {
+            return Err("Storage changed; reload kits".into());
         }
-        vault_guard(self.files, &mut self.vault)?;
-        let before = self.vault.kits.clone();
-        f(&mut self.vault)?;
-        self.vault.save(self.files).map_err(|e| {
-            self.vault.kits = before;
-            e.to_string()
-        })
+        Ok(())
     }
 
-    fn save_kit(&mut self, _name: &str) {
-        self.error = Some("Cannot save kit: full inventory slots and item components are unavailable".into());
+    fn edit_kits(&mut self, f: impl FnOnce(&mut Vault) -> Result<(), StoreError>) -> Result<(), String> {
+        self.check_current()?;
+        self.vault.mutate(self.files, f).map_err(|e| e.to_string())
+    }
+
+    fn save_kit(&mut self, name: &str) {
+        let result = self.capture().and_then(|(saved_slots, items)| self.edit_kits(|v| {
+            let index = v.kits.len();
+            v.save_kit(name, items)?;
+            v.kits[index].saved_slots = saved_slots;
+            Ok(())
+        }));
+        self.error = result.err();
+        if self.error.is_none() {
+            self.notice = format!("Saved kit {}", name.trim());
+            self.mode = Mode::List;
+            self.rebuild();
+        }
     }
 
     fn replace_kit(&mut self, id: &str) {
-        self.error = Some("Cannot replace kit: full inventory slots and item components are unavailable".into());
+        let result = self.capture().and_then(|(saved_slots, items)| self.edit_kits(|v| {
+            let kit = v.kits.iter_mut().find(|k| k.id == id)
+                .ok_or_else(|| StoreError::Invalid("Kit no longer exists".into()))?;
+            if kit.saved_slots > saved_slots || kit.items.iter().any(|it| i32::from(it.slot) >= saved_slots) {
+                return Err(StoreError::Invalid("Equipment unavailable; original kit preserved".into()));
+            }
+            kit.saved_slots = saved_slots;
+            kit.items = items;
+            Ok(())
+        }));
+        self.error = result.err();
+        if self.error.is_none() { self.notice = "Saved kit replaced".into(); }
         self.mode = Mode::Detail { id: id.to_string(), sel: 0 };
     }
 
     fn delete_kit(&mut self, id: &str) {
-        let id = id.to_string();
         let result = self.edit_kits(|v| {
-            if v.delete_kit(&id) {
+            if v.delete_kit(id) {
                 Ok(())
             } else {
-                Err("Kit no longer exists".to_string())
+                Err(StoreError::Invalid("Kit no longer exists".into()))
             }
         });
         match result {
@@ -163,24 +205,24 @@ impl KitsScreen {
     /// /give per saved item, queued in pending_sends. Fail-closed — any invalid
     /// item refuses the whole restore before anything is queued.
     fn restore(&mut self, id: &str) -> ScreenAction {
-        if !self.load_ok {
-            self.error = Some("Vault failed to load; restore refused".into());
-            return ScreenAction::None;
-        }
         if let Err(e) = creative_gate(self.in_world, self.gamemode) {
             self.error = Some(e);
             return ScreenAction::None;
         }
-        if let Err(e) = vault_guard(self.files, &mut self.vault) {
+        if !self.can_give {
+            self.error = Some("Requires permission level 2".into());
+            return ScreenAction::None;
+        }
+        if let Err(e) = self.check_current() {
             self.error = Some(e);
             return ScreenAction::None;
         }
-        let Some(items) = self.kit(id).map(|k| k.items.clone()) else {
+        let Some(kit) = self.kit(id) else {
             self.error = Some("Kit not found".into());
             return ScreenAction::None;
         };
         let mut cmds = Vec::new();
-        for it in &items {
+        for it in &kit.items {
             match stack_give_command(&it.stack) {
                 Ok(c) => cmds.push(c),
                 Err(e) => {
@@ -197,7 +239,7 @@ impl KitsScreen {
         self.pending_sends.extend(cmds);
         self.error = None;
         self.notice = "Copies requested via /give; slots are not restored or cleared".into();
-        ScreenAction::Toast(format!("Kit restore requested · {n} items"))
+        ScreenAction::Toast(format!("Kit copies requested · {n} items"))
     }
 
     fn activate_list(&mut self, action: usize) -> ScreenAction {
@@ -326,7 +368,7 @@ impl KitsScreen {
             _ => "Offhand".into(),
         };
         if !full && slot >= 36 && !saved {
-            format!("{name}: not saved in legacy kit")
+            format!("{name}: not saved")
         } else {
             name
         }
@@ -378,7 +420,7 @@ impl KitsScreen {
                         value.pop();
                         self.mode = Mode::Input { search, value };
                     }
-                    _ if enter => {
+                    "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
                         if search {
                             self.query = value;
                             self.offset = 0;
@@ -539,7 +581,12 @@ impl KitsScreen {
                 button(d, button_row(row, 2, 0), if *search { "Search" } else { "Save" }, mouse, false, true);
                 button(d, button_row(row, 2, 1), "Cancel", mouse, false, true);
                 if !search {
-                    d.text(&fit(d, "Saving unavailable: exact inventory snapshot not exposed", panel[2] - 16.0), [panel[0] + 8.0, panel[1] + 84.0], MUTED, false);
+                    let hint = match self.inventory.as_ref().map(Vec::len) {
+                        Some(36) => "Main inventory only · excludes armor and offhand",
+                        Some(KIT_SLOTS) => "Includes armor and offhand",
+                        _ => "Inventory slots unavailable or incomplete",
+                    };
+                    d.text(&fit(d, hint, panel[2] - 16.0), [panel[0] + 8.0, panel[1] + 84.0], MUTED, false);
                 }
             }
             Mode::Detail { id, sel } => {
@@ -554,7 +601,7 @@ impl KitsScreen {
                     return;
                 };
                 let full = kit.version == 1 && kit.saved_slots == KIT_SLOTS as i32;
-                let line = if full { "Full snapshot · restore gives saved items (cannot clear slots)" } else { "Legacy partial · unsaved armor/offhand unchanged" };
+                let line = if full { "Full snapshot · give copies only" } else { "Partial snapshot · give copies only" };
                 d.text(&fit(d, line, panel[2] - 16.0), [panel[0] + 8.0, panel[1] + 26.0], MUTED, false);
                 let items = Self::slot_items(kit);
                 // Armor column (39..36), offhand 40, storage 9..35, hotbar 0..8.
@@ -610,10 +657,23 @@ impl KitsScreen {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::screens::mock::MockDraw;
-    use crate::storage::{SlottedStack, tests::MockFiles, VAULT_FILE};
+    use crate::storage::{tests::MockFiles, StorageWriter, VAULT_FILE};
+    use mod_api::{ConfigEntry, ConfigFileError, ConfigPath, ConfigStat};
+
+    pub(crate) struct ReadOnly(pub(crate) MockFiles);
+
+    impl ConfigFiles for ReadOnly {
+        fn read(&self, path: &ConfigPath) -> Result<Vec<u8>, ConfigFileError> { self.0.read(path) }
+        fn stat(&self, path: &ConfigPath) -> Result<Option<ConfigStat>, ConfigFileError> { self.0.stat(path) }
+        fn list(&self, path: &ConfigPath, after: Option<&str>, limit: u32) -> Result<Vec<ConfigEntry>, ConfigFileError> {
+            self.0.list(path, after, limit)
+        }
+        fn delete(&self, _: &ConfigPath) -> Result<(), ConfigFileError> { Err(ConfigFileError::Io("read only".into())) }
+        fn write(&self, _: &ConfigPath, _: &[u8]) -> Result<(), ConfigFileError> { Err(ConfigFileError::Io("disk full".into())) }
+    }
 
     const SIZE: [f32; 2] = [800.0, 600.0];
 
@@ -622,10 +682,14 @@ mod tests {
     }
 
     fn snap(gamemode: Option<GameMode>) -> Snapshot {
+        let mut slots = vec![InventorySlot::Empty; 36];
+        slots[8] = InventorySlot::Serialized(r#"{id:"minecraft:stone",count:64}"#.into());
+        slots[35] = InventorySlot::Serialized(r#"{id:"minecraft:diamond_sword"}"#.into());
         Snapshot {
             in_world: true,
             gamemode,
-            inventory: vec![("minecraft:stone".into(), 64), ("minecraft:diamond_sword".into(), 1)],
+            permission_level: Some(2),
+            inventory_slots: Some(slots),
             ..Default::default()
         }
     }
@@ -645,12 +709,114 @@ mod tests {
         let f = files();
         let mut s = saved_screen(f, "PvP");
         let before = f.get(VAULT_FILE).unwrap();
-        for inventory in [vec![], snap(Some(GameMode::Creative)).inventory] {
-            s.update_inventory(&inventory);
+        let mut world = snap(None);
+        for n in [0, 35, 37, 40, 42] {
+            world.inventory_slots = Some(vec![InventorySlot::Empty; n]);
+            s.refresh_world(&world);
             s.save_kit("New");
-            assert_eq!(s.error.as_deref(), Some("Cannot save kit: full inventory slots and item components are unavailable"));
+            assert!(s.error.is_some());
             assert_eq!(f.get(VAULT_FILE).unwrap(), before);
         }
+        s.update_inventory(&[("stone".into(), 3)]);
+        s.save_kit("New");
+        assert!(s.error.is_some());
+        assert_eq!(f.get(VAULT_FILE).unwrap(), before);
+    }
+
+    #[test]
+    fn sparse_components_and_v1_data_survive_capture_and_replace() {
+        let f = files();
+        let mut w = StorageWriter::new();
+        w.utf("spotlight.vault.1").unwrap();
+        w.i32(1);
+        w.i64(7);
+        w.i32(1);
+        w.i32(2);
+        w.utf("Legacy").unwrap();
+        w.i32(1);
+        w.i32(53);
+        w.utf("mod:legacy").unwrap();
+        w.i32(1);
+        w.utf("opaque").unwrap();
+        w.i32(0);
+        let original = w.finish();
+        f.put(VAULT_FILE, original.clone());
+        let legacy = Vault::load(f).unwrap();
+        let mut world = snap(Some(GameMode::Survival));
+        let mut stale = KitsScreen::new(f, &world);
+        let mut changed = original.clone();
+        let index = changed.windows(6).position(|s| s == b"Legacy").unwrap();
+        changed[index] = b'l';
+        f.put(VAULT_FILE, changed.clone());
+        stale.save_kit("Stale");
+        assert!(stale.error.is_some());
+        assert_eq!(f.get(VAULT_FILE), Some(changed));
+        f.put(VAULT_FILE, original.clone());
+        let patch = r#"{"minecraft:custom_data":{nested:[{name:'x,y:z'}]},"!minecraft:damage":{}}"#;
+        world.inventory_slots.as_mut().unwrap()[35] = InventorySlot::Serialized(
+            format!(r#"{{components:{patch},id:"mod:blade"}}"#));
+        let mut s = KitsScreen::new(f, &world);
+        s.save_kit("  Build kit  ");
+        let saved = Vault::load(f).unwrap();
+        assert_eq!(saved.pages, legacy.pages);
+        assert_eq!(saved.pages_revision, legacy.pages_revision);
+        assert!(f.names().iter().any(|name| f.get(name).as_ref() == Some(&original)));
+        let kit = &saved.kits[0];
+        assert_eq!((kit.name.as_str(), kit.saved_slots), ("Build kit", 36));
+        assert_eq!(kit.items.iter().map(|i| i.slot).collect::<Vec<_>>(), [8, 35]);
+        assert_eq!(kit.items[1].stack.components, patch);
+        assert_eq!(kit.items[1].stack.count, 1);
+        let slots = world.inventory_slots.as_mut().unwrap();
+        slots.resize(41, InventorySlot::Empty);
+        slots.swap(8, 40);
+        s.refresh_world(&world);
+        s.activate_detail(&kit.id, 0);
+        s.key("key.keyboard.enter", 2);
+        let updated = Vault::load(f).unwrap();
+        assert_eq!(updated.kits[0].id, kit.id);
+        assert_eq!(updated.kits[0].saved_slots, 41);
+        assert_eq!(updated.kits[0].items[1].slot, 40);
+        assert_eq!(updated.pages, legacy.pages);
+        s.refresh_world(&snap(None));
+        s.replace_kit(&kit.id);
+        assert!(s.error.is_some());
+        assert_eq!(Vault::load(f).unwrap(), updated);
+        assert!(s.pending_sends.is_empty());
+    }
+
+    #[test]
+    fn malformed_slot_aborts_entire_save_and_replace() {
+        let f = files();
+        let mut world = snap(None);
+        let mut s = KitsScreen::new(f, &world);
+        s.save_kit("Original");
+        let before = f.get(VAULT_FILE).unwrap();
+        let id = s.vault.kits[0].id.clone();
+        for bad in [InventorySlot::SerializationFailed, InventorySlot::Serialized("{id:air}".into()),
+            InventorySlot::Serialized("{id:stone,count:0}".into()), InventorySlot::Serialized("{id:stone,id:dirt}".into()),
+            InventorySlot::Serialized("{id:stone,components:{x:[1}}".into())] {
+            world.inventory_slots.as_mut().unwrap()[34] = bad;
+            s.refresh_world(&world);
+            s.save_kit("New");
+            assert!(s.error.is_some());
+            s.replace_kit(&id);
+            assert!(s.error.is_some());
+            assert_eq!(f.get(VAULT_FILE).unwrap(), before);
+            assert_eq!(s.vault, Vault::load(f).unwrap());
+        }
+    }
+
+    #[test]
+    fn failed_write_preserves_kit_and_name_input() {
+        let f = Box::leak(Box::new(ReadOnly(MockFiles::new())));
+        let mut s = KitsScreen::new(f, &snap(None));
+        s.activate_list(0);
+        s.ch('A');
+        s.key("key.keyboard.enter", 0);
+        assert!(s.error.as_deref().unwrap().contains("disk full"));
+        assert!(matches!(s.mode, Mode::Input { value, .. } if value == "A"));
+        assert_eq!(s.vault, Vault::default());
+        assert!(f.0.names().is_empty());
     }
 
     #[test]
@@ -695,7 +861,7 @@ mod tests {
         let mut s = saved_screen(f, "PvP");
         let id = s.vault.kits[0].id.clone();
         let a = s.restore(&id);
-        assert_eq!(a, ScreenAction::Toast("Kit restore requested · 2 items".into()));
+        assert_eq!(a, ScreenAction::Toast("Kit copies requested · 2 items".into()));
         assert_eq!(s.pending_sends, vec![
             "/give @s minecraft:stone 64".to_string(),
             "/give @s minecraft:diamond_sword 1".to_string(),
@@ -704,6 +870,14 @@ mod tests {
         assert_eq!(surv.restore(&id), ScreenAction::None);
         assert!(surv.pending_sends.is_empty());
         assert_eq!(surv.error.as_deref(), Some("Creative mode required to give"));
+        let mut world = snap(Some(GameMode::Creative));
+        world.permission_level = None;
+        s.refresh_world(&world);
+        assert!(s.pending_sends.is_empty());
+        assert!(s.error.is_some());
+        surv.refresh_world(&world);
+        assert_eq!(surv.restore(&id), ScreenAction::None);
+        assert!(surv.pending_sends.is_empty());
     }
 
     #[test]
@@ -727,6 +901,7 @@ mod tests {
         let mut s = saved_screen(f, "PvP");
         let id = s.vault.kits[0].id.clone();
         let mut v = Vault::load(f).unwrap();
+        v.kits[0].saved_slots = 36;
         v.kits[0].items[0].slot = 40;
         v.kits[0].items[0].stack.components = "{custom:1}".into();
         v.save(f).unwrap();
@@ -735,7 +910,7 @@ mod tests {
         s.mode = Mode::Detail { id: id.clone(), sel: 0 };
         s.key("key.keyboard.enter", 0); // Replace → confirm, Cancel focused
         assert!(matches!(s.mode, Mode::Confirm { delete: false, sel: 0, .. }));
-        s.inventory = vec![("minecraft:dirt".into(), 3)];
+        s.refresh_world(&snap(None));
         s.key("key.keyboard.enter", 0); // Cancel → nothing changes
         assert_eq!(Vault::load(f).unwrap().kits[0].items[0].stack.id, "minecraft:stone");
         s.mode = Mode::Confirm { id: id.clone(), delete: false, sel: 0 };
@@ -745,7 +920,7 @@ mod tests {
         assert_eq!(v.kits[0].name, "PvP");
         assert_eq!(v.kits[0].items.len(), 2);
         assert_eq!(v.kits[0].items[0].stack.id, "minecraft:stone");
-        assert_eq!(s.error.as_deref(), Some("Cannot replace kit: full inventory slots and item components are unavailable"));
+        assert_eq!(s.error.as_deref(), Some("Equipment unavailable; original kit preserved"));
         assert_eq!(f.get(VAULT_FILE).unwrap(), before);
     }
 
@@ -772,7 +947,7 @@ mod tests {
         v.save_kit("First", vec![]).unwrap();
         v.save(f).unwrap();
         a.delete_kit("missing");
-        assert_eq!(a.error.as_deref(), Some("Storage changed; try again"));
+        assert_eq!(a.error.as_deref(), Some("Storage changed; reload kits"));
         assert_eq!(Vault::load(f).unwrap().kits.len(), 1);
     }
 
@@ -797,9 +972,9 @@ mod tests {
             s.ch(c);
         }
         s.key("key.keyboard.enter", 0);
-        assert!(Vault::load(f).unwrap().kits.is_empty());
-        assert!(s.error.as_deref().unwrap().contains("full inventory"));
-        s.mode = Mode::List;
+        assert_eq!(Vault::load(f).unwrap().kits[0].name, "Build");
+        assert!(s.error.is_none());
+        assert!(matches!(s.mode, Mode::List));
         // search input
         s.activate_list(2);
         for c in "zzz".chars() {
@@ -813,7 +988,7 @@ mod tests {
     #[test]
     fn slot_labels_legacy_and_full() {
         assert_eq!(KitsScreen::slot_label(39, true, false), "Head");
-        assert_eq!(KitsScreen::slot_label(39, false, false), "Head: not saved in legacy kit");
+        assert_eq!(KitsScreen::slot_label(39, false, false), "Head: not saved");
         assert_eq!(KitsScreen::slot_label(39, false, true), "Head");
         assert_eq!(KitsScreen::slot_label(0, false, false), "Hotbar slot 1");
         assert_eq!(KitsScreen::slot_label(9, true, false), "Storage slot 1");

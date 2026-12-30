@@ -130,6 +130,8 @@ enum Mode {
 }
 
 pub struct LookScreen {
+    dimension: Option<String>,
+    player: Option<u128>,
     feet: Option<[f64; 3]>,
     eye: Option<[f64; 3]>,
     yaw: Option<f32>,
@@ -142,10 +144,23 @@ pub struct LookScreen {
 
 impl LookScreen {
     pub fn new(snap: &world::Snapshot) -> Self {
-        let feet = snap.position;
-        let eye = feet.map(|p| [p[0], p[1] + snap.eye_height.unwrap_or(0.0) as f64, p[2]]);
+        let feet = snap.position.filter(|_| snap.in_world);
+        let eye = feet.zip(snap.eye_height).map(|(p, height)| [p[0], p[1] + height as f64, p[2]]);
         let list = List::new(Self::rows(eye));
-        LookScreen { feet, eye, yaw: snap.yaw_pitch.map(|(y, _)| y), list, mode: Mode::Main, error: None, pending_look: None }
+        LookScreen { dimension: snap.dimension.clone(), player: snap.uuid, feet, eye, yaw: snap.yaw_pitch.filter(|_| snap.in_world).map(|(y, _)| y), list, mode: Mode::Main, error: None, pending_look: None }
+    }
+
+    /// Refresh before input and before draining rotation; discard writes across transitions.
+    pub fn refresh(&mut self, snap: &world::Snapshot) {
+        if !snap.in_world || self.dimension != snap.dimension || self.player != snap.uuid {
+            self.pending_look = None;
+        }
+        self.dimension = snap.dimension.clone();
+        self.player = snap.uuid;
+        self.feet = snap.position.filter(|_| snap.in_world);
+        self.eye = self.feet.zip(snap.eye_height).map(|(p, height)| [p[0], p[1] + height as f64, p[2]]);
+        self.yaw = snap.yaw_pitch.filter(|_| snap.in_world).map(|(y, _)| y);
+        self.list.set_rows(Self::rows(self.eye));
     }
 
     fn rows(eye: Option<[f64; 3]>) -> Vec<Row> {
@@ -322,6 +337,37 @@ mod tests {
             yaw_pitch: Some((0.0, 0.0)),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn refresh_discards_rotation_on_dimension_or_player_change() {
+        let mut initial = snap();
+        initial.dimension = Some("minecraft:overworld".into());
+        initial.uuid = Some(1);
+        let mut s = LookScreen::new(&initial);
+        assert_eq!(s.rotate("up"), ScreenAction::Close);
+        initial.dimension = Some("minecraft:the_nether".into());
+        s.refresh(&initial);
+        assert!(s.pending_look.is_none());
+        s.rotate("up");
+        initial.uuid = Some(2);
+        s.refresh(&initial);
+        assert!(s.pending_look.is_none());
+        initial.in_world = false; // Even a stale populated snapshot cannot grant access.
+        s.refresh(&initial);
+        assert!(matches!(s.rotate("up"), ScreenAction::Toast(_)));
+        assert!(matches!(s.apply_coords("1 2 3"), ScreenAction::Toast(_)));
+        assert!(s.pending_look.is_none());
+    }
+
+    #[test]
+    fn unknown_eye_never_uses_feet_as_eye() {
+        let mut initial = snap();
+        initial.eye_height = None;
+        let mut s = LookScreen::new(&initial);
+        assert!(matches!(s.apply_coords("1 2 3"), ScreenAction::Toast(_)));
+        assert!(s.pending_look.is_none());
+        assert_eq!(s.rotate("north"), ScreenAction::Close);
     }
 
     #[test]

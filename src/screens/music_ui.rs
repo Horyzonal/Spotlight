@@ -1,4 +1,4 @@
-//! Music player screen — port of ui/MusicPlayerScreen.kt over the static
+//! Music player screen — port of ui/MusicPlayerScreen.kt over the runtime
 //! music.rs catalog. Snapshot-driven: the coordinator owns `music::MusicPlayer`,
 //! feeds now-playing/endless via `new`/`sync` (Kotlin refreshed every 5 ticks),
 //! and drains `pending` inside the input hook that produced it
@@ -83,6 +83,12 @@ impl MusicScreen {
         self.rebuild();
     }
 
+    /// Refresh after resource/language changes; retain query and selection by ID.
+    pub fn sync_catalog(&mut self, tracks: Vec<MusicTrack>) {
+        self.tracks = tracks;
+        self.rebuild();
+    }
+
     pub fn set_status(&mut self, status: String) {
         self.status = status;
         self.rebuild();
@@ -94,7 +100,7 @@ impl MusicScreen {
         let refs: Vec<&str> = cands.iter().map(|s| s.as_str()).collect();
         self.filtered = fuzzy::rank(&self.query, &refs).into_iter().map(|(i, _)| i).collect();
         let now_line = match &self.now {
-            Some(n) => format!("Now playing: {} · {}", n.label, if n.paused { "Paused" } else { "Looping" }),
+            Some(n) => format!("Now playing: {} · {}", n.label, if n.paused { "Paused" } else { "Playing" }),
             None => "No music playing".to_string(),
         };
         let mut rows = vec![
@@ -171,7 +177,7 @@ impl MusicScreen {
             }
             a if a == TRACK_BASE + n + 1 => {
                 self.pending = Some(MusicOp::Stop);
-                self.status = "Music stopped".into();
+                self.status = "Stop requested".into();
                 self.rebuild();
                 ScreenAction::None
             }
@@ -184,7 +190,7 @@ impl MusicScreen {
         let label = self.tracks.iter().find(|t| t.id == id).map(|t| t.label()).unwrap_or_default();
         self.selected_id = Some(id.clone());
         self.pending = Some(MusicOp::Play(id));
-        self.status = format!("Playing {label}");
+        self.status = format!("Play requested: {label}");
         self.rebuild();
         ScreenAction::None
     }
@@ -355,7 +361,7 @@ impl MusicScreen {
     pub fn draw(&self, d: &mut dyn mod_api::DrawContext, size: [f32; 2], mouse: [f32; 2], now_ms: u64) {
         d.fill([0.0, 0.0, size[0], size[1]], screen_bg());
         let [left, top, width, bottom] = geometry(size);
-        let current = self.now.as_ref().map(|n| format!("Now playing: {} · {}", n.label, if n.paused { "Paused" } else { "Looping" })).unwrap_or_else(|| "No music playing".into());
+        let current = self.now.as_ref().map(|n| format!("Now playing: {} · {}", n.label, if n.paused { "Paused" } else { "Playing" })).unwrap_or_else(|| "No music playing".into());
         d.text(&super::fit(d, &current, width), [left, top + 2.0], super::color(crate::themes::ThemeColor::Text), super::shadow());
         search_editor(d, [left, top + 14.0, width, 20.0], &self.query, self.cursor, self.selection(), now_ms, Some(&self.search_positions));
         let cap = ((bottom - top - 168.0).max(1.0) / 24.0).floor() as usize;
@@ -452,6 +458,22 @@ mod tests {
         assert_eq!(s.query, "ab");
         s.paste(&"😀".repeat(200));
         assert_eq!(s.query.encode_utf16().count(), 256);
+    }
+
+    #[test]
+    fn catalog_refresh_removes_stale_selection_keeps_search() {
+        let mut s = screen();
+        s.query = "new_disc".into();
+        let t = crate::music::translated_track("pack:records/new_disc", vec!["pack:music_disc.new".into()], |_| None);
+        s.sync_catalog(vec![t.clone()]);
+        assert_eq!(s.selected_id.as_deref(), Some(t.id.as_str()));
+        assert_eq!(s.query, "new_disc");
+        s.play_track(t.id.clone());
+        assert_eq!(s.pending.take(), Some(MusicOp::Play(t.id)));
+        s.sync_catalog(vec![]);
+        assert_eq!(s.selected_id, None);
+        s.skip(1);
+        assert_eq!(s.pending, None);
     }
 
     #[test]

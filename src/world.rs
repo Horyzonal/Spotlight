@@ -33,7 +33,8 @@ pub struct Snapshot {
     /// Highest occupied Y for world surface, motion blocking, and ocean floor.
     pub heightmaps: [Option<i32>; 3],
     pub connection: Option<(bool, Option<u32>)>,
-    /// (fail-closed, features-core §17.7). Wire a real read when one lands.
+    /// Unknown on this client SDK: `player_permission_level` is server-only.
+    /// Built-in slash commands defer to the server; custom commands fail closed.
     pub permission_level: Option<u8>,
     pub position: Option<[f64; 3]>,
     pub dimension: Option<String>,
@@ -78,6 +79,9 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn read(host: &dyn ClientHost) -> Self {
         let player = host.local_player();
+        if player.is_none() {
+            return Self::default();
+        }
         let entity = player.map(|p| p.entity());
         let position = entity.and_then(|e| e.position(host));
         let block = position.map(block_pos);
@@ -451,6 +455,37 @@ pub fn creative_plan(slots: &[PlanSlot], quantity: u32, limit: u32) -> Result<Ve
 
 #[cfg(test)]
 mod tests {
+    struct MenuHost;
+    impl mod_api::Host for MenuHost {}
+    mod_api::impl_host_areas!(MenuHost);
+    impl mod_api::ClientHost for MenuHost {}
+    mod_api::impl_client_host_areas!(MenuHost, except(menus));
+    impl mod_api::prelude::MenusClientHost for MenuHost {
+        fn local_player(&self) -> Option<mod_api::PlayerRef> { None }
+    }
+
+    #[test]
+    fn menu_snapshot_skips_world_reads() {
+        let snapshot = Snapshot::read(&MenuHost);
+        assert!(!snapshot.in_world);
+        assert!(!snapshot.loaded);
+        assert!(!snapshot.inventory_available);
+        assert!(snapshot.fps.is_none());
+        assert!(snapshot.graphics.is_none());
+        assert_eq!(snapshot.heightmaps, [None; 3]);
+        assert!(snapshot.connection.is_none());
+        assert!(snapshot.permission_level.is_none());
+        assert!(snapshot.gamemode.is_none());
+        assert!(snapshot.dimension.is_none());
+        assert!(snapshot.position.is_none());
+        assert!(snapshot.clock.is_none());
+        assert!(snapshot.yaw_pitch.is_none());
+        assert!(snapshot.inventory.is_empty());
+        assert!(snapshot.inventory_slots.is_none());
+        assert!(snapshot.target_block.is_none());
+        assert!(snapshot.target_entity.is_none());
+    }
+
     #[test]
     fn inventory_slots_preserve_positions_and_failures() {
         use super::{serialize_inventory, InventorySlot};

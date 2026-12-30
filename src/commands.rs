@@ -8,6 +8,14 @@
 use crate::permissions::{self, Access};
 use crate::world;
 
+// Kept here so these owned files compile without changing screens/mod.rs.
+#[path = "screens/mods.rs"]
+pub mod mods;
+#[path = "screens/diagnostics.rs"]
+pub mod diagnostics;
+#[path = "screens/quit.rs"]
+pub mod quit;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CmdKind {
     Local,
@@ -59,7 +67,7 @@ const fn creative_cmd(name: &'static str, description: &'static str) -> CommandD
     CommandDef { access: Access::CREATIVE, world_only: true, ..cmd(name, description, CmdKind::Local) }
 }
 
-static CATALOG: [CommandDef; 93] = [
+static CATALOG: &[CommandDef] = &[
     // --- phase-2 entries (kept verbatim for palette/lib compatibility) ---
     CommandDef { access: Access::MENU_SAFE, ..cmd("about", "Spotlight info", CmdKind::Local) },
     cmd("help", "Usage hint", CmdKind::Local),
@@ -122,7 +130,7 @@ static CATALOG: [CommandDef; 93] = [
     menu_cmd("join_server", "Browse saved servers (unavailable in Horizon)"),
     menu_cmd("memory", "Client memory statistics"),
     menu_cmd("mods", "Loaded mods"),
-    menu_cmd("shutdown", "Exit client"),
+    menu_cmd("shutdown", "Quit Minecraft after confirmation (native only)"),
     world_cmd("player_info", "Health, hunger, XP, gamemode"),
     world_cmd("targeted_block", "Looked-at block details"),
     world_cmd("targeted_entity", "Looked-at entity details"),
@@ -157,10 +165,28 @@ static CATALOG: [CommandDef; 93] = [
     cmd("server_heads", "Client-visible heads", CmdKind::Local),
     cmd("player_skull", "Player skull resolve", CmdKind::Local),
     creative_cmd("enchants", "Enchant past vanilla limits"),
+    // Current commands/developerTools.kt and commands/diagnostics.kt IDs.
+    cmd("inspector", "Inspect held item and looked-at block/entity (read-only)", CmdKind::Local),
+    world_cmd("registry", "Search loaded block, item, sound, effect and component IDs"),
+    world_cmd("components", "Compare default and held item components (read-only)"),
+    cmd("keybinds", "Search registered bindings, unbound keys and conflicts", CmdKind::Local),
+    cmd("translations", "Look up an exact current-language translation key", CmdKind::Local),
+    cmd("resources", "List resource IDs; pack provider names unavailable", CmdKind::Local),
+    menu_cmd("performance", "Read-only FPS and last frame time; heap/TPS unavailable"),
+    menu_cmd("diagnostics", "Session numeric diagnostics; no query text"),
+    menu_cmd("report", "Prepare a privacy-scrubbed local report; no upload"),
+    menu_cmd("safe_mode", "Toggle session safe mode; saved customizations unchanged"),
+    world_cmd("inventory_search", "Search inventory and visited containers"),
+    world_cmd("death_history", "View recent death locations"),
+    menu_cmd("screenshots", "Capture screenshots and open the screenshots folder"),
+    world_cmd("player_notes", "View and edit player notes"),
+    world_cmd("world_notes", "View and edit world notes"),
+    world_cmd("copy_location_formats", "Copy coordinates in different formats"),
+    menu_cmd("calculators", "Explore utility calculators"),
 ];
 
 pub fn catalog() -> &'static [CommandDef] {
-    &CATALOG
+    CATALOG
 }
 
 #[allow(dead_code)]
@@ -177,6 +203,36 @@ pub fn builtin_alias(token: &str) -> Option<&'static str> {
         "gma" | "gm2" => Some("gamemode_adventure"),
         "gmsp" | "gm3" => Some("gamemode_spectator"),
         _ => None,
+    }
+}
+
+/// New routes are separate from Outcome to preserve existing exhaustive matches.
+/// Integration (app/lib/palette/settings intentionally untouched):
+/// - After unavailable_reason, check utility_screen before execute_checked.
+/// - Mods: mods::ModsScreen::new(mods::loaded_mods(host.loaded_mod_ids(), &host.mods())).
+/// - Quit: quit::QuitScreen::new(); allow it and Mods/Performance/Diagnostics/Report in menus.
+/// - Diagnostics(tool): DiagnosticsScreen::new(tool, read_data(tool, host, "", &metrics)).
+///   Both names live in commands::diagnostics; missing numeric instrumentation stays None.
+/// - Route key/ch/click/scroll/draw to the new instances. Back restores the parent.
+/// - Drain pending_open_url after link confirmation; pending_quit calls native-only
+///   request_client_quit, then quit_result(bool). Do not close the parent on refusal.
+/// - Drain pending_refresh with read_data(tool(), host, query(), &metrics), then set_data;
+///   pending_clipboard in the input hook; pending_report via owned ConfigFiles, then
+///   report_result. Never put developer text/world state into diagnostic reports.
+/// - No Outcome variants added. Existing callers get an honest unwired-route toast.
+/// - Palette test down_clamps_and_scrolls must use catalog().len(), not 100 presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UtilityScreen {
+    Mods,
+    Quit,
+    Diagnostics(diagnostics::Tool),
+}
+
+pub fn utility_screen(id: &str) -> Option<UtilityScreen> {
+    match id {
+        "mods" => Some(UtilityScreen::Mods),
+        "shutdown" => Some(UtilityScreen::Quit),
+        _ => diagnostics::Tool::from_command(id).map(UtilityScreen::Diagnostics),
     }
 }
 
@@ -243,8 +299,8 @@ fn dispatch(def: &CommandDef, args: &str, snap: Option<&world::Snapshot>) -> Out
             "help" => Outcome::Toast("Enter runs · / sends raw command".to_string()),
             "join_server" => Outcome::Toast("join_server unavailable: SDK does not expose saved servers; title requests require the title main page".to_string()),
             "memory" => Outcome::Toast("memory unavailable: SDK exposes no client memory statistics".to_string()),
-            "mods" => Outcome::Toast("mods unavailable: SDK exposes no loaded-mod list to client commands".to_string()),
-            "shutdown" => Outcome::Toast("shutdown unavailable: client quit request is unsupported by wasm SDK".to_string()),
+            "safe_mode" => Outcome::Toast("Safe mode is a session action handled by Spotlight".into()),
+            name if utility_screen(name).is_some() => Outcome::Toast(format!("{name}: utility screen route not connected by coordinator")),
             "fov" | "gamma" => match snap.and_then(|s| s.graphics) {
                 Some((fov, brightness)) if fov.is_finite() && brightness.is_finite() => {
                     if def.name == "fov" {
@@ -460,9 +516,28 @@ mod tests {
     ];
 
     #[test]
+    fn latest_utility_ids_and_routes() {
+        for name in ["inspector", "registry", "components", "keybinds", "translations", "resources"] {
+            assert!(find(name).is_some(), "missing Java developer utility: {name}");
+            assert!(utility_screen(name).is_some());
+            assert!(unavailable_reason(def(name), &snap(false)).is_some());
+        }
+        for name in ["performance", "diagnostics", "report", "safe_mode"] {
+            assert!(def(name).access.menu_safe);
+            assert!(unavailable_reason(def(name), &snap(false)).is_none());
+        }
+        assert_eq!(utility_screen("shutdown"), Some(UtilityScreen::Quit));
+        assert_eq!(utility_screen("mods"), Some(UtilityScreen::Mods));
+        assert_eq!(utility_screen("safe_mode"), None);
+        assert!(matches!(execute(def("safe_mode"), ""), Outcome::Toast(t) if t.contains("session action")));
+    }
+
+    #[test]
     fn catalog_shape() {
         assert!(catalog().len() >= 70);
-        assert_eq!(catalog().len(), 93);
+        for name in ["inventory_search", "death_history", "screenshots", "player_notes", "world_notes", "copy_location_formats", "calculators"] {
+            assert_eq!(catalog().iter().filter(|def| def.name == name).count(), 1, "{name}");
+        }
         let smelt = def("smelt_time");
         assert!(smelt.world_only);
         assert_eq!(smelt.input, Input::None);
@@ -597,8 +672,8 @@ mod tests {
         for (name, reason) in [
             ("join_server", "join_server unavailable: SDK does not expose saved servers; title requests require the title main page"),
             ("memory", "memory unavailable: SDK exposes no client memory statistics"),
-            ("mods", "mods unavailable: SDK exposes no loaded-mod list to client commands"),
-            ("shutdown", "shutdown unavailable: client quit request is unsupported by wasm SDK"),
+            ("mods", "mods: utility screen route not connected by coordinator"),
+            ("shutdown", "shutdown: utility screen route not connected by coordinator"),
         ] {
             assert_eq!(execute_checked(def(name), "", &s), Outcome::Toast(reason.into()));
         }

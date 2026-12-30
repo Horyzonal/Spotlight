@@ -8,13 +8,41 @@
 //! volume limit.
 //!
 //! "server advertised" check is dropped; the server rejects absent commands.
-//! Block-icon sprites and the fuzzy block catalog need registry reads this pin
-//! lacks → free-text block id, validated by the Identifier grammar.
+//! Free-text block IDs retain the coordinate workflow; sync_host refreshes registry previews.
 
 use crate::permissions::{self, Access};
 use crate::world;
 
 use super::{button, button_row, draw_panel, error_line, fit, in_rect, panel_rect, screen_bg, title, ScreenAction, ACCENT, BTN, MUTED, TEXT};
+
+use mod_api::HostBlockStates;
+
+/// Kotlin BlockIcon: authoritative mineable tags, then first correct tool, never name heuristics.
+pub(crate) fn block_icon(host: &dyn mod_api::ClientHost, id: &str) -> (Option<mod_api::ItemStack>, Option<mod_api::ItemStack>) {
+    let Some(block) = host.block_key(id.trim()) else { return (None, None) };
+    let item = host.block_item(block).filter(|key| key.id(host) != "minecraft:air")
+        .and_then(|key| mod_api::ItemStack::new(key, 1));
+    let tool = host.block_state_default(block).and_then(|state| {
+        let kind = ["pickaxe", "axe", "shovel", "hoe"].into_iter()
+            .find(|kind| host.block_in_tag(block, &format!("minecraft:mineable/{kind}")) == Some(true))?;
+        ["wooden", "stone", "copper", "iron", "diamond", "netherite"].into_iter().find_map(|tier| {
+            let id = mod_api::Identifier::parse(&format!("minecraft:{tier}_{kind}")).ok()?;
+            let stack = mod_api::ItemStack::new(host.item_key(&id)?, 1)?;
+            (host.block_states().is_correct_tool_for_drops(state, &stack) == Some(true)).then_some(stack)
+        })
+    });
+    (item, tool)
+}
+
+pub(crate) fn material_count(a: [i32; 3], b: [i32; 3], stack: u32, shell: bool) -> Option<(i64, i64, i64, i64)> {
+    if !(1..=99).contains(&stack) { return None; }
+    let lengths: Vec<_> = (0..3).map(|i| (i64::from(a[i]) - i64::from(b[i])).abs() + 1).collect();
+    let volume = lengths.iter().try_fold(1i64, |n, &v| n.checked_mul(v))?;
+    let interior = if shell { lengths.iter().try_fold(1i64, |n, &v| n.checked_mul((v - 2).max(0)))? } else { 0 };
+    let blocks = volume - interior;
+    let stack = i64::from(stack);
+    Some((blocks, blocks / stack, blocks % stack, (blocks / (27 * stack)) + i64::from(blocks % (27 * stack) != 0)))
+}
 
 pub(crate) const MAX_VOLUME: i64 = 32768;
 pub(crate) const FILL_MODES: [&str; 5] = ["replace", "destroy", "keep", "hollow", "outline"];
@@ -103,6 +131,8 @@ pub struct FillScreen {
     field: usize,
     mode_idx: usize,
     error: Option<String>,
+    icons: [(Option<mod_api::ItemStack>, Option<mod_api::ItemStack>); 2],
+    stack_size: Option<u32>,
 }
 
 impl FillScreen {
@@ -128,7 +158,15 @@ impl FillScreen {
             field: 6,
             mode_idx: 0,
             error: None,
+            icons: Default::default(),
+            stack_size: None,
         }
+    }
+
+    /// Call after input and registry refresh; previews are read-only, never mutate inventory.
+    pub fn sync_host(&mut self, host: &dyn mod_api::ClientHost) {
+        self.icons = [block_icon(host, &self.values[6]), block_icon(host, &self.values[7])];
+        self.stack_size = self.icons[0].0.as_ref().and_then(|s| host.max_stack_size(s.item())).filter(|n| (1..=99).contains(n));
     }
 
     fn mode(&self) -> &'static str {
@@ -168,6 +206,9 @@ impl FillScreen {
         let Some((min_y, height)) = self.build_height else {
             return self.fail("World height unavailable; join a world first");
         };
+        let Some(max_y) = height.checked_sub(1).filter(|_| height > 0).and_then(|offset| min_y.checked_add(offset)) else {
+            return self.fail("Invalid world build height");
+        };
         let block = self.values[6].trim();
         if block.is_empty() {
             return self.fail("Choose a matching fill block first");
@@ -190,7 +231,7 @@ impl FillScreen {
             Err(e) => return self.fail(&e),
         };
         // Kotlin passes level.maxY (inclusive top buildable block).
-        let coords = match source_coords(a, b, min_y, min_y + height - 1) {
+        let coords = match source_coords(a, b, min_y, max_y) {
             Ok(c) => c,
             Err(e) => return self.fail(&e),
         };
@@ -341,7 +382,16 @@ impl FillScreen {
         };
         let help = fit(d, &help, panel[2] - 16.0);
         d.text(&help, [panel[0] + 8.0, panel[1] + 164.0], MUTED, false);
-        d.text("Ctrl+Enter Fill · Esc Back · server checks permissions", [panel[0] + 8.0, panel[1] + 178.0], MUTED, false);
+        let materials = self.corners().ok().and_then(|(a, b)| self.stack_size.and_then(|stack| material_count(a, b, stack, matches!(self.mode(), "hollow" | "outline"))));
+        let hint = materials.map(|(blocks, stacks, remainder, boxes)| format!("{blocks} placed; {stacks} stacks + {remainder}; {boxes} shulkers; consumes none{}", if self.mode() == "keep" || !self.values[7].trim().is_empty() { "; upper bound" } else { "" }))
+            .unwrap_or_else(|| "Material estimate unavailable; block/stack metadata required".into());
+        d.text(&fit(d, &hint, panel[2] - 16.0), [panel[0] + 8.0, panel[1] + 178.0], MUTED, false);
+        for (i, (block, tool)) in self.icons.iter().enumerate() {
+            let x = panel[0] + panel[2] - 30.0;
+            let y = panel[1] + 84.0 + i as f32 * 28.0;
+            if let Some(stack) = block { d.item_stack(stack, [x, y], 16.0); }
+            if let Some(stack) = tool { d.item_stack(stack, [x + 8.0, y + 8.0], 8.0); }
+        }
         let (back, fill) = bottom_buttons(panel);
         button(d, back, "Back", mouse, self.field == 10, true);
         button(d, fill, "Fill", mouse, self.field == 11, true);
@@ -357,7 +407,7 @@ impl FillScreen {
             d.fill([r[0], r[1], r[2], 1.0], ACCENT);
             d.fill([r[0], r[1] + r[3] - 1.0, r[2], 1.0], ACCENT);
         }
-        let shown = fit(d, &self.values[idx], r[2] - 10.0);
+        let shown = fit(d, &self.values[idx], r[2] - if idx >= 6 { 32.0 } else { 10.0 });
         d.text(&shown, [r[0] + 5.0, r[1] + 6.0], TEXT, false);
         if focused && now_ms / 500 % 2 == 0 {
             let cx = r[0] + 5.0 + d.text_width(&shown);
@@ -413,6 +463,30 @@ mod tests {
         let mut s = FillScreen::new(&snap());
         s.values[6] = "minecraft:stone".into();
         s
+    }
+
+    struct UnknownHost;
+    impl mod_api::Host for UnknownHost {}
+    impl mod_api::prelude::KeysHost for UnknownHost {
+        fn block_key(&self, _: &str) -> Option<mod_api::BlockKey> { None }
+    }
+    mod_api::impl_host_areas!(UnknownHost, except(keys));
+    impl mod_api::ClientHost for UnknownHost {}
+    mod_api::impl_client_host_areas!(UnknownHost);
+
+    #[test]
+    fn unknown_metadata_and_region_materials() {
+        let mut s = screen();
+        s.values[6] = "mod:unknown".into();
+        s.sync_host(&UnknownHost);
+        assert!(s.icons.iter().all(|(block, tool)| block.is_none() && tool.is_none()));
+        assert_eq!(s.stack_size, None);
+        assert_eq!(material_count([0; 3], [2; 3], 16, true), Some((26, 1, 10, 1)));
+        assert_eq!(material_count([2; 3], [0; 3], 16, false), Some((27, 1, 11, 1)));
+        assert_eq!(material_count([0; 3], [0, 2, 2], 64, true), Some((9, 0, 9, 1)));
+        assert_eq!(material_count([0; 3], [26, 7, 7], 64, false), Some((1728, 27, 0, 1)));
+        assert_eq!(material_count([0; 3], [1; 3], 0, false), None);
+        assert_eq!(material_count([i32::MIN; 3], [i32::MAX; 3], 64, false), None);
     }
 
     #[test]

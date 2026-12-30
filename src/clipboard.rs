@@ -20,8 +20,18 @@ pub struct ClipboardHistory {
 }
 
 impl ClipboardHistory {
+    /// Forget memory only; retained files are revalidated on the next enabled load.
+    pub fn invalidate_cache(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn entries(&self, enabled: bool) -> &[Entry] {
+        if enabled { &self.entries } else { &[] }
+    }
+
     pub fn load(&mut self, files: &dyn ConfigFiles, enabled: bool) {
-        if self.loaded || !enabled { return; }
+        if !enabled { self.invalidate_cache(); return; }
+        if self.loaded { return; }
         self.loaded = true;
         let result = (|| -> Result<Vec<Entry>, String> {
             let bytes = match files.read(&ConfigPath::new(FILE).map_err(|e| format!("{e:?}"))?) {
@@ -50,7 +60,8 @@ impl ClipboardHistory {
     }
 
     pub fn add(&mut self, files: &dyn ConfigFiles, enabled: bool, value: &str, time: u64) {
-        if !enabled || value.trim().is_empty() || value.encode_utf16().count() > 16_384 { return; }
+        if !enabled { self.invalidate_cache(); return; }
+        if value.trim().is_empty() || value.encode_utf16().count() > 16_384 { return; }
         self.load(files, true);
         self.entries.retain(|entry| entry.value != value);
         self.entries.insert(0, Entry { value: value.into(), time });
@@ -73,9 +84,13 @@ impl ClipboardHistory {
     }
 
     pub fn clear(&mut self, files: &dyn ConfigFiles) -> Result<(), String> {
-        match files.delete(&ConfigPath::new(FILE).map_err(|e| format!("{e:?}"))?) {
+        match ConfigPath::new(FILE).and_then(|path| files.delete(&path)) {
             Ok(()) | Err(ConfigFileError::NotFound) => (),
-            Err(e) => return Err(format!("{e:?}")),
+            Err(e) => {
+                let error = format!("Could not clear clipboard history: {e:?}");
+                self.error = Some(error.clone());
+                return Err(error);
+            }
         }
         self.entries.clear();
         self.blocked = false;
@@ -105,9 +120,59 @@ mod tests {
         let mut history = ClipboardHistory::default();
         history.add(&files, true, "kept", 1);
         let before = files.0.get(FILE);
-        assert!(history.clear(&files).is_err());
+        let error = history.clear(&files).unwrap_err();
+        assert_eq!(error, "Could not clear clipboard history: InvalidPath");
+        assert_eq!(history.error.as_deref(), Some(error.as_str()));
         assert_eq!(history.entries[0].value, "kept");
         assert_eq!(files.0.get(FILE), before);
+    }
+
+    #[test]
+    fn clipboard_history_disable_reenable_reloads_retained_file() {
+        let files = MockFiles::new();
+        let mut history = ClipboardHistory::default();
+        history.add(&files, true, "retained", 1);
+        let before = files.get(FILE);
+        assert!(history.entries(false).is_empty());
+        history.load(&files, false);
+        assert!(history.entries.is_empty());
+        assert!(!history.loaded);
+        assert_eq!(files.get(FILE), before);
+        history.load(&files, true);
+        assert_eq!(history.entries(true)[0].value, "retained");
+        history.add(&files, false, "not retained", 2);
+        assert!(history.entries.is_empty());
+        assert_eq!(files.get(FILE), before);
+        history.load(&files, true);
+        assert_eq!(history.entries.len(), 1);
+        history.clear(&files).unwrap();
+        history.invalidate_cache();
+        history.load(&files, true);
+        assert!(history.entries.is_empty());
+        assert!(files.get(FILE).is_none());
+    }
+
+    #[test]
+    fn clipboard_history_malformed_file_survives_disable_and_failed_delete() {
+        let files = DeleteFails(MockFiles::new());
+        let bad = b"count=2\nentry.0.value=partial\n".to_vec();
+        files.0.put(FILE, bad.clone());
+        let mut history = ClipboardHistory::default();
+        for _ in 0..2 {
+            history.load(&files, true);
+            assert!(history.entries.is_empty());
+            assert!(history.blocked);
+            history.add(&files, true, "memory only", 1);
+            assert!(history.clear(&files).is_err());
+            assert!(history.blocked);
+            history.load(&files, false);
+            assert!(history.entries.is_empty());
+            assert_eq!(files.0.get(FILE), Some(bad.clone()));
+        }
+        history.load(&files, true);
+        history.add(&files, true, "still memory only", 2);
+        assert_eq!(files.0.get(FILE), Some(bad));
+        assert!(history.error.as_deref().unwrap().contains("original file preserved"));
     }
 
     #[test]

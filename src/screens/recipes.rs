@@ -221,6 +221,14 @@ impl RecipesScreen {
         *self = fresh;
     }
 
+    /// Concrete selected output only; dynamic smithing output must not be fabricated.
+    pub fn selected_output(&self) -> Option<ItemStack> {
+        self.selected.and_then(|i| self.recipes.get(i)).and_then(|recipe| {
+            if matches!(recipe.rule, Some(RecipeRule::SmithingTransform { .. } | RecipeRule::SmithingTrim { .. })) { None }
+            else { recipe_output(recipe).cloned() }
+        })
+    }
+
     pub fn clipboard_result(&mut self, success: bool) {
         self.notice = if success { "Copied recipe ID" } else { "Clipboard unavailable; not copied" }.into();
         self.rebuild();
@@ -322,7 +330,7 @@ impl RecipesScreen {
     fn activate(&mut self, action: usize) -> ScreenAction {
         let tools = if self.selected.is_some() { 2 } else { self.matches.len() + 4 };
         if action == tools { return ScreenAction::Open("banner"); }
-        if action == tools + 1 { return ScreenAction::Open("enchants"); }
+        if action == tools + 1 { return ScreenAction::Open("enchantment_compatibility"); }
         if let Some(i) = self.selected {
             if action == 0 {
                 self.pending_clipboard = Some(self.recipes[i].id.clone());
@@ -390,7 +398,7 @@ impl RecipesScreen {
                 self.rebuild();
                 return ScreenAction::None;
             }
-            for (index, id) in ["banner", "enchants"].iter().enumerate() {
+            for (index, id) in ["banner", "enchantment_compatibility"].iter().enumerate() {
                 if inside(mouse, tool_rect(panel, index)) { return ScreenAction::Open(id); }
             }
             let capacity = result_capacity(panel);
@@ -588,18 +596,40 @@ mod tests {
     }
 
     #[test]
+    fn selected_output_absent_for_unselected_missing_or_stale_recipe() {
+        let host = RecipeHost { recipes: vec![Recipe::new("test:dynamic", "minecraft:crafting", Arc::default())].into(), requested: Default::default() };
+        let mut screen = RecipesScreen::new(&host);
+        assert!(screen.selected_output().is_none());
+        screen.activate(2);
+        assert!(screen.selected_output().is_none());
+        assert_eq!(screen.activate(3), ScreenAction::Open("enchantment_compatibility"));
+        assert!(screen.selected.is_some());
+        screen.selected = Some(usize::MAX);
+        assert!(screen.selected_output().is_none());
+    }
+
+    #[test]
+    fn allocation_reassigns_chained_alternatives_without_double_spending() {
+        let inputs = vec![Some(vec!["a", "b"]), Some(vec!["b", "c"]), Some(vec!["a"])];
+        assert_eq!(ingredient_status(&inputs, Some(&[("a", 1), ("b", 1), ("c", 1)])), vec![Availability::Available; 3]);
+        let status = ingredient_status(&inputs, Some(&[("a", 1), ("b", 1)]));
+        assert_eq!(status.iter().filter(|&&v| v == Availability::Available).count(), 2);
+        assert_eq!(availability(&inputs, Some(&[("a", 1), ("b", 1)])), Availability::Missing);
+    }
+
+    #[test]
     fn tool_links_route_from_both_layouts_and_detail() {
         let host = RecipeHost { recipes: vec![Recipe::new("test:one", "minecraft:crafting", Arc::default())].into(), requested: Default::default() };
         let mut screen = RecipesScreen::new(&host);
         let size = [800.0, 500.0];
         let panel = wide_layout(size).unwrap();
-        for (index, id) in ["banner", "enchants"].iter().enumerate() {
+        for (index, id) in ["banner", "enchantment_compatibility"].iter().enumerate() {
             let r = tool_rect(panel, index);
             assert_eq!(screen.click([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0], size), ScreenAction::Open(id));
             assert_eq!(screen.activate(screen.matches.len() + 4 + index), ScreenAction::Open(id));
         }
         screen.activate(2);
-        for (index, id) in ["banner", "enchants"].iter().enumerate() {
+        for (index, id) in ["banner", "enchantment_compatibility"].iter().enumerate() {
             assert_eq!(screen.activate(2 + index), ScreenAction::Open(id));
             let r = tool_rect(panel, index);
             assert_eq!(screen.click([r[0] + 1.0, r[1] + 1.0], size), ScreenAction::Open(id));

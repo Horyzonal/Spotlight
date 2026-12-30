@@ -387,7 +387,8 @@ impl SelectorScreen {
         let (model, draft) = if let Some(m) = repair(original) {
             let text = m.text();
             (m, text)
-        } else if original.chars().count() == 3 && original.ends_with('[') {
+        } else if original.chars().count() == 3 && original.ends_with('[')
+            && SelectorModel::parse(original.strip_suffix('[').unwrap()).is_ok() {
             let base: String = original.chars().take(2).collect();
             (SelectorModel { base: base.clone(), options: Vec::new() }, base)
         } else {
@@ -806,6 +807,16 @@ mod tests {
     use crate::screens::mock::MockDraw;
 
     const SIZE: [f32; 2] = [800.0, 600.0];
+
+    #[test]
+    fn invalid_base_is_not_repaired_into_apply() {
+        for original in ["xx[", "@x[", "@e[limit=0]", "@e[unknown=1]"] {
+            let mut s = SelectorScreen::new(original);
+            assert!(matches!(s.apply(), ScreenAction::None), "{original}");
+            assert!(s.pending_apply.is_none());
+            assert!(s.error.is_some());
+        }
+    }
 
     #[test]
     fn local_semantics_ranges_and_duplicates() {

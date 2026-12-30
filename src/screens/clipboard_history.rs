@@ -14,26 +14,35 @@ pub struct ClipboardHistoryScreen {
 
 impl ClipboardHistoryScreen {
     pub fn new(history: &ClipboardHistory, enabled: bool) -> Self {
-        Self { entries: history.entries.clone(), error: history.error.clone(), enabled, pending_clipboard: None, pending_clear: false, selected: 0, scroll: 0, viewport: std::cell::Cell::new(0) }
+        Self { entries: history.entries(enabled).to_vec(), error: if enabled { history.error.clone() } else { None }, enabled, pending_clipboard: None, pending_clear: false, selected: 0, scroll: 0, viewport: std::cell::Cell::new(0) }
     }
     pub fn refresh(&mut self, history: &ClipboardHistory) {
-        self.entries = history.entries.clone();
-        self.error = history.error.clone();
-        self.selected = self.selected.min(self.entries.len() + 1);
+        self.entries = history.entries(self.enabled).to_vec();
+        self.error = if self.enabled { history.error.clone() } else { None };
+        if !self.enabled { self.pending_clipboard = None; }
+        self.selected = self.selected.min(self.visible_entries().len() + 1);
         self.scroll = self.scroll.min(self.content_height().saturating_sub(self.viewport.get()));
     }
+    pub fn refresh_enabled(&mut self, history: &ClipboardHistory, enabled: bool) {
+        self.enabled = enabled;
+        self.refresh(history);
+    }
+    fn visible_entries(&self) -> &[Entry] {
+        if self.enabled { &self.entries } else { &[] }
+    }
     fn activate(&mut self) -> ScreenAction {
+        if !self.enabled { self.pending_clipboard = None; }
         match self.selected {
             0 => ScreenAction::Back,
             1 => { self.pending_clear = true; ScreenAction::None },
-            n => { self.pending_clipboard = self.entries.get(n - 2).map(|e| e.value.clone()); ScreenAction::None }
+            n => { self.pending_clipboard = self.visible_entries().get(n - 2).map(|e| e.value.clone()); ScreenAction::None }
         }
     }
     pub fn key(&mut self, key: &str, _: u32) -> ScreenAction {
         match key {
             "key.keyboard.escape" => return ScreenAction::Back,
             "key.keyboard.up" => self.selected = self.selected.saturating_sub(1),
-            "key.keyboard.down" | "key.keyboard.tab" => self.selected = (self.selected + 1).min(self.entries.len() + 1),
+            "key.keyboard.down" | "key.keyboard.tab" => self.selected = (self.selected + 1).min(self.visible_entries().len() + 1),
             "key.keyboard.enter" | "key.keyboard.keypad.enter" | "key.keyboard.space" => return self.activate(),
             _ => (),
         }
@@ -43,7 +52,7 @@ impl ClipboardHistoryScreen {
         ScreenAction::None
     }
     pub fn ch(&mut self, _: char) {}
-    fn content_height(&self) -> usize { 54 + if self.entries.is_empty() { 14 } else { self.entries.len() * 38 } + if self.error.is_some() { 14 } else { 0 } }
+    fn content_height(&self) -> usize { 54 + if self.visible_entries().is_empty() { 14 } else { self.visible_entries().len() * 38 } + if self.error.is_some() { 14 } else { 0 } }
     pub fn click(&mut self, mouse: [f32; 2], size: [f32; 2]) -> ScreenAction {
         if mouse[1] < 26.0 || mouse[1] >= size[1] - 20.0 { return ScreenAction::None; }
         let left = ((size[0] - 360.0) / 2.0).max(4.0);
@@ -51,7 +60,7 @@ impl ClipboardHistoryScreen {
             if in_rect(mouse, [left + i as f32 * 180.0, 30.0 - self.scroll as f32, 178.0, 20.0]) { self.selected = i; return self.activate(); }
         }
         let top = 68.0 + if self.error.is_some() { 14.0 } else { 0.0 } - self.scroll as f32;
-        for i in 0..self.entries.len() {
+        for i in 0..self.visible_entries().len() {
             if in_rect(mouse, [left, top + i as f32 * 38.0, 358.0, 20.0]) { self.selected = i + 2; return self.activate(); }
         }
         ScreenAction::None
@@ -73,11 +82,11 @@ impl ClipboardHistoryScreen {
             }
             let mut y = 54.0 - scroll;
             if let Some(e) = &self.error { d.text(&super::fit(d, e, 360.0), [left, y], TEXT, false); y += 14.0; }
-            if self.entries.is_empty() {
+            if self.visible_entries().is_empty() {
                 let message = if self.enabled { "No Spotlight copies yet. Copy coordinates, UUIDs, item IDs, or text exports." } else { "History is off. Enable Retain Spotlight clipboard history in Spotlight settings." };
                 d.text(&super::fit(d, message, 360.0), [left, y], TEXT, false);
             }
-            for (i, entry) in self.entries.iter().enumerate() {
+            for (i, entry) in self.visible_entries().iter().enumerate() {
                 let text = format!("{} · {}", timestamp(entry.time), entry.value.chars().take(200).collect::<String>());
                 d.text(&super::fit(d, &text.replace(['\n', '\r'], " "), 360.0), [left, y], TEXT, false);
                 button(d, [left, y + 14.0, 358.0, 20.0], "Copy", mouse, self.selected == i + 2, true);
@@ -113,6 +122,43 @@ fn timestamp(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_history_disabled_screen_hides_cached_entries() {
+        let mut history = ClipboardHistory::default();
+        history.entries.push(Entry { value: "private retained text".into(), time: 0 });
+        let mut screen = ClipboardHistoryScreen::new(&history, false);
+        assert!(screen.entries.is_empty());
+        screen.refresh(&history);
+        assert!(screen.entries.is_empty());
+        screen.selected = 2;
+        screen.activate();
+        assert!(screen.pending_clipboard.is_none());
+        screen.refresh_enabled(&history, true);
+        screen.selected = 2;
+        screen.activate();
+        assert_eq!(screen.pending_clipboard.as_deref(), Some("private retained text"));
+        screen.refresh_enabled(&history, false);
+        assert!(screen.entries.is_empty());
+        assert!(screen.pending_clipboard.is_none());
+        assert_eq!(screen.selected, 1);
+        // Even a stale public snapshot must not render or copy while disabled.
+        screen.entries = history.entries.clone();
+        screen.selected = 2;
+        screen.activate();
+        assert!(screen.pending_clipboard.is_none());
+        let mut draw = crate::screens::mock::MockDraw::default();
+        screen.draw(&mut draw, [800.0, 600.0], [0.0, 0.0], 0);
+        assert!(!draw.texts.iter().any(|(text, _, _)| text.contains("private retained text") || text == "Copy"));
+        assert!(draw.texts.iter().any(|(text, _, _)| text.starts_with("History is off.")));
+        screen.key("key.keyboard.down", 0);
+        assert_eq!(screen.selected, 1);
+        screen.click([230.0, 70.0], [800.0, 600.0]);
+        assert!(screen.pending_clipboard.is_none());
+        screen.selected = 1;
+        screen.activate();
+        assert!(screen.pending_clear);
+    }
 
     #[test]
     fn refresh_clamps_scroll_after_history_shrinks() {

@@ -1,6 +1,6 @@
 id = "spotlight"
 name = "Spotlight"
-version = "1.2.0"
+version = "1.5.2"
 description = "Command palette, client utilities and quality-of-life tools"
 authors = ["Horyzon"]
 license = "MIT"

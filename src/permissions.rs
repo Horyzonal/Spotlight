@@ -95,6 +95,21 @@ mod tests {
     }
 
     #[test]
+    fn creative_and_operator_are_independent() {
+        for (mode, level, creative, operator) in [
+            (Some(GameMode::Creative), None, true, false),
+            (Some(GameMode::Creative), Some(0), true, false),
+            (Some(GameMode::Survival), Some(2), false, true),
+            (None, Some(4), false, true),
+            (None, None, false, false),
+        ] {
+            let c = ctx(false, permission_granted(2, level), mode);
+            assert_eq!(access_reason(Access::CREATIVE, &c).is_none(), creative);
+            assert_eq!(access_reason(Access::OP2, &c).is_none(), operator);
+        }
+    }
+
+    #[test]
     fn world_gate() {
         assert_eq!(world_unavailable(true, false), Some("Join a world first"));
         assert_eq!(world_unavailable(true, true), None);

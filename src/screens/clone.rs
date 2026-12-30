@@ -11,7 +11,7 @@
 use crate::permissions::{self, Access};
 use crate::world;
 
-use super::fill::{bounds, coord_ok, parse_coord, source_coords};
+use super::fill::{bounds, coord_ok, material_count, parse_coord, source_coords};
 use super::{button, button_row, draw_panel, error_line, fit, in_rect, panel_rect, screen_bg, title, ScreenAction, ACCENT, BTN, MUTED, TEXT};
 
 const MASKS: [&str; 2] = ["replace", "masked"];
@@ -110,7 +110,9 @@ impl CloneScreen {
         let Some((min_y, height)) = self.build_height else {
             return self.fail("World height unavailable; join a world first");
         };
-        let max_y = min_y + height - 1;
+        let Some(max_y) = height.checked_sub(1).filter(|_| height > 0).and_then(|offset| min_y.checked_add(offset)) else {
+            return self.fail("Invalid world build height");
+        };
         let (a, b, dest) = match (self.triple(0), self.triple(3), self.triple(6)) {
             (Ok(a), Ok(b), Ok(d)) => (a, b, d),
             _ => return self.fail("Enter all nine coordinates"),
@@ -133,6 +135,9 @@ impl CloneScreen {
         }
         let mask = MASKS[self.mask_idx];
         let mode = MODES[self.mode_idx];
+        if mode == "normal" && (0..3).all(|i| lo[i] <= end[i] && dest[i] <= hi[i]) {
+            return self.fail("Source and destination overlap; choose force or move");
+        }
         self.error = None;
         ScreenAction::Send(format!(
             "/clone {coords} {} {} {} {mask} {mode}",
@@ -257,7 +262,10 @@ impl CloneScreen {
             let text = fit(d, text, panel[2] - 16.0);
             d.text(&text, [panel[0] + 8.0, panel[1] + 140.0 + i as f32 * 14.0], MUTED, false);
         }
-        d.text("Ctrl+Enter Clone · Esc Back · server checks permissions", [panel[0] + 8.0, panel[1] + 182.0], MUTED, false);
+        let materials = self.triple(0).ok().zip(self.triple(3).ok()).and_then(|(a, b)| material_count(a, b, 64, false));
+        let hint = materials.map(|(blocks, stacks, remainder, boxes)| format!("{blocks} clone blocks; {stacks} stacks + {remainder}; {boxes} boxes at 64/stack; not consumed"))
+            .unwrap_or_else(|| "Region material count unavailable".into());
+        d.text(&fit(d, &hint, panel[2] - 16.0), [panel[0] + 8.0, panel[1] + 182.0], MUTED, false);
         let (back, clone) = bottom_buttons(panel);
         button(d, back, "Back", mouse, self.field == 11, true);
         button(d, clone, "Clone", mouse, self.field == 12, true);
@@ -315,6 +323,27 @@ mod tests {
             position: Some([10.0, 64.0, 10.0]),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn overlap_requires_force_or_move_and_height_is_checked() {
+        let mut s = screen();
+        s.values[3] = "1".into();
+        s.values[6] = "1".into();
+        s.values[7] = "64".into();
+        s.values[8] = "0".into();
+        assert_eq!(s.submit(), ScreenAction::None);
+        assert!(s.error.as_deref().unwrap().contains("overlap"));
+        for mode in [1, 2] {
+            s.mode_idx = mode;
+            assert!(matches!(s.submit(), ScreenAction::Send(_)));
+        }
+        s.mode_idx = 0;
+        s.values[6] = "2".into();
+        assert!(matches!(s.submit(), ScreenAction::Send(_)));
+        s.build_height = Some((i32::MAX, 2));
+        assert_eq!(s.submit(), ScreenAction::None);
+        assert_eq!(s.error.as_deref(), Some("Invalid world build height"));
     }
 
     #[test]

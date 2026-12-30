@@ -3,21 +3,18 @@
 //! sources, live fuzzy search across ALL saved pages (results read-only, click
 //! opens the source page). The real inventory is never touched; obtains are
 //! server-authoritative `/give` strings (vault.rs helpers reused).
-//!
-//! pages live in the Rust vault .dat format only. No revision-history files in
-//! Rust storage → Revisions omitted. Cursor is session-only (no Cursor section
-//! in Rust Vault) and is returned into the page on close, never discarded.
-//! keep components opaque); same ceiling as vault.rs search.
-//! context only via the copy grid — no selected-slot read is wired here; the
-//! player grid below is the copy source (Kotlin main-hand shortcut dropped).
+//! Library operations preserve opaque stacks; recovery always previews before
+//! restoring an entire snapshot. Legacy recovery copies rather than stripping
+//! metadata that the current storage format cannot attach to a page.
 
 use mod_api::{ConfigFiles, DrawContext, GameMode};
 
-use crate::storage::{StackRef, Vault};
+use crate::storage::{SlottedStack, StackRef, StoreError, Vault, VaultPage};
 use crate::world::{InventorySlot, Snapshot};
 
 use super::vault::{
-    creative_gate, draw_grid, grid_hit, inventory_cell, inventory_items, load_vault, save_page, stack_give_command,
+    creative_gate, draw_grid, grid_hit, inventory_cell, inventory_items, inventory_stack, load_vault,
+    page_mut, search_score, stack_give_command,
     Draft, COLS, PAGE_SLOTS,
 };
 use super::{
@@ -25,8 +22,9 @@ use super::{
     title, List, Row, ScreenAction, ACCENT, BTN, MUTED, TEXT,
 };
 
-const SIDEBAR: [&str; 8] = [
+const SIDEBAR: [&str; 11] = [
     "Prev", "Next", "Go to page", "Find page", "Rename", "Clear search", "Obtain cursor", "Close",
+    "Library / actions", "Revision history", "Recover legacy",
 ];
 
 #[derive(Clone)]
@@ -37,13 +35,38 @@ struct Match {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum InputKind { GoTo, Rename, Find }
+enum InputKind { GoTo, Rename, Find, Create, Move, Duplicate, Obtain }
+
+#[derive(Clone, Copy)]
+enum Confirm { Remove, DeletePage, Recover }
+
+fn free_page(v: &Vault) -> u32 {
+    let mut numbers: Vec<_> = v.pages.iter().map(|p| p.number).collect();
+    numbers.sort_unstable();
+    let mut n = 1;
+    for number in numbers {
+        if number != n { break; }
+        n += 1;
+    }
+    n
+}
+
+fn append(page: &mut VaultPage, stack: StackRef) -> Result<u8, StoreError> {
+    let slot = (0..PAGE_SLOTS as u8).find(|s| !page.items.iter().any(|it| it.slot == *s))
+        .ok_or_else(|| StoreError::Invalid("Collection holds 54 templates".into()))?;
+    page.items.push(SlottedStack { slot, stack });
+    Ok(slot)
+}
 
 #[derive(Clone)]
 enum Mode {
     Main,
     Input { kind: InputKind, value: String },
     Find { pages: Vec<u32> },
+    Library,
+    Confirm(Confirm),
+    History(Vec<String>),
+    Preview(String, std::rc::Rc<Vault>),
 }
 
 pub struct ChestScreen {
@@ -57,6 +80,7 @@ pub struct ChestScreen {
     in_world: bool,
     gamemode: Option<GameMode>,
     query: String,
+    browsing: bool,
     search_focus: bool,
     /// Flattened cell selection: 0..53 chest (or matches), 54..89 player copies.
     sel: usize,
@@ -64,6 +88,8 @@ pub struct ChestScreen {
     match_offset: usize,
     mode: Mode,
     find_list: List,
+    pub pending_clipboard: Option<String>,
+    pub pending_save_held: bool,
     error: Option<String>,
     notice: String,
 }
@@ -71,18 +97,22 @@ pub struct ChestScreen {
 impl ChestScreen {
     pub fn new(files: &'static dyn ConfigFiles, snap: &Snapshot) -> Self {
         let (vault, load_ok, error) = load_vault(files);
-        let draft = Draft::from_items(&vault.page(1).items);
+        let page = vault.cursor_source.map_or(1, |s| s.0);
+        let draft = Draft::load(&vault, page);
         ChestScreen {
             files,
             vault,
             load_ok,
-            page: 1,
+            page,
+            pending_clipboard: None,
+            pending_save_held: false,
             draft,
             drag: None,
             inventory: snap.inventory_slots.clone(),
             in_world: snap.in_world,
             gamemode: snap.gamemode,
             query: String::new(),
+            browsing: false,
             search_focus: false,
             sel: 0,
             matches: Vec::new(),
@@ -90,39 +120,62 @@ impl ChestScreen {
             mode: Mode::Main,
             find_list: List::new(Vec::new()),
             error,
-            notice: "Real inventory unchanged · cursor returned on close".into(),
+            notice: "Shift inventory: save template · K: actions · H: history".into(),
         }
+    }
+
+    /// The command opens an all-collections browser. The original editable
+    /// grid remains available for saved cursors and explicit page selection.
+    pub fn templates(files: &'static dyn ConfigFiles, snap: &Snapshot) -> Self {
+        let mut screen = Self::new(files, snap);
+        screen.browsing = screen.draft.cursor.is_none() && screen.load_ok;
+        if screen.browsing {
+            screen.page = screen.vault.pages.iter().map(|p| p.number).min().unwrap_or(1);
+            screen.draft = Draft::load(&screen.vault, screen.page);
+            screen.reload_matches();
+            screen.notice = "Select a template for details · K: library · H: revisions".into();
+        }
+        screen
     }
 
     pub fn update_inventory(&mut self, _inv: &[(String, u32)]) {
         self.inventory = None;
     }
 
+    pub fn refresh_world(&mut self, snap: &Snapshot) {
+        self.in_world = snap.in_world;
+        self.gamemode = snap.gamemode;
+        self.update_inventory_slots(&snap.inventory_slots);
+    }
+
     /// Coordinator must refresh this from the same current Snapshot every tick.
     pub fn update_inventory_slots(&mut self, slots: &Option<Vec<InventorySlot>>) {
-        self.inventory = slots.clone();
+        self.inventory.clone_from(slots);
     }
 
     fn searching(&self) -> bool {
-        !self.query.trim().is_empty()
+        self.browsing || !self.query.trim().is_empty()
     }
 
-    /// Live search across all pages, ranked by fuzzy score (Kotlin
+    /// Rank across collections with stable numeric page/slot ties.
     fn reload_matches(&mut self) {
         self.matches.clear();
         self.match_offset = 0;
         if !self.searching() {
             return;
         }
+        self.sel = 0;
+        let blank = self.query.trim().is_empty();
         let mut scored: Vec<(i32, Match)> = Vec::new();
         for p in &self.vault.pages {
             for it in &p.items {
-                if let Some(sc) = crate::fuzzy::score(&self.query, &it.stack.id) {
+                let score = if blank { Some(0) } else { search_score(&self.query, &it.stack, &p.name) };
+                if let Some(sc) = score {
                     scored.push((sc, Match { page: p.number, slot: it.slot, stack: it.stack.clone() }));
                 }
             }
         }
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|(score, m)| (*score, m.page, m.slot));
         self.matches = scored.into_iter().map(|(_, m)| m).collect();
     }
 
@@ -143,24 +196,11 @@ impl ChestScreen {
         if !self.load_ok {
             return Err("Vault failed to load; edits refused".into());
         }
-        let before = self.draft.clone();
-        let rev = self.vault.revision;
-        f(&mut self.draft)?;
-        let items = self.draft.to_slotted();
-        if let Err(e) = save_page(self.files, &mut self.vault, self.page, items, None) {
-            self.draft = before;
-            if self.vault.revision != rev {
-                let cursor = self.draft.cursor.take();
-                self.draft = Draft::from_items(&self.vault.page(self.page).items);
-                self.draft.cursor = cursor;
-            }
-            return Err(e);
-        }
-        Ok(())
+        self.draft.transact(self.files, &mut self.vault, self.page, f)
     }
 
     fn give_stack(&mut self, raw: &StackRef, notice: &str) -> ScreenAction {
-        if let Err(e) = creative_gate(self.in_world, self.gamemode) {
+        if let Err(e) = creative_gate(self.in_world, self.gamemode).and_then(|_| self.check_current()) {
             self.error = Some(e);
             return ScreenAction::None;
         }
@@ -178,6 +218,7 @@ impl ChestScreen {
     }
 
     fn goto_page(&mut self, n: u32) -> bool {
+        self.cancel_drag();
         if self.draft.cursor.is_some() {
             if let Err(e) = self.edit(|d| {
                 d.cancel(None);
@@ -187,16 +228,20 @@ impl ChestScreen {
                 return false;
             }
         }
+        if self.draft.cursor.is_some() {
+            self.error = Some("Page full; cursor retained".into());
+            return false;
+        }
+        self.browsing = false;
         self.page = n;
-        let cursor = self.draft.cursor.take();
-        self.draft = Draft::from_items(&self.vault.page(n).items);
-        self.draft.cursor = cursor;
+        self.draft = Draft::load(&self.vault, n);
         self.sel = 0;
         true
     }
 
     fn open_match(&mut self, i: usize) {
         let Some(m) = self.matches.get(self.match_offset + i).cloned() else { return };
+        if self.draft.cursor.is_some() { self.error = Some("Place saved cursor before opening a result".into()); return; }
         if !self.goto_page(m.page) { return; }
         self.query.clear();
         self.search_focus = false;
@@ -210,6 +255,11 @@ impl ChestScreen {
             return ScreenAction::None;
         }
         self.error = None;
+        if self.browsing {
+            self.sel = idx;
+            if self.selected().is_some() { self.library(); }
+            return ScreenAction::None;
+        }
         if self.searching() {
             // Read-only results: click opens the source page, nothing moves.
             if idx < PAGE_SLOTS {
@@ -232,7 +282,7 @@ impl ChestScreen {
                 Ok(None) => return ScreenAction::None,
                 Err(e) => { self.error = Some(e); return ScreenAction::None; }
             };
-            let result = if shift { self.edit(|d| d.insert_copy(&raw)) } else { self.draft.copy(&raw, right) };
+            let result = if shift { self.save_template(raw) } else { self.edit(|d| d.copy(&raw, right)) };
             if let Err(e) = result { self.error = Some(e); }
             ScreenAction::None
         }
@@ -282,6 +332,7 @@ impl ChestScreen {
                 ScreenAction::None
             }
             5 => {
+                self.browsing = false;
                 self.query.clear();
                 self.search_focus = false;
                 self.reload_matches();
@@ -295,12 +346,16 @@ impl ChestScreen {
                     ScreenAction::None
                 }
             },
+            8 => { self.library(); ScreenAction::None }
+            9 => { self.history(); ScreenAction::None }
+            10 => { self.confirm(Confirm::Recover); ScreenAction::None }
             _ => self.close(),
         }
     }
 
     /// Back/Close: return the cursor into the page first (never discard).
     fn close(&mut self) -> ScreenAction {
+        self.cancel_drag();
         if self.draft.cursor.is_some() {
             if let Err(e) = self.edit(|d| {
                 d.cancel(None);
@@ -315,7 +370,252 @@ impl ChestScreen {
         ScreenAction::Back
     }
 
-    fn submit_input(&mut self, kind: InputKind, value: &str) {
+    fn menu(&mut self, mode: Mode, rows: Vec<Row>) {
+        self.cancel_drag();
+        self.search_focus = false;
+        self.error = None;
+        self.mode = mode;
+        self.find_list = List::new(rows);
+    }
+
+    fn history(&mut self) {
+        match Vault::history(self.files) {
+            Ok(mut names) => {
+                names.reverse();
+                let mut rows: Vec<_> = names.iter().map(|n| Row::Buttons(vec![n.clone()])).collect();
+                if names.is_empty() { rows.push(Row::Label("No saved revisions".into())); }
+                rows.push(Row::Buttons(vec!["Back".into()]));
+                self.menu(Mode::History(names), rows);
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    fn preview(&mut self, name: String) {
+        match Vault::read_revision(self.files, &name) {
+            Ok(v) => {
+                let mut rows = vec![
+                    Row::Label(format!("Revision {} · {} pages · {} kits · {} archived", v.revision, v.pages.len(), v.kits.len(), v.archive.len())),
+                    Row::Label(format!("Local inventory: {} · cursor: {}", v.local_inventory.len(),
+                        v.cursor.as_ref().map_or_else(|| "empty".into(), |s| format!("{} ×{}", s.id, s.count)))),
+                    Row::Label("Restores the entire vault. Real inventory unchanged.".into()),
+                    Row::Buttons(vec!["Cancel".into()]),
+                ];
+                if !self.load_ok { rows.push(Row::Label("Current vault unreadable; preview only".into())); }
+                else if self.draft.cursor.is_some() { rows.push(Row::Label("Place saved cursor before restoring".into())); }
+                else { rows.push(Row::Buttons(vec!["Restore as new revision".into()])); }
+                rows.extend(v.pages.iter().map(|p| Row::Label(format!("#{} {} · {} items", p.number, p.name, p.items.len()))));
+                self.menu(Mode::Preview(name, std::rc::Rc::new(v)), rows);
+            }
+            Err(e) => self.error = Some(format!("Cannot preview: {e}")),
+        }
+    }
+
+    fn selected(&self) -> Option<(u32, u8, &StackRef)> {
+        if self.sel >= PAGE_SLOTS { return None; }
+        if self.searching() {
+            let m = self.matches.get(self.match_offset + self.sel)?;
+            Some((m.page, m.slot, &m.stack))
+        } else {
+            Some((self.page, self.sel as u8, self.draft.items[self.sel].as_ref()?))
+        }
+    }
+
+    fn library(&mut self) {
+        let mut rows = Vec::new();
+        if let Some((page, slot, s)) = self.selected() {
+            rows.push(Row::Label(format!("#{page} slot {} · {} ×{}", slot + 1, s.id, s.count)));
+            if !s.components.is_empty() { rows.push(Row::Label(s.components.clone())); }
+        }
+        for label in ["New collection", "Save held", "Save from inventory", "All collections", "Revision history",
+                      "Recover legacy cursor / inventory", "Delete empty collection…", "Copy item ID", "Copy item data",
+                      "Move to page…", "Duplicate to page…", "Obtain count…", "Remove template…",
+                      "Browse all templates", "Open source page", "Back"] {
+            rows.push(Row::Buttons(vec![label.into()]));
+        }
+        self.menu(Mode::Library, rows);
+    }
+
+    fn confirm(&mut self, kind: Confirm) {
+        let label = match kind {
+            Confirm::Remove => {
+                let Some((page, slot, s)) = self.selected() else { self.error = Some("Select a template".into()); return };
+                format!("Remove {} ×{} from #{page}, slot {}?", s.id, s.count, slot + 1)
+            }
+            Confirm::DeletePage => format!("Delete empty collection #{}?", self.page),
+            Confirm::Recover => "Copy cursor and local inventory to a new page? Originals kept.".into(),
+        };
+        self.menu(Mode::Confirm(kind), vec![Row::Label(label), Row::Buttons(vec!["Cancel".into()]), Row::Buttons(vec!["Confirm".into()])]);
+    }
+
+    fn refresh(&mut self, page: u32, slot: usize, message: &str) {
+        self.browsing = false;
+        self.page = page;
+        self.draft = Draft::load(&self.vault, page);
+        self.query.clear();
+        self.reload_matches();
+        self.sel = slot;
+        self.search_focus = false;
+        self.mode = Mode::Main;
+        self.notice = message.into();
+        self.error = None;
+    }
+
+    fn check_current(&mut self) -> Result<(), String> {
+        if !self.load_ok { return Err("Vault unreadable; original preserved".into()); }
+        let current = Vault::load(self.files).map_err(|e| e.to_string())?;
+        if current.pages_revision != self.vault.pages_revision || current.pages != self.vault.pages
+            || current.cursor != self.vault.cursor || current.cursor_source != self.vault.cursor_source
+            || current.local_inventory != self.vault.local_inventory {
+            return Err("Stale selection; reopen chest".into());
+        }
+        self.vault = current;
+        Ok(())
+    }
+
+    fn change<T>(&mut self, f: impl FnOnce(&mut Vault) -> Result<T, StoreError>) -> Result<T, String> {
+        self.check_current()?;
+        self.vault.mutate(self.files, f).map_err(|e| e.to_string())
+    }
+
+    fn save_template(&mut self, stack: StackRef) -> Result<(), String> {
+        let page = self.page;
+        let slot = self.change(|v| {
+            let first = v.pages.is_empty();
+            let target = page_mut(v, page);
+            if first { target.name = "Saved items".into(); }
+            if let Some(it) = target.items.iter().find(|it| it.stack == stack) { return Ok(it.slot); }
+            append(target, stack)
+        })?;
+        self.refresh(page, slot as usize, "Template saved · real inventory unchanged");
+        Ok(())
+    }
+
+    /// Coordinator supplies fresh main-hand SNBT, never a guessed hotbar slot.
+    pub fn save_held(&mut self, slot: &InventorySlot) {
+        self.pending_save_held = false;
+        self.error = inventory_stack(slot).and_then(|s| self.save_template(s.ok_or("Hold an item first")?)).err();
+    }
+
+    fn confirmed(&mut self, kind: Confirm) -> Result<(), String> {
+        let page = self.page;
+        match kind {
+            Confirm::Recover => {
+                let number = self.change(|v| {
+                    let mut items = v.local_inventory.clone();
+                    if let Some(stack) = &v.cursor { items.push(SlottedStack { slot: 36, stack: stack.clone() }); }
+                    if items.is_empty() { return Err(StoreError::Invalid("No legacy items".into())); }
+                    let number = free_page(v);
+                    v.pages.push(VaultPage { number, name: format!("Recovery {number}"), items });
+                    Ok(number)
+                })?;
+                // Keep the active draft on its source page; closing must not put
+                // the persisted cursor into the recovery page a second time.
+                self.refresh(if self.vault.cursor.is_some() { page } else { number }, 0,
+                    &format!("Copied legacy items to #{number}; originals preserved"));
+            }
+            Confirm::DeletePage => {
+                self.require_page()?;
+                self.change(|v| {
+                    let i = v.pages.iter().position(|p| p.number == page && p.items.is_empty())
+                        .ok_or_else(|| StoreError::Invalid("Select an empty saved collection".into()))?;
+                    if v.cursor_source.is_some_and(|s| s.0 == page) { return Err(StoreError::Invalid("Place cursor first".into())); }
+                    v.pages.remove(i);
+                    Ok(())
+                })?;
+                self.refresh(page, 0, "Empty collection deleted");
+            }
+            Confirm::Remove => self.transfer(None, true)?,
+        }
+        Ok(())
+    }
+
+    fn transfer(&mut self, destination: Option<u32>, remove: bool) -> Result<(), String> {
+        let (page, slot, stack) = self.selected().ok_or("Select a template")?;
+        let stack = stack.clone();
+        self.change(|v| {
+            let source = v.pages.iter_mut().find(|p| p.number == page).ok_or_else(|| StoreError::Invalid("Missing page".into()))?;
+            let i = source.items.iter().position(|s| s.slot == slot && s.stack == stack)
+                .ok_or_else(|| StoreError::Invalid("Stale template".into()))?;
+            if remove && destination == Some(page) { return Ok(()); }
+            if remove { source.items.remove(i); }
+            if let Some(n) = destination {
+                let target = v.pages.iter_mut().find(|p| p.number == n).ok_or_else(|| StoreError::Invalid("Unknown destination".into()))?;
+                append(target, stack)?;
+            }
+            Ok(())
+        })?;
+        self.refresh(self.page, 0, if destination.is_none() { "Template removed" } else if remove { "Template moved" } else { "Template duplicated" });
+        Ok(())
+    }
+
+    fn choose(&mut self, action: usize) -> Result<ScreenAction, String> {
+        self.error = None;
+        match self.mode.clone() {
+            Mode::Find { pages } => {
+                if let Some(&n) = pages.get(action) {
+                    if self.goto_page(n) { self.refresh(n, 0, "Opened collection"); }
+                } else { self.mode = Mode::Main; }
+            }
+            Mode::History(names) => match names.get(action) {
+                Some(name) => self.preview(name.clone()),
+                None => self.mode = Mode::Main,
+            },
+            Mode::Preview(name, preview) => {
+                if action == 0 { self.history(); }
+                else if action == 1 && self.load_ok && self.draft.cursor.is_none() {
+                    if Vault::read_revision(self.files, &name).map_err(|e| e.to_string())? != *preview {
+                        return Err("Revision changed; preview again".into());
+                    }
+                    self.vault.restore_revision(self.files, &name).map_err(|e| e.to_string())?;
+                    let page = self.vault.cursor_source.map_or(self.page, |s| s.0);
+                    self.refresh(page, 0, "Vault restored · real inventory unchanged");
+                }
+            }
+            Mode::Confirm(kind) => if action == 1 { self.confirmed(kind)?; } else { self.mode = Mode::Main; },
+            Mode::Library => match action {
+                0 => self.mode = Mode::Input { kind: InputKind::Create, value: String::new() },
+                1 => { self.pending_save_held = true; self.mode = Mode::Main; }
+                2 => { self.activate_sidebar(5); self.sel = PAGE_SLOTS; self.mode = Mode::Main; self.notice = "Shift-click an inventory slot to save a copy".into(); }
+                3 => return Ok(self.submit_input(InputKind::Find, "")),
+                4 => self.history(),
+                5 => self.confirm(Confirm::Recover),
+                6 => self.confirm(Confirm::DeletePage),
+                7..=11 => {
+                    let (_, _, s) = self.selected().ok_or("Select a template")?;
+                    if action <= 8 {
+                        self.pending_clipboard = Some(if action == 7 { s.id.clone() } else {
+                            let patch = if s.components.is_empty() { "" } else if s.components.starts_with('{') { ",components:" } else { return Err("Legacy argument text is not a component compound".into()); };
+                            format!("{{id:{},count:{}{patch}{}}}", serde_json::to_string(&s.id).unwrap(), s.count, s.components)
+                        });
+                        self.mode = Mode::Main;
+                    } else {
+                        let kind = match action { 9 => InputKind::Move, 10 => InputKind::Duplicate, _ => InputKind::Obtain };
+                        self.mode = Mode::Input { kind, value: String::new() };
+                    }
+                }
+                12 => self.confirm(Confirm::Remove),
+                13 => { self.browsing = true; self.query.clear(); self.reload_matches(); self.mode = Mode::Main; }
+                14 => {
+                    self.selected().ok_or("Select a template")?;
+                    self.mode = Mode::Main;
+                    if self.searching() { self.open_match(self.sel); }
+                }
+                _ => self.mode = Mode::Main,
+            },
+            _ => ()
+        }
+        Ok(ScreenAction::None)
+    }
+
+    fn choose_action(&mut self, action: usize) -> ScreenAction {
+        match self.choose(action) {
+            Ok(a) => a,
+            Err(e) => { self.error = Some(e); ScreenAction::None }
+        }
+    }
+
+    fn submit_input(&mut self, kind: InputKind, value: &str) -> ScreenAction {
         match kind {
             InputKind::GoTo => match value.trim().parse::<u32>() {
                 Ok(n) if n > 0 && n <= i32::MAX as u32 => {
@@ -328,21 +628,35 @@ impl ChestScreen {
                 }
                 _ => self.error = Some("Page must be 1..2147483647".into()),
             },
-            InputKind::Rename => {
+            InputKind::Rename | InputKind::Create => {
                 let name = value.trim();
-                if name.is_empty() || name.encode_utf16().count() > 128 {
-                    self.error = Some("Page name must be 1..128 characters".into());
-                    return;
+                if crate::storage::text(value, "Page name", 128).is_err() || value.chars().any(|c| matches!(c,
+                    '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')) {
+                    self.error = Some("Page name must be 1..128 characters without controls".into());
+                    return ScreenAction::None;
                 }
-                let items = self.draft.to_slotted();
-                match save_page(self.files, &mut self.vault, self.page, items, Some(name.to_string())) {
-                    Ok(()) => {
-                        self.error = None;
-                        self.notice = "Page renamed".into();
-                        self.mode = Mode::Main;
-                    }
+                let create = kind == InputKind::Create;
+                if create && self.draft.cursor.is_some() { self.error = Some("Place cursor first".into()); return ScreenAction::None; }
+                let page = if create { free_page(&self.vault) } else { self.page };
+                match self.change(|v| { page_mut(v, page).name = name.into(); Ok(()) }) {
+                    Ok(()) => self.refresh(page, 0, if create { "Collection created" } else { "Page renamed" }),
                     Err(e) => self.error = Some(e),
                 }
+            }
+            InputKind::Move | InputKind::Duplicate => {
+                self.error = value.trim().parse::<u32>().map_err(|_| "Invalid destination".to_string())
+                    .and_then(|n| self.transfer(Some(n), kind == InputKind::Move)).err();
+            }
+            InputKind::Obtain => {
+                if let Some((_, _, stack)) = self.selected() && let Ok(count) = value.trim().parse::<i32>() {
+                    let mut copy = stack.clone();
+                    if let Err(e) = stack_give_command(&copy) { self.error = Some(e); return ScreenAction::None; }
+                    copy.count = count;
+                    let action = self.give_stack(&copy, "Creative copy requested; original unchanged");
+                    if self.error.is_none() { self.mode = Mode::Main; }
+                    return action;
+                }
+                self.error = Some("Enter a valid count".into());
             }
             InputKind::Find => {
                 let q = value.trim().to_lowercase();
@@ -356,7 +670,7 @@ impl ChestScreen {
                 pages.sort_unstable();
                 if pages.is_empty() {
                     self.error = Some("No saved page matches".into());
-                    return;
+                    return ScreenAction::None;
                 }
                 let mut rows: Vec<Row> = pages
                     .iter()
@@ -367,9 +681,18 @@ impl ChestScreen {
                 self.mode = Mode::Find { pages };
             }
         }
+        ScreenAction::None
     }
 
     fn move_sel(&mut self, key: &str) {
+        if !self.searching() && key == "key.keyboard.down" && (PAGE_SLOTS - COLS..PAGE_SLOTS).contains(&self.sel) {
+            self.sel += COLS;
+            return;
+        }
+        if key == "key.keyboard.up" && (PAGE_SLOTS..PAGE_SLOTS + COLS).contains(&self.sel) {
+            self.sel -= COLS;
+            return;
+        }
         let (base, rows) = if self.sel < PAGE_SLOTS { (0, 6) } else { (PAGE_SLOTS, 4) };
         let i = self.sel - base;
         let last = rows * COLS - 1;
@@ -400,7 +723,7 @@ impl ChestScreen {
         [panel[0] + 8.0, panel[1] + 190.0]
     }
     fn sidebar_button(panel: [f32; 4], i: usize) -> [f32; 4] {
-        [panel[0] + 196.0, panel[1] + 50.0 + i as f32 * 22.0, 176.0, 20.0]
+        [panel[0] + 196.0, panel[1] + 50.0 + i as f32 * 20.0, (panel[2] - 204.0).max(1.0), 18.0]
     }
     fn input_panel(size: [f32; 2]) -> [f32; 4] {
         panel_rect(size, 360.0, 110.0)
@@ -415,11 +738,21 @@ impl ChestScreen {
     // --- contract -------------------------------------------------------------
 
     pub fn key(&mut self, key: &str, modifiers: u32) -> ScreenAction {
-        self.cancel_drag();
+        if self.drag.take().is_some() && key == "key.keyboard.escape" { return ScreenAction::None; }
         let ctrl = modifiers & 2 != 0;
         let shift = modifiers & 1 != 0;
         match self.mode.clone() {
             Mode::Main => {
+                if modifiers & (2 | 8) != 0 && modifiers & (1 | 4) == 0 {
+                    match key {
+                        "key.keyboard.f" => { self.search_focus = true; return ScreenAction::None; }
+                        "key.keyboard.k" => { self.library(); return ScreenAction::None; }
+                        "key.keyboard.n" => { self.mode = Mode::Input { kind: InputKind::Create, value: String::new() }; return ScreenAction::None; }
+                        "key.keyboard.s" => { self.pending_save_held = true; return ScreenAction::None; }
+                        "key.keyboard.i" => { self.activate_sidebar(5); self.sel = PAGE_SLOTS; return ScreenAction::None; }
+                        _ => ()
+                    }
+                }
                 if key == "key.keyboard.escape" {
                     if self.search_focus {
                         self.search_focus = false;
@@ -442,12 +775,21 @@ impl ChestScreen {
                             self.query.pop();
                             self.reload_matches();
                         }
-                        "key.keyboard.enter" | "key.keyboard.keypad.enter" => self.search_focus = false,
+                        "key.keyboard.down" | "key.keyboard.up" => self.search_focus = false,
+                        "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
+                            self.search_focus = false;
+                            if self.browsing && self.selected().is_some() { self.library(); }
+                        }
                         _ => {}
                     }
                     return ScreenAction::None;
                 }
                 match key {
+                    "key.keyboard.h" => self.activate_sidebar(9),
+                    "key.keyboard.k" => self.activate_sidebar(8),
+                    "key.keyboard.delete" if modifiers == 0 => { self.confirm(Confirm::Remove); ScreenAction::None }
+                    "key.keyboard.page.up" => self.activate_sidebar(0),
+                    "key.keyboard.page.down" => self.activate_sidebar(1),
                     "key.keyboard.up" | "key.keyboard.down" | "key.keyboard.left" | "key.keyboard.right" => {
                         self.move_sel(key);
                         ScreenAction::None
@@ -473,28 +815,17 @@ impl ChestScreen {
                         value.pop();
                         self.mode = Mode::Input { kind, value };
                     }
-                    "key.keyboard.enter" | "key.keyboard.keypad.enter" => self.submit_input(kind, &value),
+                    "key.keyboard.enter" | "key.keyboard.keypad.enter" => return self.submit_input(kind, &value),
                     _ => {}
                 }
                 ScreenAction::None
             }
-            Mode::Find { pages } => {
+            _ => {
                 if key == "key.keyboard.escape" {
-                    self.mode = Mode::Main;
+                    if matches!(self.mode, Mode::Preview(..)) { self.history(); } else { self.mode = Mode::Main; }
                     return ScreenAction::None;
                 }
-                if let Some(action) = self.find_list.key(key) {
-                    if action < pages.len() {
-                        let n = pages[action];
-                        if self.goto_page(n) {
-                            self.query.clear();
-                            self.reload_matches();
-                            self.mode = Mode::Main;
-                        }
-                    } else {
-                        self.mode = Mode::Main;
-                    }
-                }
+                if let Some(action) = self.find_list.key(key) { return self.choose_action(action); }
                 ScreenAction::None
             }
         }
@@ -506,15 +837,15 @@ impl ChestScreen {
             return;
         }
         if matches!(self.mode, Mode::Main) {
-            if self.search_focus && self.query.encode_utf16().count() < 200 {
+            if self.search_focus && self.query.encode_utf16().count() + c.len_utf16() <= 200 {
                 self.query.push(c);
                 self.reload_matches();
             }
             return;
         }
         if let Mode::Input { kind, value } = &mut self.mode {
-            let cap = if *kind == InputKind::Rename { 128 } else { 200 };
-            if value.encode_utf16().count() < cap {
+            let cap = if matches!(kind, InputKind::Rename | InputKind::Create) { 128 } else { 200 };
+            if value.encode_utf16().count() + c.len_utf16() <= cap {
                 value.push(c);
             }
         }
@@ -523,8 +854,18 @@ impl ChestScreen {
     /// Capture a placement press. If false, dispatch the press through click_with_button.
     pub fn begin_drag(&mut self, mouse: [f32; 2], size: [f32; 2], right: bool, shift: bool) -> bool {
         self.cancel_drag();
-        if shift || self.draft.cursor.is_none() || self.searching() || !matches!(self.mode, Mode::Main) { return false; }
-        let Some(slot) = grid_hit(mouse, Self::local_origin(Self::panel(size)), PAGE_SLOTS) else { return false };
+        if shift || self.searching() || !matches!(self.mode, Mode::Main) { return false; }
+        let panel = Self::panel(size);
+        let hit = grid_hit(mouse, Self::local_origin(panel), PAGE_SLOTS);
+        if self.draft.cursor.is_none() {
+            let Some(start) = hit.or_else(|| grid_hit(mouse, Self::inv_origin(panel), 36).map(|i| PAGE_SLOTS + i)) else { return false };
+            self.search_focus = false;
+            self.sel = start;
+            self.activate_cell(start, right, false);
+            if self.error.is_none() && self.draft.cursor.is_some() { self.drag = Some((right, Vec::new())); }
+            return true;
+        }
+        let Some(slot) = hit else { return false };
         self.search_focus = false;
         self.sel = slot;
         self.drag = Some((right, vec![slot]));
@@ -535,7 +876,7 @@ impl ChestScreen {
     pub fn drag(&mut self, mouse: [f32; 2], size: [f32; 2]) {
         if let Some(slot) = grid_hit(mouse, Self::local_origin(Self::panel(size)), PAGE_SLOTS) {
             if let Some((_, slots)) = &mut self.drag {
-                if !slots.contains(&slot) { slots.push(slot); }
+                if !slots.is_empty() && !slots.contains(&slot) { slots.push(slot); }
             }
         }
     }
@@ -544,10 +885,11 @@ impl ChestScreen {
     pub fn end_drag(&mut self, mouse: [f32; 2], size: [f32; 2], right: bool) -> bool {
         if self.drag.as_ref().map(|d| d.0) != Some(right) { return false; }
         let (_, slots) = self.drag.take().unwrap();
+        let Some(slot) = grid_hit(mouse, Self::local_origin(Self::panel(size)), PAGE_SLOTS) else { return true };
         self.error = None;
         if slots.len() > 1 {
             if let Err(e) = self.edit(|d| { d.spread(&slots, right); Ok(()) }) { self.error = Some(e); }
-        } else if let Some(slot) = grid_hit(mouse, Self::local_origin(Self::panel(size)), PAGE_SLOTS) {
+        } else if !slots.is_empty() || slot != self.sel {
             self.activate_cell(slot, right, false);
         }
         true
@@ -572,11 +914,14 @@ impl ChestScreen {
                 }
                 self.search_focus = false;
                 if let Some(slot) = grid_hit(mouse, Self::local_origin(panel), PAGE_SLOTS) {
+                    self.sel = slot;
+                    if self.searching() && right { self.library(); return ScreenAction::None; }
                     return self.activate_cell(slot, right, shift);
                 }
                 if !self.searching() {
                     if let Some(i) = grid_hit(mouse, Self::inv_origin(panel), 36) {
-                        return self.activate_cell(PAGE_SLOTS + i, right, shift);
+                        self.sel = PAGE_SLOTS + i;
+                        return self.activate_cell(self.sel, right, shift);
                     }
                 }
                 if right { return ScreenAction::None; }
@@ -593,7 +938,7 @@ impl ChestScreen {
                 for i in 0..2 {
                     if in_rect(mouse, button_row(row, 2, i)) {
                         if i == 0 {
-                            self.submit_input(kind, &value);
+                            return self.submit_input(kind, &value);
                         } else {
                             self.mode = Mode::Main;
                         }
@@ -602,20 +947,9 @@ impl ChestScreen {
                 }
                 ScreenAction::None
             }
-            Mode::Find { pages } => {
+            _ => {
                 let panel = list_panel(size, &self.find_list, 360.0);
-                if let Some(action) = self.find_list.click(mouse, panel) {
-                    if action < pages.len() {
-                        let n = pages[action];
-                        if self.goto_page(n) {
-                            self.query.clear();
-                            self.reload_matches();
-                            self.mode = Mode::Main;
-                        }
-                    } else {
-                        self.mode = Mode::Main;
-                    }
-                }
+                if let Some(action) = self.find_list.click(mouse, panel) { return self.choose_action(action); }
                 ScreenAction::None
             }
         }
@@ -623,11 +957,12 @@ impl ChestScreen {
 
     pub fn scroll(&mut self, delta: f64) {
         self.cancel_drag();
-        if matches!(self.mode, Mode::Find { .. }) {
+        if !matches!(self.mode, Mode::Main | Mode::Input { .. }) {
             self.find_list.scroll(delta);
             return;
         }
         if matches!(self.mode, Mode::Main) {
+            if self.browsing && delta != 0.0 { self.activate_sidebar(usize::from(delta < 0.0)); return; }
             let last = if self.searching() { PAGE_SLOTS - 1 } else { 89 };
             if delta > 0.0 {
                 self.sel = self.sel.saturating_sub(COLS);
@@ -650,6 +985,10 @@ impl ChestScreen {
                     InputKind::GoTo => "Go to page",
                     InputKind::Rename => "Page name",
                     InputKind::Find => "Search page names",
+                    InputKind::Create => "New collection",
+                    InputKind::Move => "Move to existing page number",
+                    InputKind::Duplicate => "Duplicate to existing page number",
+                    InputKind::Obtain => "Creative copy count",
                 });
                 let f = Self::input_field(panel);
                 d.fill(f, BTN);
@@ -667,10 +1006,16 @@ impl ChestScreen {
                 button(d, button_row(row, 2, 0), "Save", mouse, false, true);
                 button(d, button_row(row, 2, 1), "Cancel", mouse, false, true);
             }
-            Mode::Find { .. } => {
+            mode => {
                 let panel = list_panel(size, &self.find_list, 360.0);
                 draw_panel(d, panel);
-                title(d, panel, "Matching pages");
+                title(d, panel, match mode {
+                    Mode::History(_) => "Vault revisions · newest first",
+                    Mode::Preview(..) => "Review saved revision",
+                    Mode::Library => "Library / selected template",
+                    Mode::Confirm(_) => "Confirm library change",
+                    _ => "Matching pages",
+                });
                 self.find_list.draw(d, panel, mouse);
             }
         }
@@ -682,7 +1027,7 @@ impl ChestScreen {
     fn draw_main(&self, d: &mut dyn DrawContext, size: [f32; 2], mouse: [f32; 2], now_ms: u64) {
         let panel = Self::panel(size);
         draw_panel(d, panel);
-        title(d, panel, "Client chest · LOCAL");
+        title(d, panel, if self.browsing { "Client chest · all templates" } else { "Client chest · LOCAL" });
 
         let sr = Self::search_rect(panel);
         d.fill(sr, BTN);
@@ -701,7 +1046,7 @@ impl ChestScreen {
 
         let label = if self.searching() {
             let pages = (self.matches.len() + PAGE_SLOTS - 1) / PAGE_SLOTS;
-            format!("{} matches · {}/{} · click opens source", self.matches.len(), self.match_offset / PAGE_SLOTS + 1, pages.max(1))
+            format!("{} matches · {}/{}", self.matches.len(), self.match_offset / PAGE_SLOTS + 1, pages.max(1))
         } else {
             format!("Page {} · {}", self.page, self.vault.page(self.page).name)
         };
@@ -712,13 +1057,14 @@ impl ChestScreen {
         draw_grid(d, Self::local_origin(panel), &items, sel, mouse, &[]);
 
         if !self.searching() {
-            d.text("Inventory copies · unsupported stacks hidden", [panel[0] + 8.0, panel[1] + 176.0], MUTED, false);
+            d.text("Shift: save inventory copy", [panel[0] + 8.0, panel[1] + 176.0], MUTED, false);
             let inv = self.player_items();
             let inv_sel = if self.sel >= PAGE_SLOTS { Some(self.sel - PAGE_SLOTS) } else { None };
             draw_grid(d, Self::inv_origin(panel), &inv, inv_sel, mouse, &[]);
         }
 
         for (i, label) in SIDEBAR.iter().enumerate() {
+            let label = if self.browsing && i == 5 { "Edit page" } else { label };
             button(d, Self::sidebar_button(panel, i), label, mouse, false, true);
         }
 
@@ -729,14 +1075,21 @@ impl ChestScreen {
                 self.draft.items[s].as_ref().map(|st| format!("{} ×{}{}", st.id, st.count, if st.components.is_empty() { "" } else { " · components" }))
             }
         });
-        let status = hover.unwrap_or_else(|| self.notice.clone());
+        let status = hover.or_else(|| self.selected().map(|(p, slot, s)| format!("#{p} · slot {} · {} ×{}", slot + 1, s.id, s.count)))
+            .unwrap_or_else(|| self.notice.clone());
         d.text(&fit(d, &status, panel[2] - 16.0), [panel[0] + 8.0, panel[1] + 280.0], TEXT, false);
-        let hint = if self.searching() {
+        let hint = if self.browsing {
+            "Enter: details · K: library · Ctrl/Cmd+I: save inventory copy"
+        } else if self.searching() {
             "Results read-only · click opens source page · Clear search to edit"
         } else {
-            "Enter act · Ctrl+Enter right · Shift+Enter shift · 1-9 give"
+            "K: actions · H: recovery · Shift: give / save · Tab: search"
         };
         d.text(&fit(d, hint, panel[2] - 16.0), [panel[0] + 8.0, panel[1] + 296.0], MUTED, false);
+        if let Some(s) = &self.draft.cursor {
+            let label = format!("Saved cursor: {} ×{}", s.id, s.count);
+            d.text(&fit(d, &label, panel[2] - 16.0), [panel[0] + 8.0, panel[1] + 312.0], ACCENT, false);
+        }
     }
 }
 
@@ -778,6 +1131,196 @@ mod tests {
     }
 
     #[test]
+    fn legacy_path_browse_and_pickup_drag_survive_background_capture() {
+        let f = files();
+        let mut w = crate::storage::StorageWriter::new();
+        w.utf("spotlight.vault.1").unwrap();
+        w.i32(1);
+        w.i64(8);
+        w.i32(1);
+        w.i32(3);
+        w.utf("Legacy").unwrap();
+        w.i32(1);
+        w.i32(0);
+        w.utf("minecraft:stone").unwrap();
+        w.i32(4);
+        w.utf("{custom:42}").unwrap();
+        w.i32(0);
+        let old = w.finish();
+        f.put("item-storage/vault.dat", old.clone());
+        f.put("item-storage/vault.nbt", vec![31, 139, 8]);
+        let mut s = ChestScreen::templates(f, &snap(Some(GameMode::Creative)));
+        assert!(s.browsing);
+        s.key("key.keyboard.enter", 0);
+        assert!(matches!(s.mode, Mode::Library));
+        assert_eq!(f.get(VAULT_FILE), Some(old));
+        s.choose_action(14);
+        assert_eq!(s.page, 3);
+        let a = ChestScreen::local_origin(ChestScreen::panel(SIZE));
+        let b = [a[0] + CELL, a[1]];
+        assert!(s.begin_drag(a, SIZE, false, false));
+        let mut external = Vault::load(f).unwrap();
+        assert_eq!(external.cursor_source, Some((3, 0)));
+        external.archive.push(external.cursor.clone().unwrap());
+        external.save(f).unwrap();
+        s.drag(b, SIZE);
+        assert!(s.end_drag(b, SIZE, false));
+        let after = Vault::load(f).unwrap();
+        assert_eq!(after.archive, external.archive);
+        assert_eq!(after.page(3).items[0].slot, 1);
+        assert_eq!(after.page(3).items[0].stack.components, "{custom:42}");
+        assert_eq!(after.cursor, None);
+        assert_eq!(f.get("item-storage/vault.nbt"), Some(vec![31, 139, 8]));
+        s.refresh_world(&snap(Some(GameMode::Survival)));
+        assert_eq!(s.activate_cell(1, false, true), ScreenAction::None);
+    }
+
+    #[test]
+    fn revision_replaced_after_preview_cannot_be_restored() {
+        let f = files();
+        two_pages(f);
+        let mut s = ChestScreen::new(f, &snap(None));
+        s.submit_input(InputKind::Rename, "New name");
+        let history = Vault::history(f).unwrap();
+        s.preview(history[0].clone());
+        let other = files();
+        let mut v = Vault::default();
+        v.archive.push(stack("stone", 1));
+        v.save(other).unwrap();
+        f.put(&format!("item-storage/{}", history[0]), other.get(VAULT_FILE).unwrap());
+        s.choose_action(1);
+        assert!(s.error.as_deref().unwrap().contains("changed"));
+        assert_eq!(Vault::load(f).unwrap().page(1).name, "New name");
+    }
+
+    #[test]
+    fn forced_reopen_and_cancelled_drag_preserve_cursor_until_placement() {
+        let f = files();
+        two_pages(f);
+        let mut s = ChestScreen::new(f, &snap(None));
+        s.goto_page(2);
+        s.activate_cell(5, true, false);
+        let before = Vault::load(f).unwrap();
+        assert_eq!(before.cursor_source, Some((2, 5)));
+        assert_eq!(before.cursor, Some(stack("minecraft:dirt", 1)));
+        let a = ChestScreen::local_origin(ChestScreen::panel(SIZE));
+        let b = [a[0] + CELL, a[1]];
+        assert!(s.begin_drag(a, SIZE, true, false));
+        s.drag(b, SIZE);
+        drop(s);
+        let mut s = ChestScreen::new(f, &snap(None));
+        assert_eq!(s.page, 2);
+        assert_eq!(s.draft.source, Some(5));
+        assert!(s.begin_drag(a, SIZE, true, false));
+        s.drag(b, SIZE);
+        assert!(s.end_drag([0.0, 0.0], SIZE, true));
+        assert_eq!(Vault::load(f).unwrap(), before);
+        assert!(s.begin_drag(a, SIZE, true, false));
+        s.drag(b, SIZE);
+        s.key("key.keyboard.escape", 0);
+        assert!(!s.end_drag(b, SIZE, true));
+        assert!(s.edit(|d| { d.click(1, false)?; Err("cancel".into()) }).is_err());
+        assert_eq!(s.draft.cursor, before.cursor);
+        assert_eq!(s.draft.to_slotted(), before.page(2).items);
+        s.activate_cell(1, false, false);
+        let after = Vault::load(f).unwrap();
+        assert_eq!(after.page(2).items.iter().find(|i| i.slot == 1).unwrap().stack, before.cursor.unwrap());
+        assert_eq!((after.cursor, after.cursor_source), (None, None));
+    }
+
+    #[test]
+    fn revision_preview_cancel_restore_and_corrupt_current_read_only() {
+        let f = files();
+        two_pages(f);
+        let mut s = ChestScreen::new(f, &snap(None));
+        s.submit_input(InputKind::Rename, "Changed");
+        let before = Vault::load(f).unwrap();
+        s.key("key.keyboard.h", 0);
+        s.key("key.keyboard.down", 0);
+        s.key("key.keyboard.enter", 0);
+        assert!(matches!(s.mode, Mode::Preview(..)));
+        let mut d = MockDraw::default();
+        s.draw(&mut d, SIZE, [0.0; 2], 0);
+        assert!(d.texts.iter().any(|(t, _, _)| t.contains("Stones")));
+        assert_eq!(d.clip_depth, 0);
+        s.key("key.keyboard.enter", 0); // Cancel is the default.
+        assert_eq!(Vault::load(f).unwrap(), before);
+        s.choose_action(1);
+        s.choose_action(1);
+        assert_eq!(s.vault.page(1).name, "Stones");
+        assert!(s.vault.revision > before.revision);
+        assert!(s.vault.pages_revision > before.pages_revision);
+        s.activate_cell(0, false, false);
+        s.history();
+        s.choose_action(1);
+        assert_eq!(s.find_list.actions(), 1);
+        s.choose_action(1);
+        assert!(Vault::load(f).unwrap().cursor.is_some());
+        f.put(VAULT_FILE, b"corrupt".to_vec());
+        let mut s = ChestScreen::new(f, &snap(None));
+        s.history();
+        s.choose_action(0);
+        assert!(matches!(s.mode, Mode::Preview(..)));
+        assert_eq!(s.find_list.actions(), 1);
+        s.choose_action(1);
+        assert_eq!(f.get(VAULT_FILE).unwrap(), b"corrupt");
+    }
+
+    #[test]
+    fn missing_current_restores_cursor_and_legacy_recovery_preserves_metadata() {
+        let f = files();
+        let mut v = Vault { cursor: Some(stack("dirt", 2)), cursor_source: Some((7, 3)),
+            local_inventory: vec![slotted(32, "mod:opaque", 4)], ..Vault::default() };
+        v.local_inventory[0].stack.components = "{custom:{x:42}}".into();
+        v.save(f).unwrap();
+        f.delete(&mod_api::ConfigPath::new(VAULT_FILE).unwrap()).unwrap();
+        let mut s = ChestScreen::new(f, &snap(None));
+        s.history();
+        s.choose_action(0);
+        s.choose_action(1);
+        assert_eq!(s.page, 7);
+        assert_eq!(s.draft.cursor, v.cursor);
+        s.activate_sidebar(10);
+        s.choose_action(1);
+        let after = Vault::load(f).unwrap();
+        assert_eq!(after.page(1).items[0], v.local_inventory[0]);
+        assert_eq!(after.page(1).items[1].stack, v.cursor.clone().unwrap());
+        assert_eq!(after.local_inventory, v.local_inventory);
+        assert_eq!(after.cursor_source, v.cursor_source);
+        assert_eq!(s.page, 7);
+    }
+
+    #[test]
+    fn library_exact_save_transfer_search_and_stale_removal() {
+        let f = files();
+        two_pages(f);
+        let mut s = ChestScreen::new(f, &snap(None));
+        let raw = InventorySlot::Serialized(r#"{id:"minecraft:stone",count:2,components:{label:iridescent}}"#.into());
+        s.save_held(&raw);
+        let rev = s.vault.revision;
+        s.save_held(&raw);
+        assert_eq!(s.vault.revision, rev);
+        assert_eq!(s.sel, 1);
+        s.submit_input(InputKind::Duplicate, "2");
+        s.query = "tools iridescent".into();
+        s.reload_matches();
+        assert_eq!(s.matches.len(), 1);
+        s.library();
+        s.choose_action(8);
+        assert_eq!(s.pending_clipboard.take(), Some(match raw { InventorySlot::Serialized(s) => s, _ => unreachable!() }));
+        let before = s.vault.clone();
+        s.submit_input(InputKind::Move, "42");
+        assert!(s.error.is_some());
+        assert_eq!(Vault::load(f).unwrap(), before);
+        s.key("key.keyboard.delete", 0);
+        let mut other = ChestScreen::new(f, &snap(None));
+        other.submit_input(InputKind::Rename, "Edited");
+        s.choose_action(1);
+        assert!(s.error.as_deref().unwrap().contains("Stale"));
+        assert_eq!(Vault::load(f).unwrap().page(2), before.page(2));
+    }
+
+    #[test]
     fn drag_spread_and_search_guard() {
         let f = files();
         let mut s = ChestScreen::new(f, &snap(Some(GameMode::Creative)));
@@ -798,9 +1341,10 @@ mod tests {
     #[test]
     fn drag_stale_revision_retains_cursor() {
         let f = files();
+        let mut v = Vault { cursor: Some(stack("minecraft:stone", 4)), ..Vault::default() };
+        v.save(f).unwrap();
         let mut s = ChestScreen::new(f, &snap(None));
         let mut other = ChestScreen::new(f, &snap(None));
-        s.draft.cursor = Some(stack("minecraft:stone", 4));
         let o = ChestScreen::local_origin(ChestScreen::panel(SIZE));
         let a = [o[0] + 2.0, o[1] + 2.0];
         let b = [o[0] + CELL + 2.0, o[1] + 2.0];

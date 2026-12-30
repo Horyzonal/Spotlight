@@ -415,15 +415,29 @@ impl<'a> ThemeLibrary<'a> {
         for id in self.names(LEGACY)? {
             let old = format!("{LEGACY}/{id}.properties");
             let bytes = self.read(&old)?.ok_or_else(|| format!("Missing theme: {old}"))?;
-            self.entry(&id, &bytes)?;
-            let target = Self::custom_path(&id)?;
+            let entry = self.entry(&id, &bytes)?;
+            let mut target = Self::custom_path(&id)?;
+            let mut migrated = bytes.clone();
             match self.read(&target)? {
                 Some(existing) if existing == bytes => continue,
-                Some(_) => return Err(format!("Legacy migration collision: {target}")),
+                Some(_) => {
+                    target = Self::custom_path(&legacy_collision_id(&id, &bytes))?;
+                    let mut units = 0;
+                    let name: String = entry.name.chars().take_while(|c| {
+                        units += c.len_utf16();
+                        units <= 64 - " (legacy)".len()
+                    }).collect();
+                    let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+                    migrated = format!("# name: {name} (legacy)\n{}", text.split_once('\n').map_or("", |(_, rest)| rest)).into_bytes();
+                    if let Some(existing) = self.read(&target)? {
+                        if existing == migrated { continue; }
+                        return Err(format!("Legacy migration collision: {target}"));
+                    }
+                }
                 None => {}
             }
             if self.names(LIBRARY)?.len() >= MAX_THEMES { return Err(format!("Theme library is limited to {MAX_THEMES} custom themes")); }
-            self.write(&target, &bytes, true)?;
+            self.write(&target, &migrated, true)?;
         }
         let version = self.read(SEEDED)?.map(|b| String::from_utf8(b).map(|s| s.trim().to_string()).map_err(|e| e.to_string())).transpose()?;
         if version.as_deref() == Some("2") { return Ok(()); }
@@ -523,6 +537,49 @@ impl<'a> ThemeLibrary<'a> {
         self.read(&path)?.ok_or_else(|| format!("Missing theme: {path}"))?;
         self.files.delete(&Self::path(&path)?).map_err(|e| format!("Cannot remove theme: {e}"))
     }
+}
+
+// Java UUID.nameUUIDFromBytes(filename UTF-8 + SHA-256(source)); identity only.
+fn legacy_collision_id(id: &str, source: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut input = format!("{id}.properties").into_bytes();
+    input.extend_from_slice(&Sha256::digest(source));
+    let bits = (input.len() as u64 * 8).to_le_bytes();
+    input.push(0x80);
+    while input.len() % 64 != 56 { input.push(0); }
+    input.extend_from_slice(&bits);
+    const K: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+    ];
+    let mut state = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476];
+    for block in input.chunks_exact(64) {
+        let words: [u32; 16] = std::array::from_fn(|i| u32::from_le_bytes(block[i * 4..i * 4 + 4].try_into().unwrap()));
+        let [mut a, mut b, mut c, mut d] = state;
+        for i in 0..64 {
+            let (mix, index) = match i / 16 {
+                0 => ((b & c) | (!b & d), i),
+                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
+                2 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), (7 * i) % 16),
+            };
+            let shift = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]][i / 16][i % 4];
+            let next = b.wrapping_add(a.wrapping_add(mix).wrapping_add(K[i]).wrapping_add(words[index]).rotate_left(shift));
+            a = d; d = c; c = b; b = next;
+        }
+        for (old, value) in state.iter_mut().zip([a, b, c, d]) { *old = old.wrapping_add(value); }
+    }
+    let mut digest: [u8; 16] = std::array::from_fn(|i| state[i / 4].to_le_bytes()[i % 4]);
+    digest[6] = (digest[6] & 0x0f) | 0x30;
+    digest[8] = (digest[8] & 0x3f) | 0x80;
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
 pub fn valid_theme_name(name: &str) -> bool {
@@ -625,8 +682,114 @@ fn catppuccin(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub struct ThemeFiles {
+        pub inner: crate::storage::tests::MockFiles,
+        pub fail: std::cell::Cell<Option<&'static str>>,
+    }
+
+    impl ThemeFiles {
+        pub fn new() -> Self {
+            Self { inner: crate::storage::tests::MockFiles::new(), fail: Default::default() }
+        }
+    }
+
+    impl ConfigFiles for ThemeFiles {
+        fn read(&self, path: &ConfigPath) -> Result<Vec<u8>, ConfigFileError> { self.inner.read(path) }
+        fn write(&self, path: &ConfigPath, bytes: &[u8]) -> Result<(), ConfigFileError> {
+            if self.fail.get().is_some_and(|prefix| path.as_str().starts_with(prefix)) {
+                return Err(ConfigFileError::Io("Injected write failure".into()));
+            }
+            self.inner.write(path, bytes)
+        }
+        fn list(&self, path: &ConfigPath, after: Option<&str>, limit: u32) -> Result<Vec<mod_api::ConfigEntry>, ConfigFileError> {
+            let prefix = format!("{}/", path.as_str());
+            Ok(self.inner.names().into_iter().filter_map(|path| {
+                let name = path.strip_prefix(&prefix)?;
+                if name.contains('/') || name <= after.unwrap_or("") { return None; }
+                let mut writer = mod_api::wire::Writer::new();
+                writer.put_str(name);
+                writer.put(&ConfigEntryKind::File);
+                writer.put(&(self.inner.get(&path)?.len() as u64));
+                writer.put(&0u64);
+                mod_api::wire::Reader::decode(writer.bytes()).ok()
+            }).take(limit as usize).collect())
+        }
+        fn stat(&self, path: &ConfigPath) -> Result<Option<mod_api::ConfigStat>, ConfigFileError> { self.inner.stat(path) }
+        fn delete(&self, path: &ConfigPath) -> Result<(), ConfigFileError> { self.inner.delete(path) }
+    }
+
+    #[test]
+    fn legacy_collision_preserves_both_ids_and_rejects_changed_alternate() {
+        let files = ThemeFiles::new();
+        let id = "00000000-0000-0000-0000-000000000001";
+        let source = b"# name: Legacy\ncolors.text=#FF010203\n";
+        let alternate = legacy_collision_id(id, source);
+        assert_eq!(alternate, "b122301b-30db-3610-8996-006e86541798");
+        let old = format!("{LEGACY}/{id}.properties");
+        let current = ThemeLibrary::custom_path(id).unwrap();
+        let target = ThemeLibrary::custom_path(&alternate).unwrap();
+        files.inner.put(&old, source.to_vec());
+        files.inner.put(&current, b"# name: Current custom\nfont=\n".to_vec());
+        let library = ThemeLibrary::new(&files);
+        let first = library.list().unwrap();
+        assert_eq!(library.list().unwrap(), first);
+        assert_eq!(library.load(&alternate).unwrap().name, "Legacy (legacy)");
+        assert_eq!(files.inner.get(&old).unwrap(), source);
+        assert_eq!(files.inner.get(&current).unwrap(), b"# name: Current custom\nfont=\n");
+        files.inner.put(&target, b"# name: Changed\nfont=\n".to_vec());
+        assert!(library.list().is_err());
+        assert_eq!(files.inner.get(&target).unwrap(), b"# name: Changed\nfont=\n");
+        assert_eq!(files.inner.get(&old).unwrap(), source);
+    }
+
+    #[test]
+    fn duplicate_names_corruption_and_failed_writes_preserve_files() {
+        let files = ThemeFiles::new();
+        let library = ThemeLibrary::new(&files);
+        let ids = ["00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"];
+        for unsafe_id in ["../escape", "/tmp/theme", "current", "default", "a/b"] {
+            assert!(library.import(unsafe_id, "Same", "font=\n").is_err());
+        }
+        assert!(files.inner.names().is_empty());
+        for id in ids { library.import(id, "Same", "font=\n").unwrap(); }
+        assert_eq!(library.list().unwrap().iter().filter(|entry| entry.name == "Same").count(), 2);
+        let path = ThemeLibrary::custom_path(ids[0]).unwrap();
+        let original = files.inner.get(&path).unwrap();
+        assert!(library.import(ids[0], "Replacement", "font=\n").is_err());
+        assert_eq!(files.inner.get(&path).unwrap(), original);
+        files.fail.set(Some("spotlight/themes/"));
+        assert!(library.save(ids[0], "Changed", &Theme::default(), false).is_err());
+        assert_eq!(files.inner.get(&path).unwrap(), original);
+        files.fail.set(None);
+        library.save(ids[0], "Changed", &Theme::default(), false).unwrap();
+        for corrupt in [vec![0xff], b"# name: Broken\nunknown=value\n".to_vec(), b"font=\n".to_vec()] {
+            files.inner.put(&path, corrupt.clone());
+            assert!(library.list().is_err());
+            assert!(library.save(ids[0], "Overwrite", &Theme::default(), false).is_err());
+            assert_eq!(files.inner.get(&path).unwrap(), corrupt);
+        }
+    }
+
+    #[test]
+    fn failed_apply_preserves_active_and_existing_backup() {
+        let files = ThemeFiles::new();
+        files.inner.put(ACTIVE, b"font=\n".to_vec());
+        let library = ThemeLibrary::new(&files);
+        files.fail.set(Some(BACKUP));
+        assert!(library.apply_theme(&Theme::default()).is_err());
+        assert_eq!(files.inner.get(ACTIVE).unwrap(), b"font=\n");
+        files.inner.put(BACKUP, b"font=\n".to_vec());
+        files.fail.set(Some(ACTIVE));
+        assert!(library.apply_theme(&Theme::default()).is_err());
+        assert_eq!(files.inner.get(BACKUP).unwrap(), b"font=\n");
+        assert_eq!(files.inner.get(ACTIVE).unwrap(), b"font=\n");
+        files.fail.set(None);
+        library.apply_theme(&Theme::default()).unwrap();
+        assert_eq!(files.inner.get(BACKUP).unwrap(), b"font=\n");
+    }
 
     #[test]
     fn library_seeds_once_and_preserves_backup() {

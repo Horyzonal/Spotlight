@@ -65,12 +65,12 @@ impl LocationsScreen {
             locations,
             listed: Vec::new(),
             load_ok,
-            pos: snap.position,
-            eye_height: snap.eye_height,
-            yaw: snap.yaw_pitch.map(|(y, _)| y),
-            dimension: snap.dimension.clone(),
-            target_block: snap.target_block.as_ref().map(|(p, _)| *p),
-            build_height: snap.build_height,
+            pos: snap.position.filter(|_| snap.in_world),
+            eye_height: snap.eye_height.filter(|_| snap.in_world),
+            yaw: snap.yaw_pitch.filter(|_| snap.in_world).map(|(y, _)| y),
+            dimension: snap.dimension.clone().filter(|_| snap.in_world),
+            target_block: snap.target_block.as_ref().filter(|_| snap.in_world).map(|(p, _)| *p),
+            build_height: snap.build_height.filter(|_| snap.in_world),
             mode: Mode::List,
             query: String::new(),
             selected: 0,
@@ -81,6 +81,30 @@ impl LocationsScreen {
         };
         s.rebuild();
         s
+    }
+
+    /// Refresh before input and before draining rotation. Never carry edits or writes
+    /// into a different world/dimension; scope is supplied by the coordinator.
+    pub fn refresh(&mut self, scope: &str, snap: &world::Snapshot) {
+        let dimension = snap.dimension.clone().filter(|_| snap.in_world);
+        if self.scope != scope || self.dimension != dimension || !snap.in_world {
+            self.pending_look = None;
+            self.mode = Mode::List;
+            self.release();
+            self.error = None;
+        }
+        if self.scope != scope {
+            self.scope = scope.into();
+            self.query.clear();
+            self.selected = 0;
+            self.rebuild();
+        }
+        self.pos = snap.position.filter(|_| snap.in_world);
+        self.eye_height = snap.eye_height.filter(|_| snap.in_world);
+        self.yaw = snap.yaw_pitch.filter(|_| snap.in_world).map(|(y, _)| y);
+        self.dimension = dimension;
+        self.target_block = snap.target_block.as_ref().filter(|_| snap.in_world).map(|(p, _)| *p);
+        self.build_height = snap.build_height.filter(|_| snap.in_world);
     }
 
     fn rebuild(&mut self) {
@@ -181,8 +205,13 @@ impl LocationsScreen {
     }
 
     fn teleport(&self, i: usize) -> ScreenAction {
-        let l = &self.listed[i];
-        let Some(dim) = &self.dimension else {
+        let Some(l) = self.listed.get(i) else {
+            return ScreenAction::Toast("Choose a location from this world/server".into());
+        };
+        if l.scope != self.scope {
+            return ScreenAction::Toast("Saved location belongs to another world/server".into());
+        }
+        let Some(dim) = self.dimension.as_ref().filter(|_| self.pos.is_some()) else {
             return ScreenAction::Toast("Join a world first".into());
         };
         if &l.dimension != dim {
@@ -200,14 +229,22 @@ impl LocationsScreen {
     }
 
     fn look_at(&mut self, i: usize) -> ScreenAction {
-        let l = &self.listed[i];
+        let Some(l) = self.listed.get(i) else {
+            return ScreenAction::Toast("Choose a location from this world/server".into());
+        };
+        if l.scope != self.scope {
+            return ScreenAction::Toast("Saved location belongs to another world/server".into());
+        }
         let (Some(pos), Some(yaw)) = (self.pos, self.yaw) else {
             return ScreenAction::Toast("Join a world first".into());
         };
         if Some(&l.dimension) != self.dimension.as_ref() {
             return ScreenAction::Toast(format!("Location belongs to {}; change dimension first", l.dimension));
         }
-        let eye = [pos[0], pos[1] + self.eye_height.unwrap_or(0.0) as f64, pos[2]];
+        let Some(height) = self.eye_height else {
+            return ScreenAction::Toast("Player eye position unavailable".into());
+        };
+        let eye = [pos[0], pos[1] + height as f64, pos[2]];
         match super::look::look_rotation(eye, [l.x, l.y, l.z], yaw) {
             Ok(rot) => {
                 self.pending_look = Some(rot);
@@ -1225,6 +1262,50 @@ mod tests {
         assert_eq!(s.teleport_id("spawn"), ScreenAction::Send("/tp @s 1 64 2".into()));
         s.listed[0].dimension = "minecraft:the_nether".into();
         assert!(matches!(s.teleport_id("spawn"), ScreenAction::Toast(t) if t.contains("change dimension first")));
+    }
+
+    #[test]
+    fn refresh_guards_dimension_scope_and_title_transitions() {
+        let f = files();
+        let mut s = screen(f);
+        s.add_current();
+        s.key("key.keyboard.enter", 2);
+        assert_eq!(s.look_at(0), ScreenAction::Close);
+        let mut next = snap();
+        next.dimension = Some("minecraft:the_nether".into());
+        s.refresh("world", &next);
+        assert!(s.pending_look.is_none());
+        assert!(matches!(s.look_at(0), ScreenAction::Toast(t) if t.contains("change dimension")));
+        assert!(matches!(s.teleport(0), ScreenAction::Toast(t) if t.contains("change dimension")));
+        s.refresh("world", &snap());
+        assert_eq!(s.look_at(0), ScreenAction::Close);
+        s.refresh("other", &snap());
+        assert!(s.pending_look.is_none());
+        assert!(s.listed.is_empty());
+        assert!(matches!(s.look_at(0), ScreenAction::Toast(_)));
+        assert!(matches!(s.teleport(0), ScreenAction::Toast(_)));
+        s.refresh("world", &snap());
+        assert_eq!(s.look_at(0), ScreenAction::Close);
+        s.refresh("world", &world::Snapshot { in_world: false, ..snap() });
+        assert!(s.pending_look.is_none());
+        assert!(matches!(s.look_at(0), ScreenAction::Toast(_)));
+        assert!(matches!(s.teleport(0), ScreenAction::Toast(_)));
+        assert!(matches!(s.add_current(), ScreenAction::Toast(_)));
+        assert!(matches!(LocationsScreen::new(f, "world".into(), &world::Snapshot { in_world: false, ..snap() }).teleport(0), ScreenAction::Toast(_)));
+    }
+
+    #[test]
+    fn look_rejects_foreign_scope_and_unknown_eye() {
+        let mut s = screen(files());
+        s.add_current();
+        s.key("key.keyboard.enter", 2);
+        s.listed[0].scope = "other".into();
+        assert!(matches!(s.look_at(0), ScreenAction::Toast(t) if t.contains("another world/server")));
+        assert!(matches!(s.teleport(0), ScreenAction::Toast(t) if t.contains("another world/server")));
+        s.listed[0].scope = "world".into();
+        s.eye_height = None;
+        assert_eq!(s.look_at(0), ScreenAction::Toast("Player eye position unavailable".into()));
+        assert!(s.pending_look.is_none());
     }
 
     #[test]

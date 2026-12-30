@@ -25,7 +25,7 @@ pub const CATEGORIES: [&str; 10] = [
     "miscellaneous", "monsters", "plants",
 ];
 pub const ENDPOINT: &str = "https://minecraft-heads.com/scripts/api.php";
-pub const UA: &str = "Spotlight/1.2.0 (Minecraft head browser)";
+pub const UA: &str = concat!("Spotlight/", env!("CARGO_PKG_VERSION"), " (Minecraft head browser)");
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_HEADS: usize = 50_000;
 pub const MAX_TOTAL_HEADS: usize = 150_000;
@@ -490,6 +490,11 @@ mod tests {
 
     const UUID: &str = "123e4567-e89b-12d3-a456-426614174000";
     const HASH: &str = "abcdef0123456789abcdef0123456789";
+
+    #[test]
+    fn scope20_user_agent_uses_package_version() {
+        assert_eq!(UA, format!("Spotlight/{} (Minecraft head browser)", env!("CARGO_PKG_VERSION")));
+    }
 
     #[test]
     fn creative_stack_escapes_names_and_rejects_invalid_uuid() {

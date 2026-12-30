@@ -19,8 +19,16 @@ pub struct SoundScreen {
 impl SoundScreen {
     pub fn new(mut events: Vec<String>) -> Self {
         events.sort();
+        events.dedup();
         let mut s = Self { events, filtered: Vec::new(), query: String::new(), playing_query: String::new(), catalog_query: String::new(), manual: false, selected: 0, selected_sound: None, offset: 0, status: String::new(), confirm: false, cursor: 0, anchor: 0, search_positions: std::cell::RefCell::new(Vec::new()), pending: None, pending_control: None, volume: 1.0, pitch: 1.0, playing: Vec::new(), focus: 0, volume_text: "1".into(), pitch_text: "1".into() };
         s.rebuild(); s
+    }
+    /// Refresh registry events after resource reload; preserve current search/tab.
+    pub fn sync_catalog(&mut self, mut events: Vec<String>) {
+        events.sort();
+        events.dedup();
+        self.events = events;
+        self.rebuild();
     }
     fn rebuild(&mut self) {
         self.search_positions.borrow_mut().clear();
@@ -236,6 +244,22 @@ fn geometry(size: [f32; 2]) -> [f32; 4] { let w = (size[0]-16.0).max(1.0).min(76
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runtime_catalog_refresh_preserves_query_and_registry_ids() {
+        let mut s = SoundScreen::new(vec!["pack:music.custom".into(), "pack:music.custom".into()]);
+        assert_eq!(s.events.len(), 1);
+        s.tab(true);
+        s.paste("custom");
+        s.sync_catalog(vec!["pack:music.custom_two".into(), "minecraft:music.menu".into()]);
+        assert_eq!(s.query, "custom");
+        assert_eq!(s.filtered.len(), 1);
+        s.play();
+        assert!(matches!(s.pending.take(), Some(SoundOp::Play(id)) if id == "pack:music.custom_two"));
+        s.sync_catalog(vec![]);
+        s.play();
+        assert!(s.pending.is_none());
+    }
+
     #[test]
     fn search_clipboard_replaces_selection_and_respects_confirmation() {
         let mut s = SoundScreen::new(vec![]);

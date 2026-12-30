@@ -28,7 +28,8 @@ impl CustomCommandsScreen {
     }
     fn toggle(&mut self) {
         if let Some(&i) = self.results().get(self.selected) {
-            let b = &self.bundles[i]; self.pending = Some(Operation::Enable(b.source.clone(), !b.enabled));
+            let b = &self.bundles[i];
+                        if b.enabled || b.error.is_none() { self.pending = Some(Operation::Enable(b.source.clone(), !b.enabled)); }
         }
     }
     fn remove(&mut self) {
@@ -99,7 +100,7 @@ impl CustomCommandsScreen {
             d.text(&super::fit(d, &detail, width), [left, size[1]-112.0], MUTED, false);
         }
         let row = [left, size[1]-94.0, width, 20.0];
-        for (i, label) in [if chosen.is_some_and(|b| b.enabled) { "Disable · Ctrl+T" } else { "Enable · Ctrl+T" }, "Auto reload", "Remove… · Ctrl+Shift+D", "Back · Esc"].iter().enumerate() { button(d, super::button_row(row, 4, i), label, mouse, false, i == 3 || (i != 1 && chosen.is_some())); }
+        for (i, label) in [if chosen.is_some_and(|b| b.enabled) { "Disable · Ctrl+T" } else { "Enable · Ctrl+T" }, "Auto reload", "Remove… · Ctrl+Shift+D", "Back · Esc"].iter().enumerate() { button(d, super::button_row(row, 4, i), label, mouse, false, i == 3 || (i == 2 && chosen.is_some()) || (i == 0 && chosen.is_some_and(|b| b.enabled || b.error.is_none()))); }
         if let Some(source) = &self.confirm {
             let row = super::locations::confirm_row(size);
             super::draw_panel(d, [row[0]-10.0, row[1]-72.0, row[2]+20.0, 120.0]);
@@ -114,6 +115,18 @@ impl CustomCommandsScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changed_bundle_cancels_confirmation_and_bad_bundle_cannot_enable() {
+        let mut bundle = BundleInfo { source: "one".into(), name: "First".into(), commands: vec![], enabled: false, error: None };
+        let mut s = CustomCommandsScreen::new(vec![bundle.clone()]);
+        s.key("key.keyboard.d", 3);
+        bundle.error = Some("Invalid JSON".into());
+        s.refresh(vec![bundle]);
+        assert!(s.confirm.is_none());
+        s.key("key.keyboard.enter", 0);
+        assert!(s.pending.is_none());
+    }
+
     #[test]
     fn search_toggle_and_confirm_removal() {
         let mut s = CustomCommandsScreen::new(vec![BundleInfo { source: "one".into(), name: "First".into(), commands: vec![], enabled: true, error: None }]);

@@ -37,7 +37,7 @@ impl SmeltTimeScreen {
             _ => ScreenAction::None,
         }
     }
-    pub fn ch(&mut self, c: char) { if self.focus == 0 && !c.is_control() && self.amount.len() + c.len_utf8() <= 32 { self.amount.push(c); } }
+    pub fn ch(&mut self, c: char) { if self.focus == 0 && !c.is_control() && self.amount.len() + c.len_utf8() <= 16 { self.amount.push(c); } }
     pub fn click(&mut self, mouse: [f32; 2], size: [f32; 2]) -> ScreenAction {
         let w = (size[0] - 24.0).max(1.0);
         for (i, offset) in [28.0, 54.0, 84.0, 110.0].iter().enumerate() {
@@ -58,14 +58,31 @@ impl SmeltTimeScreen {
         button(d, [x, y + 84.0, w, 20.0], "Calculate time", mouse, self.focus == 2, true);
         button(d, [x, y + 110.0, w, 20.0], "Back", mouse, self.focus == 3, true);
         let (name, per_item) = SMELTERS[self.smelter];
-        let ticks = self.count().unwrap_or(0) * per_item;
-        d.text(&super::fit(d, &format!("{name}: {ticks} ticks · {}s", ticks / 20), (w - 16.0).max(0.0)), [x + 8.0, y + 146.0], MUTED, false);
+        let estimate = self.count().map(|count| {
+            let ticks = count * per_item;
+            format!("{name}: {ticks} ticks · {}s", ticks / 20)
+        }).unwrap_or_else(|| "Enter a valid integer quantity".into());
+        d.text(&super::fit(d, &estimate, (w - 16.0).max(0.0)), [x + 8.0, y + 146.0], MUTED, false);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn invalid_quantity_and_kotlin_input_limit() {
+        let mut s = SmeltTimeScreen::new();
+        for amount in ["", "1.5", "NaN", "2147483648"] {
+            s.amount = amount.into();
+            assert_eq!(s.count(), None);
+            assert_eq!(s.activate(2), ScreenAction::None);
+        }
+        s.focus = 0;
+        s.amount = "1234567890123456".into();
+        s.ch('7');
+        assert_eq!(s.amount, "1234567890123456");
+    }
+
     #[test]
     fn calculation_cycle_and_input() {
         let mut s = SmeltTimeScreen::new();
