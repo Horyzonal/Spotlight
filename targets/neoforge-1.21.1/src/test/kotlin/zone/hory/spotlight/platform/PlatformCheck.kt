@@ -40,6 +40,10 @@ internal object PlatformCheck {
         LookActionsCheck.main(emptyArray())
         SharedConstants.tryDetectVersion()
         Bootstrap.bootStrap()
+        // Title-screen rows must not require ItemStack hooks or world-scoped mod configs.
+        val menuStone = Spotlight.catalogItem(Items.STONE, stackFacts = false)
+        check(menuStone.id == "item:minecraft:stone" && menuStone.title.isNotBlank())
+        check(menuStone.searchMetadata.isEmpty())
         check(chatTimestampNeeded(null, 0))
         check(!chatTimestampNeeded(1_000, 2_000))
         check(chatTimestampNeeded(1_000, 301_000))

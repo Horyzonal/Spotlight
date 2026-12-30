@@ -846,7 +846,7 @@ class SpotlightScreen(
     }
 
     private fun itemStack(entry: Entry?): ItemStack? {
-        if (entry == null) return null
+        if (entry == null || !Spotlight.stackFactsAvailable()) return null
         if (entry.id.startsWith("item:live/")) {
             val slot = entry.id.substringAfter("item:live/").substringBefore(':').toIntOrNull() ?: return null
             return liveStacks.getOrNull(slot)?.takeIf { liveEntries[entry.id] == entry }
@@ -893,8 +893,9 @@ class SpotlightScreen(
             val isRecommended = entry.id.removePrefix("spotlight:") in recommended
             val detailText = detail(entry)
             val suggestion = suggestions[entry.id]
-            val itemId = if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
-                else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null
+            val itemId = (if (suggestion?.kind == SelectionKind.ITEMS) suggestion.iconId ?: suggestion.value
+                else if (entry.id.startsWith("item:") || flow.state.stage == PaletteStage.QUANTITY) entry.itemId ?: flow.state.itemId else null)
+                ?.takeIf { Spotlight.stackFactsAvailable() }
             val blockIcon = when {
                 suggestion?.kind == SelectionKind.BLOCKS -> BlockIcon(suggestion.iconId ?: suggestion.value)
                 entry.id.startsWith("block:") -> BlockIcon(entry.itemId ?: entry.id.removePrefix("block:"))

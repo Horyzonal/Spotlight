@@ -93,7 +93,7 @@ object Spotlight {
     @Volatile private var revision = Any()
     internal fun invalidateRegistry() { revision = Any() }
 
-    private class RegistryGeneration(val revision: Any, val resources: Long, val language: Language, val connection: Any?)
+    private class RegistryGeneration(val revision: Any, val resources: Long, val language: Language, val connection: Any?, val level: Any?)
     private var currentRegistry: RegistryGeneration? = null
 
     private fun registryGeneration(): RegistryGeneration {
@@ -102,10 +102,11 @@ object Spotlight {
         val language = Language.getInstance()
         val client: Minecraft? = Minecraft.getInstance()
         val connection = client?.connection
+        val level = client?.level
         currentRegistry?.let {
-            if (it.revision === event && it.resources == epoch && it.language === language && it.connection === connection) return it
+            if (it.revision === event && it.resources == epoch && it.language === language && it.connection === connection && it.level === level) return it
         }
-        return RegistryGeneration(event, epoch, language, connection).also { currentRegistry = it }
+        return RegistryGeneration(event, epoch, language, connection, level).also { currentRegistry = it }
     }
 
     private class OperatorCatalog(val registry: RegistryGeneration, val colors: Map<String, String>?) {
@@ -115,7 +116,7 @@ object Spotlight {
                 val holder = BuiltInRegistries.ITEM.getHolderOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.ITEM, ResourceLocation.parse(entry.detail)))
                 val item = holder.value()
                 val color = if (colors != null && item is BlockItem) colors[BuiltInRegistries.BLOCK.getKey(item.block).toString()] else null
-                entry.copy(searchMetadata = ItemFacts.operatorMetadata(ItemFacts.searchMetadata(ItemStack(item)), holder, color))
+                entry.copy(searchMetadata = ItemFacts.operatorMetadata(if (stackFactsAvailable()) ItemFacts.searchMetadata(ItemStack(item)) else emptyList(), holder, color))
             })
         }
         val blocks by lazy {
@@ -158,14 +159,24 @@ object Spotlight {
 
     internal fun registryCacheSummary(): String = "Registry caches: ${itemCache.size()} items / ${blockCache.size()} blocks"
     private val itemCache = RegistryEntriesCache<Entry>()
+    // Item hooks may read a mod's SERVER config, which NeoForge has not loaded at the title screen.
+    internal fun stackFactsAvailable(): Boolean {
+        val client: Minecraft? = Minecraft.getInstance()
+        return client == null || client.level != null && client.connection != null
+    }
+
+    internal fun catalogItem(item: net.minecraft.world.item.Item, stackFacts: Boolean): Entry {
+        val id = BuiltInRegistries.ITEM.getKey(item).toString()
+        if (!stackFacts) return Entry("item:$id", net.minecraft.network.chat.Component.translatable(item.descriptionId).string, id, id)
+        val stack = ItemStack(item)
+        return Entry("item:$id", stack.hoverName.string, id, id, ItemFacts.stackMetadata(stack, includeStored = false))
+    }
+
     fun items(): List<Entry> {
         val registry = BuiltInRegistries.ITEM
         return itemCache.get(listOf(registry, registryGeneration())) {
-            registry.filter { it != Items.AIR }.map { item ->
-                val id = registry.getKey(item).toString()
-                val stack = ItemStack(item)
-                Entry("item:$id", stack.hoverName.string, id, id, ItemFacts.stackMetadata(stack, includeStored = false))
-            }
+            val stackFacts = stackFactsAvailable()
+            registry.filter { it != Items.AIR }.map { catalogItem(it, stackFacts) }
         }
     }
 
@@ -213,7 +224,8 @@ object Spotlight {
         return blockCache.get(listOf(registry, registryGeneration())) {
             registry.map { block ->
                 val id = registry.getKey(block).toString()
-                Entry("block:$id", block.name.string, id, id, ItemFacts.searchMetadata(id, block))
+                Entry("block:$id", block.name.string, id, id,
+                                    if (stackFactsAvailable()) ItemFacts.searchMetadata(id, block) else emptyList())
             }
         }
     }

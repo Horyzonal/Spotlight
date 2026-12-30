@@ -417,6 +417,7 @@ class ClientChestScreen(private val parent: Screen? = null) : Screen(catalogText
         ).firstOrNull { font.width(it) <= panelWidth } ?: "Shortcuts"
         line(footer, height - 16, tooltip = hints)
         menuEnd(g)
+        grid.showTooltip(g, mouseX, mouseY)
     }
 
     private inner class TemplateGrid(height: Int, top: Int) : UiScrollContainer(
@@ -481,11 +482,22 @@ class ClientChestScreen(private val parent: Screen? = null) : Screen(catalogText
             g.disableScissor()
             renderScrollbar(g)
         }
+        // Submit at screen level, after all grid/card scissors have been restored.
+        fun showTooltip(g: GuiGraphics, mouseX: Int, mouseY: Int) {
+            val card = if (isMouseOver(mouseX.toDouble(), mouseY.toDouble()))
+                cards.firstOrNull { it.isMouseOver(mouseX.toDouble(), mouseY.toDouble()) }
+            else selected?.takeIf { it.isFocused && it.bottom > y && it.y < bottom }
+            if (card == null) return
+            val hovered = card.isMouseOver(mouseX.toDouble(), mouseY.toDouble())
+            val tooltipX = if (hovered) mouseX else card.right
+            val tooltipY = if (hovered) mouseY else maxOf(y, card.y)
+            if (card.template.stack.isEmpty) g.setTooltipForNextFrame(card.message, tooltipX, tooltipY)
+            else g.setTooltipForNextFrame(font, card.template.stack, tooltipX, tooltipY)
+        }
         override fun updateWidgetNarration(output: NarrationElementOutput) { selected?.updateNarration(output) }
         inner class Card(val template: Template) : AbstractWidget(0, 0, 1, 60, catalogText(template.name)) {
             init {
                 message = catalogText("${template.name} ×${template.saved.raw.getByte("Count")} · ${template.id} · ${template.saved.collection}. ${template.error.orEmpty()}. Enter opens details; right-click / $primaryModifierLabel+K more options; Delete asks to remove outside text fields")
-                if (template.stack.isEmpty) setTooltip(Tooltip.create(message))
             }
             override fun isValidClickButton(button: Int): Boolean =
                 button == InputConstants.MOUSE_BUTTON_LEFT || button == InputConstants.MOUSE_BUTTON_RIGHT
@@ -516,11 +528,7 @@ class ClientChestScreen(private val parent: Screen? = null) : Screen(catalogText
                 line(template.saved.collection, 6, 36)
                 if (template.error != null) line("Unavailable · original data preserved", 6, 48, 0xFFFFB4A9)
                 g.disableScissor()
-                if ((isHovered || isFocused) && !template.stack.isEmpty) {
-                    val tooltipX = if (isHovered) mouseX else right
-                    val tooltipY = if (isHovered) mouseY else y
-                    g.setTooltipForNextFrame(font, template.stack, tooltipX, tooltipY)
-                }
+
             }
             override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
         }
