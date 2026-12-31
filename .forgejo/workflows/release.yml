@@ -83,7 +83,9 @@ jobs:
         with:
           ref: ${{ forgejo.sha }}
           path: .release-tooling
-          sparse-checkout: scripts/release
+          sparse-checkout: |
+            scripts/release
+            gradle/publishing.gradle
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Use retry release tooling
@@ -92,6 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .release-tooling/scripts/release scripts/release
+          cp .release-tooling/gradle/publishing.gradle gradle/publishing.gradle
 
       - name: Validate release variables
         shell: bash

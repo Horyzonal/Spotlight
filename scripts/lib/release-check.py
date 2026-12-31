@@ -293,7 +293,11 @@ with tempfile.TemporaryDirectory() as temp:
                 assert code != 404 and "test-token" not in str(failure)
             else:
                 assert code == 404
+publication = (root / "gradle/publishing.gradle").read_text()
+assert 'def artifactName = "spotlight-${target.id}"' in publication
+assert "targets/manifest.json" in publication
 workflow = (root / ".forgejo/workflows/release.yml").read_text()
+assert 'cp .release-tooling/gradle/publishing.gradle gradle/publishing.gradle' in workflow
 inputs = workflow.split("    inputs:\n", 1)[1].split("\njobs:", 1)[0]
 assert re.findall(r"^      (\w+):", inputs, re.MULTILINE) == ["target"]
 assert "inputs.tag" not in workflow and "inputs.destination" not in workflow

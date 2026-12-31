@@ -1,4 +1,5 @@
 import org.gradle.api.publish.maven.tasks.PublishToMavenRepository
+import groovy.json.JsonSlurper
 
 apply plugin: 'maven-publish'
 
@@ -10,7 +11,12 @@ def registryUser = providers.gradleProperty('codebergUsername').orElse(settings.
 def isFabric = plugins.hasPlugin('net.fabricmc.fabric-loom') || plugins.hasPlugin('net.fabricmc.fabric-loom-remap')
 def loaderName = isFabric ? 'fabric' : (plugins.hasPlugin('net.neoforged.moddev.legacyforge') ? 'forge' : 'neoforge')
 def minecraftVersion = property('minecraft_version').toString()
-def artifactName = "spotlight-${loaderName}-${minecraftVersion}"
+def releaseRoot = sharedSettings.parentFile.canonicalFile
+def target = new JsonSlurper().parse(new File(releaseRoot, 'targets/manifest.json')).find {
+    new File(releaseRoot, it.directory).canonicalFile == projectDir.canonicalFile
+}
+if (target == null) throw new GradleException("No release target for ${projectDir}")
+def artifactName = "spotlight-${target.id}"
 def artifactTask = tasks.named(loaderName == 'forge' ? 'reobfJar' : tasks.findByName('remapJar') != null ? 'remapJar' : 'jar')
 
 publishing {
