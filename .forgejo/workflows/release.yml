@@ -66,6 +66,7 @@ jobs:
       RELEASE_CHANNEL: ${{ vars.RELEASE_CHANNEL || 'release' }}
 
       RELEASE_DESTINATION: ${{ vars.RELEASE_DESTINATION || 'both' }}
+      GRADLE_USER_HOME: ${{ forgejo.workspace }}/.gradle-user-home
       GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2
     steps:
       - name: Checkout release tag
@@ -127,6 +128,24 @@ jobs:
           distribution: temurin
           java-version: '25'
 
+      # Target-isolated caches: no credentials, Gradle properties, temp files or release outputs.
+      - name: Restore Gradle dependencies and task cache
+        id: gradle-cache
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: https://github.com/actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            .gradle-user-home/caches
+            .gradle-user-home/wrapper
+            .gradle-user-home/jdks
+            .gradle/loom-cache
+            targets/${{ matrix.target }}/.gradle/loom-cache
+          key: release-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('gradle.properties', 'settings.gradle*', 'build.gradle*', 'gradle/**', 'targets/*/gradle.properties', 'targets/*/settings.gradle*', 'targets/*/build.gradle*', 'targets/*/gradle/**') }}-${{ forgejo.sha }}
+          restore-keys: |
+            release-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('gradle.properties', 'settings.gradle*', 'build.gradle*', 'gradle/**', 'targets/*/gradle.properties', 'targets/*/settings.gradle*', 'targets/*/build.gradle*', 'targets/*/gradle/**') }}-
+            release-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-
+
       - name: Validate and assemble production artifact
         env:
           JAVA17_HOME: ${{ steps.java17.outputs.path }}
@@ -137,7 +156,22 @@ jobs:
           set -euo pipefail
           python3 scripts/release prepare --target="$RELEASE_TARGET" --tag="$RELEASE_TAG" --channel="$RELEASE_CHANNEL"
           scripts/dev --check
-          timeout 420 scripts/dev --target "$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificationRepository --no-daemon --max-workers=2 --console=plain
+          timeout 420 scripts/dev --target "$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificationRepository --build-cache --no-daemon --max-workers=2 --console=plain
+
+      # Save before publishing: an upload failure must not discard expensive build caches.
+      - name: Save Gradle dependencies and task cache
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: https://github.com/actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            .gradle-user-home/caches
+            .gradle-user-home/wrapper
+            .gradle-user-home/jdks
+            .gradle/loom-cache
+            targets/${{ matrix.target }}/.gradle/loom-cache
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
       # CODEBERG_TOKEN needs write:repository for releases plus write:package for Maven.
       - name: Publish Codeberg repository release
@@ -153,9 +187,6 @@ jobs:
         if: env.RELEASE_DESTINATION == 'both' || env.RELEASE_DESTINATION == 'codeberg'
         env:
           CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-          JAVA17_HOME: ${{ steps.java17.outputs.path }}
-          JAVA21_HOME: ${{ steps.java21.outputs.path }}
-          JAVA25_HOME: ${{ steps.java25.outputs.path }}
         shell: bash
         run: |
           set -euo pipefail

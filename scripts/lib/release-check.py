@@ -302,6 +302,18 @@ for name in ("RELEASE_RUNNER", "RELEASE_TAG", "RELEASE_CHANNEL", "RELEASE_DESTIN
     assert "vars." + name in workflow, name
 assert '"$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificationRepository' in workflow
 assert '"$RELEASE_TARGET" build ' not in workflow
+assert 'publishSpotlightPublicationToLocalVerificationRepository --build-cache ' in workflow
+assert 'GRADLE_USER_HOME: ${{ forgejo.workspace }}/.gradle-user-home' in workflow
+restore = next(step for step in workflow.split("      - name:") if step.startswith(" Restore Gradle dependencies and task cache\n"))
+save = next(step for step in workflow.split("      - name:") if step.startswith(" Save Gradle dependencies and task cache\n"))
+for step in (restore, save):
+    assert 'continue-on-error: true' in step and 'timeout-minutes: 2' in step
+    assert '.gradle-user-home/caches' in step and '.gradle-user-home/wrapper' in step
+    assert 'targets/${{ matrix.target }}/.gradle/loom-cache' in step
+    assert 'secrets.' not in step and 'maven-verification' not in step
+assert 'release-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-' in restore
+assert 'hashFiles(' in restore and '${{ forgejo.sha }}' in restore
+assert workflow.index('Save Gradle dependencies and task cache') < workflow.index('Publish Codeberg repository release')
 publishing = next(line for line in workflow.splitlines() if 'python3 scripts/release codeberg-maven ' in line)
 assert '--offline' not in publishing, 'Remote Maven publishing requires network access'
 assert workflow.index('python3 scripts/release link-codeberg --target="$RELEASE_TARGET"') > workflow.index(publishing)
