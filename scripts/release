@@ -139,6 +139,20 @@ def link_codeberg(target_id, token):
                 raise RuntimeError(f"Codeberg package link HTTP {response.status}")
     except urllib.error.HTTPError as error:
         detail = error.read(4096).decode(errors="replace").replace(token, "[redacted]")
+        if error.code == 400:
+            query = urllib.parse.urlencode({"type": "maven", "q": name, "limit": 100})
+            verify = urllib.request.Request("https://codeberg.org/api/v1/packages/horyzon?" + query,
+                                            headers={"User-Agent": "horyzon/Spotlight", "Authorization": "token " + token})
+            try:
+                with urllib.request.urlopen(verify, timeout=30) as response:
+                    packages = json.load(response)
+                if any(package.get("name") == name and package.get("type") == "maven" and
+                       (package.get("repository") or {}).get("full_name", "").lower() == "horyzon/spotlight"
+                       for package in packages):
+                    print("Codeberg package already linked:", name)
+                    return
+            except (urllib.error.URLError, ValueError, TypeError, AttributeError):
+                pass
         raise RuntimeError(f"Codeberg package link HTTP {error.code}: {detail}") from None
     print("Linked Codeberg package:", name, "to horyzon/Spotlight (all versions)")
 

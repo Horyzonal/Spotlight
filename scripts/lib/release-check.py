@@ -57,6 +57,21 @@ with tempfile.TemporaryDirectory() as temp:
                 else:
                     raise AssertionError("Invalid package link accepted")
             assert send.call_count == len(targets) + 1
+        for repository, succeeds in (({"full_name": "horyzon/Spotlight"}, True),
+                                     ({"full_name": "horyzon/Other"}, False), (None, False)):
+            error = urllib.error.HTTPError("https://codeberg.org", 400, "Bad Request", {}, io.BytesIO(b"invalid argument"))
+            verify = MagicMock()
+            verify.__enter__.return_value.read.return_value = json.dumps([{
+                "name": "zone.hory.spotlight:spotlight-" + targets[0]["id"],
+                "type": "maven", "repository": repository
+            }]).encode()
+            with patch.object(release.urllib.request, "urlopen", side_effect=[error, verify]):
+                try:
+                    release.link_codeberg(targets[0]["id"], "test-token")
+                except RuntimeError:
+                    assert not succeeds
+                else:
+                    assert succeeds
         error = urllib.error.HTTPError("https://codeberg.org", 403, "Forbidden", {}, io.BytesIO(b"test-token denied"))
         with patch.object(release.urllib.request, "urlopen", side_effect=error):
             try:
