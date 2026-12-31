@@ -72,6 +72,40 @@ with tempfile.TemporaryDirectory() as temp:
                     assert not succeeds
                 else:
                     assert succeeds
+        staged = base / targets[0]["directory"] / "build/maven-verification/zone/hory/spotlight/spotlight-fabric-26.4/1.5.0"
+        staged.mkdir(parents=True)
+        for extension in ("jar", "pom"):
+            (staged / ("spotlight-fabric-26.4-1.5.0." + extension)).write_bytes(extension.encode())
+        remote = {}
+        uploads = []
+        def maven_send(req, timeout):
+            response = MagicMock()
+            name = req.full_url.rsplit("/", 1)[1]
+            if req.get_method() == "PUT":
+                uploads.append(name)
+                remote[name] = req.data
+            elif name not in remote:
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO())
+            response.__enter__.return_value.read.return_value = remote.get(name)
+            return response
+        with patch.object(release.urllib.request, "urlopen", side_effect=maven_send):
+            release.publish_codeberg_maven(targets[0]["id"], "1.5.0", "test-token")
+            assert len(uploads) == 10
+            uploads.clear()
+            release.publish_codeberg_maven(targets[0]["id"], "1.5.0", "test-token")
+            assert not uploads
+            del remote["spotlight-fabric-26.4-1.5.0.pom.sha512"]
+            release.publish_codeberg_maven(targets[0]["id"], "1.5.0", "test-token")
+            assert uploads == ["spotlight-fabric-26.4-1.5.0.pom.sha512"]
+            uploads.clear()
+            remote["spotlight-fabric-26.4-1.5.0.jar"] = b"different"
+            try:
+                release.publish_codeberg_maven(targets[0]["id"], "1.5.0", "test-token")
+            except ValueError as failure:
+                assert "differs" in str(failure)
+            else:
+                raise AssertionError("Different published JAR accepted")
+            assert not uploads
         error = urllib.error.HTTPError("https://codeberg.org", 403, "Forbidden", {}, io.BytesIO(b"test-token denied"))
         with patch.object(release.urllib.request, "urlopen", side_effect=error):
             try:
@@ -110,7 +144,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert [d["project_id"] for d in data["dependencies"]] == expected
             assert all(d["dependency_type"] == "required" for d in data["dependencies"])
             path = base / target["directory"] / "build/maven-verification/zone/hory/spotlight" / ("spotlight-" + target["id"]) / version / ("spotlight-" + target["id"] + "-" + version + ".jar")
-            path.parent.mkdir(parents=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(path, "w") as jar:
                 jar.writestr("zone/hory/spotlight/Test.class", b"test")
             assert release.artifact(target, version) == path
@@ -268,7 +302,7 @@ for name in ("RELEASE_RUNNER", "RELEASE_TAG", "RELEASE_CHANNEL", "RELEASE_DESTIN
     assert "vars." + name in workflow, name
 assert '"$RELEASE_TARGET" assemble publishSpotlightPublicationToLocalVerificationRepository' in workflow
 assert '"$RELEASE_TARGET" build ' not in workflow
-publishing = next(line for line in workflow.splitlines() if 'scripts/dev ' in line and 'publishSpotlightPublicationToCodebergRepository' in line)
+publishing = next(line for line in workflow.splitlines() if 'python3 scripts/release codeberg-maven ' in line)
 assert '--offline' not in publishing, 'Remote Maven publishing requires network access'
 assert workflow.index('python3 scripts/release link-codeberg --target="$RELEASE_TARGET"') > workflow.index(publishing)
 release_step = next(step for step in workflow.split("      - name:") if step.startswith(" Publish Codeberg repository release\n"))

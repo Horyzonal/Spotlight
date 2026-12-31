@@ -75,6 +75,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Keep production sources pinned to the tag; manual retries use the reviewed workflow commit's tooling.
+      - name: Checkout retry release tooling
+        if: forgejo.event_name == 'workflow_dispatch'
+        uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ forgejo.sha }}
+          path: .release-tooling
+          sparse-checkout: scripts/release
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Use retry release tooling
+        if: forgejo.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .release-tooling/scripts/release scripts/release
+
       - name: Validate release variables
         shell: bash
         run: |
@@ -143,7 +160,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$CODEBERG_TOKEN"
-          scripts/dev --target "$RELEASE_TARGET" publishSpotlightPublicationToCodebergRepository --no-daemon --max-workers=2 --console=plain
+          python3 scripts/release codeberg-maven --target="$RELEASE_TARGET" --tag="$RELEASE_TAG"
           python3 scripts/release link-codeberg --target="$RELEASE_TARGET"
 
       - name: Publish Modrinth version

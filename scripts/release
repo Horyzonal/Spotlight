@@ -123,6 +123,65 @@ def request(route, token, body=None, content_type=None):
         raise RuntimeError(f"Modrinth HTTP {error.code}: {detail}") from None
 
 
+def publish_codeberg_maven(target_id, tag, token):
+    if not token:
+        raise ValueError("Set CODEBERG_TOKEN with write:package permission")
+    targets = json.loads((ROOT / "targets/manifest.json").read_text())
+    target = next((t for t in targets if t["id"] == target_id), None)
+    if target is None or not re.fullmatch(r"1\.[0-9]+\.[0-9]+", tag):
+        raise ValueError("Invalid Maven target or release tag")
+    artifact_id = "spotlight-" + target_id
+    relative = "zone/hory/spotlight/" + artifact_id + "/" + tag + "/"
+    directory = ROOT / target["directory"] / "build/maven-verification" / relative
+    names = [artifact_id + "-" + tag + extension for extension in (".jar", ".pom")]
+    files = []
+    for name in names:
+        path = directory / name
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("Missing staged Maven artifact: " + name)
+        content = path.read_bytes()
+        files.append((name, content))
+        for algorithm in ("md5", "sha1", "sha256", "sha512"):
+            files.append((name + "." + algorithm, hashlib.new(algorithm, content).hexdigest().encode()))
+    auth = base64.b64encode(("horyzon:" + token).encode()).decode()
+    headers = {"User-Agent": "horyzon/Spotlight", "Authorization": "Basic " + auth}
+    base = "https://codeberg.org/api/packages/horyzon/maven/" + relative
+
+    def existing(name):
+        req = urllib.request.Request(base + name, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=90) as response:
+                return response.read(128 * 1024 * 1024 + 1)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise RuntimeError(f"Maven verification HTTP {error.code}: {name}") from None
+
+    missing = []
+    # Verify the entire version before uploading anything; never overwrite different bytes.
+    for name, content in files:
+        remote = existing(name)
+        if remote is None:
+            missing.append((name, content))
+        elif (remote.strip().lower() if name.endswith((".md5", ".sha1", ".sha256", ".sha512")) else remote) != content:
+            raise ValueError("Maven artifact differs; use a new version: " + name)
+        else:
+            print("Identical Maven file already uploaded:", name)
+    for name, content in missing:
+        req = urllib.request.Request(base + name, data=content, method="PUT",
+                                     headers={**headers, "Content-Type": "application/octet-stream"})
+        try:
+            with urllib.request.urlopen(req, timeout=90):
+                pass
+        except urllib.error.HTTPError as error:
+            remote = existing(name) if error.code == 409 else None
+            if remote is not None and name.endswith((".md5", ".sha1", ".sha256", ".sha512")):
+                remote = remote.strip().lower()
+            if error.code != 409 or remote != content:
+                raise RuntimeError(f"Maven upload HTTP {error.code}: {name}") from None
+        print("Published Maven file:", name)
+
+
 def link_codeberg(target_id, token):
     targets = json.loads((ROOT / "targets/manifest.json").read_text())
     if target_id not in {target["id"] for target in targets}:
@@ -256,7 +315,7 @@ def publish_codeberg_checksums(tag, token):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["plan", "prepare", "push-tag", "modrinth", "link-codeberg", "codeberg-release", "codeberg-checksums"])
+    parser.add_argument("command", choices=["plan", "prepare", "push-tag", "modrinth", "codeberg-maven", "link-codeberg", "codeberg-release", "codeberg-checksums"])
     parser.add_argument("--target", default="all")
     parser.add_argument("--tag", default="")
     parser.add_argument("--channel", choices=["release", "beta", "alpha"], default="release")
@@ -272,6 +331,9 @@ def main():
         parser.error("--create-tag requires prepare")
     if args.command == "codeberg-checksums":
         publish_codeberg_checksums(args.tag, os.environ.get("CODEBERG_TOKEN", ""))
+        return
+    if args.command == "codeberg-maven":
+        publish_codeberg_maven(args.target, args.tag, os.environ.get("CODEBERG_TOKEN", ""))
         return
     if args.command == "link-codeberg":
         link_codeberg(args.target, os.environ.get("CODEBERG_TOKEN", ""))
