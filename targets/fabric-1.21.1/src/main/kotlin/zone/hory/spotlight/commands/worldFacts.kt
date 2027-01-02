@@ -10,7 +10,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus
 private val moonPhases = listOf("Full moon", "Waning gibbous", "Third quarter", "Waning crescent", "New moon", "Waxing crescent", "First quarter", "Waxing gibbous")
 
 internal fun registerMoonPhase() {
-    registerCommand("moon_phase", "Moon phase", "Current moon phase and Minecraft days until next full moon", unavailable = ::worldUnavailable) {
+    registerCommand("moon_phase", "Moon phase", "Show the moon phase and days until the next full moon.", unavailable = ::worldUnavailable) {
         val level = requireNotNull(Minecraft.getInstance().level) { "Join a world first" }
         val day = Math.floorDiv(level.dayTime, 24000L)
         val phase = Math.floorMod(day, 8L).toInt()
@@ -19,7 +19,7 @@ internal fun registerMoonPhase() {
 }
 
 internal fun registerLocalDifficulty() {
-    registerCommand("local_difficulty", "Local difficulty", "Client-known local difficulty and inhabited time for current loaded chunk", unavailable = ::worldUnavailable) {
+    registerCommand("local_difficulty", "Local difficulty", "Show client-known difficulty and chunk inhabited time.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         val level = requireNotNull(client.level) { "Join a world first" }
         val pos = requireNotNull(client.player) { "Join a world first" }.blockPosition()

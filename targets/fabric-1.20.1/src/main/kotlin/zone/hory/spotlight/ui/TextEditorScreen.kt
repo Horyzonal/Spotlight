@@ -19,8 +19,9 @@ import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 import net.minecraft.world.level.GameType
 
-class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text editor")) {
-    private var text = ""
+class TextEditorScreen(private val parent: Screen?, private val initial: String = "", private val saveDraft: ((StyledText) -> Unit)? = null) : Screen(catalogText("Text editor")) {
+    private var draftChanged = false
+    private var text = initial
     private var colors = "#FF6699, #6699FF"
     private var selectedStop = 0
     private lateinit var colorField: SpotlightEditBox
@@ -47,7 +48,10 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
     private var availabilityKey: List<Any?>? = null
 
     override fun isPauseScreen() = false
-    override fun onClose() { minecraft!!.setScreen(parent) }
+    override fun onClose() {
+        if (saveDraft == null || !draftChanged) minecraft!!.setScreen(parent)
+        else minecraft!!.setScreen(ConfirmSpotlightScreen(this, "Discard formatted text draft?", "Cancel keeps the draft; no item changes sent.", "Discard") { minecraft!!.setScreen(parent) })
+    }
 
     override fun init() {
         stops = timelineNormalize(stops)
@@ -133,11 +137,21 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
         copies[1].setTooltip(Tooltip.create(catalogText("Copy custom format; colors and text only, no styles")))
         copies[2].setTooltip(Tooltip.create(catalogText("Copy legacy §x RGB text, style codes and final reset")))
         rows += Row("Export to clipboard", copies.toList(), 20)
-        applies += macroButton("Apply name", 0, 0, 100) { itemAction("Applied item name") { CreativeText.applyName(requireNotNull(formatted)) } }
-        applies += macroButton("Apply lore", 0, 0, 100) { itemAction("Applied item lore") { CreativeText.applyLore(requireNotNull(formatted)) } }
-        clears += macroButton("Clear name", 0, 0, 100) { itemAction("Cleared item name", CreativeText::clearName) }
-        clears += macroButton("Clear lore", 0, 0, 100) { itemAction("Cleared item lore", CreativeText::clearLore) }
-        rows += Row("Held main-hand item · explicit clicks only", applies + clears, 20)
+        if (saveDraft != null) {
+            copies += macroButton("Use formatted draft", 0, 0, 100) {
+                perform("Updated item draft; nothing sent") {
+                    saveDraft.invoke(requireNotNull(formatted))
+                    minecraft!!.setScreen(parent)
+                }
+            }
+            rows += Row("Item draft only · no server changes", listOf(copies.last()), 20)
+        } else {
+            applies += macroButton("Apply name", 0, 0, 100) { itemAction("Applied item name") { CreativeText.applyName(requireNotNull(formatted)) } }
+            applies += macroButton("Apply lore", 0, 0, 100) { itemAction("Applied item lore") { CreativeText.applyLore(requireNotNull(formatted)) } }
+            clears += macroButton("Clear name", 0, 0, 100) { itemAction("Cleared item name", CreativeText::clearName) }
+            clears += macroButton("Clear lore", 0, 0, 100) { itemAction("Cleared item lore", CreativeText::clearLore) }
+            rows += Row("Held item", applies + clears, 20)
+        }
         form = addRenderableWidget(Form())
         close = addRenderableWidget(macroButton("Close · Esc", 0, 0, 100) { onClose() })
         repositionElements()
@@ -167,6 +181,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
 
 
     private fun changed() {
+        draftChanged = true
         notice = "Tab / Shift+Tab: navigate · Enter: activate · Esc: close"
         refresh()
     }
@@ -204,7 +219,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
     }
 
     private fun updateAvailability() {
-        val reason = itemReason()
+        val reason = if (saveDraft == null) itemReason() else null
         val key = listOf(reason, formatted != null, validation, notice)
         if (key == availabilityKey) return
         availabilityKey = key
@@ -218,7 +233,7 @@ class TextEditorScreen(private val parent: Screen?) : Screen(catalogText("Text e
             it.setTooltip(Tooltip.create(catalogText(reason ?: "${it.message.string} on held main-hand item; removes existing value")))
         }
         val message = listOfNotNull(validation?.let { "Invalid input: $it" }, notice,
-            reason?.let { "Item actions disabled: $it" } ?: "Item actions ready · Creative main-hand item").joinToString("\n")
+            if (saveDraft != null) "Draft only · Use formatted draft; Apply later in item editor" else reason?.let { "Item actions disabled: $it" } ?: "Item actions ready · Creative main-hand item").joinToString("\n")
         if (status.message.string != message) status.message = catalogText(message).withStyle {
             it.withColor(catalogNativeColor(-1, if (validation != null) 0xFFFFB4A9 else 0xFFF2F5FC))
         }

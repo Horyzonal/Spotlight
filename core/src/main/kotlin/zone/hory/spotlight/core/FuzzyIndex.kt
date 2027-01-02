@@ -42,8 +42,15 @@ class FuzzyIndex private constructor(
         cancelled: () -> Boolean = { false },
         include: (Entry) -> Boolean = { true },
         metadata: (Entry) -> List<String> = { emptyList() },
-    ): List<Entry> = Fuzzy.searchWithFields(query, entries.filter(include), favorites, recent, limit, cancelled) { _, entry ->
-        entry.searchFields + metadata(entry).map { SearchField(it.lowercase(java.util.Locale.ROOT)) }
+    ): List<Entry> {
+        // Keep include eager, including blank queries/nonpositive limits, without copying entries.
+        val included = BooleanArray(entries.size) { include(entries[it]) }
+        return Fuzzy.searchWithFields(query, entries, favorites, recent, limit, cancelled, { included[it] }) { _, entry ->
+            val fields = entry.searchFields
+            val extra = metadata(entry)
+            if (extra.isEmpty()) fields
+            else fields + extra.map { SearchField(it.lowercase(java.util.Locale.ROOT)) }
+        }
     }
 
     private fun checkGeneration(currentGeneration: () -> Long) {

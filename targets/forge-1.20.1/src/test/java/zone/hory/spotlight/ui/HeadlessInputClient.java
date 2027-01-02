@@ -15,7 +15,7 @@ public final class HeadlessInputClient implements AutoCloseable {
         previous = instance.get(null);
         Field access = Unsafe.class.getDeclaredField("theUnsafe");
         access.setAccessible(true);
-        instance.set(null, ((Unsafe) access.get(null)).allocateInstance(Minecraft.class));
+        instance.set(null, ((Unsafe) access.get(null)).allocateInstance(ContextHeadlessState.TestClient.class));
     }
 
     @Override public void close() throws IllegalAccessException { instance.set(null, previous); }

@@ -5,7 +5,7 @@ import zone.hory.spotlight.ui.ThemesScreen
 import net.minecraft.client.Minecraft
 
 internal fun registerThemes() {
-    registerCommand("themes", "Themes", "Change, edit or create themes; Default and four Catppuccin presets", access = CommandAccess(menuSafe = true)) {
+    registerCommand("themes", "Themes", "Browse, edit, and create Spotlight themes.", access = CommandAccess(menuSafe = true)) {
         val client = Minecraft.getInstance()
         client.gui.setScreen(ThemesScreen(client.gui.screen()))
     }

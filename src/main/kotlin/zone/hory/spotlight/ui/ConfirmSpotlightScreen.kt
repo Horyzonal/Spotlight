@@ -1,13 +1,46 @@
 package zone.hory.spotlight.ui
 
+import com.mojang.blaze3d.Blaze3D
 import com.mojang.blaze3d.platform.InputConstants
+import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.network.chat.Component
+import net.minecraft.util.Util
+import java.net.URI
+
+private fun Util.OS.openUri(uri: URI) = Blaze3D.openUri(uri)
+
+internal fun confirmSpotlightLink(parent: Screen?, uri: URI) {
+    require((uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true)) &&
+        uri.host != null && uri.rawUserInfo == null) { "Only HTTP(S) links with a host and no credentials are allowed" }
+    val client = Minecraft.getInstance()
+    client.gui.setScreen(ConfirmSpotlightScreen(
+        parent,
+        "Open external link",
+        "$uri\n\nSecurity warning: Only open links you trust. External websites may be unsafe. Never share passwords or personal information.",
+        "Open link",
+    ) { Util.getPlatform().openUri(uri) })
+}
+
+internal object ConfirmSpotlightLinkCheck {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        for (url in listOf(
+            "file:///etc/passwd", "javascript:alert(1)", "ftp://example.com/", "/relative", "//example.com/",
+            "https:/missing-host", "https://bad_host/", "https://user:password@example.com/", "https://@example.com/",
+        )) {
+            check(runCatching { confirmSpotlightLink(null, URI.create(url)) }.exceptionOrNull() is IllegalArgumentException) {
+                "Unsafe link was not rejected before accessing Minecraft: $url"
+            }
+        }
+        println("Spotlight link validation checks passed")
+    }
+}
 
 internal class ConfirmSpotlightScreen(
-    private val parent: Screen,
+    private val parent: Screen?,
     question: String,
     private val explanation: String,
     private val confirmLabel: String = "Delete",

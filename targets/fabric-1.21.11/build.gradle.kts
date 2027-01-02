@@ -95,6 +95,43 @@ tasks.register<JavaExec>("coreCheck") {
     enableAssertions = true
 }
 
+val itemNbtSchemaCheck = tasks.register<JavaExec>("itemNbtSchemaCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.ItemNbtSchemaCheck")
+    enableAssertions = true
+}
+tasks.named("check") { dependsOn(itemNbtSchemaCheck) }
+
+val completionPopupCheck = tasks.register<JavaExec>("completionPopupCheck") {
+    group = "verification"
+    dependsOn(tasks.classes)
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.ui.CompletionPopupFilter")
+    enableAssertions = true
+}
+tasks.named("check") { dependsOn(completionPopupCheck) }
+
+val nbtEditorTreeCheck = tasks.register<JavaExec>("nbtEditorTreeCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.NbtEditorTreeCheck")
+    enableAssertions = true
+}
+tasks.named("check") { dependsOn(nbtEditorTreeCheck) }
+
+val itemNbtEditorCheck = tasks.register<JavaExec>("itemNbtEditorCheck") {
+    group = "verification"
+    description = "Check item SNBT size and nesting guards."
+    dependsOn(tasks.classes)
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.platform.ItemNbtInputGuard")
+    enableAssertions = true
+}
+tasks.named("check") { dependsOn(itemNbtEditorCheck) }
+
 tasks.register<JavaExec>("platformCheck") {
     group = "verification"
     description = "Run Minecraft platform assertions."
@@ -592,3 +629,78 @@ listOf("InventoryIndexCheck", "MiningEstimateCheck", "RegionMaterialsCheck", "Bl
 kotlin.sourceSets.named("main") { kotlin.srcDir("../../core/src/main/kotlin") }
 
 apply(from = "../../gradle/publishing.gradle")
+
+tasks.register<JavaExec>("timingToolsCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.TimingToolsCheckKt")
+    enableAssertions = true
+}
+tasks.check { dependsOn("timingToolsCheck") }
+
+listOf(
+    "contextToolsMathCheck" to "zone.hory.spotlight.platform.ContextToolsMathCheck",
+).forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.classes)
+        classpath = sourceSets.main.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
+tasks.register<JavaExec>("clockPreferencesCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.ClockPreferencesCheck")
+    enableAssertions = true
+}
+tasks.check { dependsOn("clockPreferencesCheck") }
+
+tasks.register<JavaExec>("quickToolsCommandCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.commands.QuickToolsCommandCheck")
+    enableAssertions = true
+}
+tasks.check { dependsOn("quickToolsCommandCheck") }
+
+// Compile on JDK 25; native headless checks use Minecraft's supported runtime.
+mapOf(
+    "clockInputCheck" to "zone.hory.spotlight.platform.ClockInputCheck",
+    "contextToolsHeadlessCheck" to "zone.hory.spotlight.ui.ContextToolsHeadlessCheck",
+    "confirmSpotlightCheck" to "zone.hory.spotlight.ui.ConfirmSpotlightCheck",
+    "itemQuickEditCheck" to "zone.hory.spotlight.ui.ItemQuickEditCheck",
+    "itemComponentDraftCheck" to "zone.hory.spotlight.platform.ItemComponentDraftCheck",
+    "itemComponentRegistryCheck" to "zone.hory.spotlight.platform.ItemComponentRegistryCheck",
+    "itemComponentFormsCheck" to "zone.hory.spotlight.ui.ItemComponentFormsCheck",
+    "itemComponentEditorCheck" to "zone.hory.spotlight.ui.ItemComponentEditorCheck",
+    "itemContainerDraftCheck" to "zone.hory.spotlight.platform.ItemContainerDraftCheck",
+    "itemContainerEditorCheck" to "zone.hory.spotlight.ui.ItemContainerEditorCheck",
+    "clockOverlayCheck" to "zone.hory.spotlight.ui.ClockOverlayCheck",
+).forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+        javaLauncher.set(javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(project.property("java_version").toString().toInt()))
+        })
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
+tasks.register<JavaExec>("alarmScheduleCheck") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.AlarmScheduleCheck")
+    enableAssertions = true
+}
+tasks.check { dependsOn("alarmScheduleCheck") }

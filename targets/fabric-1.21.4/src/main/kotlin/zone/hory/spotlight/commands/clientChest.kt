@@ -7,7 +7,7 @@ import net.minecraft.client.Minecraft
 
 
 fun registerClientChest() {
-    registerCommand("client_chest", "Client chest", "Searchable item templates and named collections; save copies in any mode, obtain in Creative", unavailable = ::worldUnavailable) {
+    registerCommand("client_chest", "Client chest", "Save item copies in collections and add them to inventory.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         client.setScreen(ClientChestScreen(client.screen))
     }

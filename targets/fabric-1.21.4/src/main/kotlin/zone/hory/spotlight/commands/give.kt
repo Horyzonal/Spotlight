@@ -14,8 +14,8 @@ import net.minecraft.world.level.GameType
 
 internal fun registerGive() {
 
-    registerCommand("creative_give", "Give item in Creative", "Requires Creative and enough inventory space", CommandInput.ITEM_QUANTITY, ::creativeUnavailable, access = CommandAccess(gamemode = GameType.CREATIVE), action = ::creativeGive)
-    registerCommand("command_give", "Give item via command", "Uses /give; requires operator permission on the server", CommandInput.ITEM_QUANTITY, ::worldUnavailable, access = CommandAccess(minPermission = 2), action = ::commandGive)
+    registerCommand("creative_give", "Give item in Creative", "Add items to available inventory space.", CommandInput.ITEM_QUANTITY, ::creativeUnavailable, access = CommandAccess(gamemode = GameType.CREATIVE), action = ::creativeGive)
+    registerCommand("command_give", "Give item via command", "Give items using /give.", CommandInput.ITEM_QUANTITY, ::worldUnavailable, access = CommandAccess(minPermission = 2), action = ::commandGive)
 }
 
 private fun commandGive(context: CommandContext) {

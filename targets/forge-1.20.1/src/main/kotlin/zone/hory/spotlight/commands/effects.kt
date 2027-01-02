@@ -9,7 +9,7 @@ internal fun debugEffectDuration(ticks: Int, infinite: Boolean): String =
     if (infinite) "infinite" else "$ticks ticks (${debugNumber(ticks / 20.0)} s at 20 ticks/s)"
 
 internal fun registerEffects() {
-    registerCommand("effects", "Active status effects", "Player potion effects: localized names, IDs, amplifier, level and duration ticks/seconds", unavailable = ::worldUnavailable) {
+    registerCommand("effects", "Active status effects", "Show active effects, levels, and remaining durations.", unavailable = ::worldUnavailable) {
         val player = requireNotNull(Minecraft.getInstance().player) { "Join a world first" }
         val effects = player.activeEffects.sortedBy { BuiltInRegistries.MOB_EFFECT.getKey(it.effect).toString() }
         reportDebug("Active status effects", effects.joinToString("; ") {

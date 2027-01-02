@@ -7,7 +7,7 @@ import net.minecraft.world.level.LightLayer
 import net.minecraft.world.level.chunk.ChunkStatus
 
 internal fun registerLight() {
-    registerCommand("light_level", "Light level", "Current block sky, block and raw combined light (not gamma brightness)", unavailable = ::worldUnavailable) {
+    registerCommand("light_level", "Light level", "Show sky and block light, independent of gamma.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         val level = requireNotNull(client.level) { "Join a world first" }
         val pos = requireNotNull(client.player) { "Join a world first" }.blockPosition()

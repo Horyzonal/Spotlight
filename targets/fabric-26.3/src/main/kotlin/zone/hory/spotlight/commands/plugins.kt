@@ -4,7 +4,7 @@ import zone.hory.spotlight.platform.ServerPlugins
 import zone.hory.spotlight.platform.worldUnavailable
 
 internal fun registerPlugins() {
-    registerCommand("server_plugins", "Get server plugins", "Infer possible plugin namespaces from visible commands and at most one server completion request (3-second timeout); not a verified plugin list", unavailable = ::worldUnavailable) {
+    registerCommand("server_plugins", "Get server plugins", "Estimate plugin names from server commands and a completion request; results are unverified.", unavailable = ::worldUnavailable) {
         ServerPlugins.query()
     }
 }

@@ -6,6 +6,10 @@ import zone.hory.spotlight.core.TextStyle
 
 internal object TextEditorScreenCheck {
     @JvmStatic fun main(args: Array<String>) {
+        check(TextEditorScreen::class.java.declaredConstructors.any { constructor ->
+            constructor.parameterTypes.toList() == listOf(net.minecraft.client.gui.screens.Screen::class.java,
+                String::class.java, kotlin.jvm.functions.Function1::class.java)
+        })
         check(TextEditorScreen::class.java.getDeclaredField("preview").type == StyledTextPreview::class.java)
         check(net.minecraft.client.gui.components.AbstractTextAreaWidget::class.java.isAssignableFrom(StyledTextPreview::class.java))
         check(textEditorColumns(620, 5) == 3)

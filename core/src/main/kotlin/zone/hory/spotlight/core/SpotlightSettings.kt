@@ -24,7 +24,7 @@ class SpotlightSettings(private val path: Path) {
         private set
     var retainChatHistory: Boolean = false
         private set
-    var retainClipboardHistory: Boolean = false
+    var retainClipboardHistory: Boolean = true
         private set
 
     init {
@@ -39,7 +39,7 @@ class SpotlightSettings(private val path: Path) {
             } ?: false
             retainClipboardHistory = values.getProperty("retainClipboardHistory")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "retainClipboardHistory must be true or false" }
-            } ?: false
+            } ?: true
             autoRunArgumentFreeMacros = values.getProperty("autoRunArgumentFreeMacros")?.let {
                 requireNotNull(it.toBooleanStrictOrNull()) { "autoRunArgumentFreeMacros must be true or false" }
             } ?: false

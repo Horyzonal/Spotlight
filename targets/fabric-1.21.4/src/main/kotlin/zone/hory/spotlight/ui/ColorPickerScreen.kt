@@ -34,6 +34,7 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, initialAl
     private var syncing = false
     private var dragging: Surface? = null
     private var error: String? = null
+    private var completed = false
     private var left = 0
     private var panelWidth = 0
     private var fieldY = 0
@@ -118,9 +119,14 @@ class ColorPickerScreen(private val parent: Screen, initialColor: Int, initialAl
     }
 
     private fun commit() {
-        if (!apply.active) return
-        onApply(colorPickerArgb(color, alpha))
-        onClose()
+        if (completed || minecraft?.screen !== this || !apply.active) return
+        try {
+            onApply(colorPickerArgb(color, alpha))
+            completed = true
+            onClose()
+        } catch (failure: Exception) {
+            error = failure.message ?: "Color rejected; draft preserved"
+        }
     }
 
     private fun picked() {

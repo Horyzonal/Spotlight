@@ -10,7 +10,7 @@ import java.util.Properties
 data class Entry(val id: String, val title: String, val detail: String = "", val itemId: String? = null, val searchMetadata: List<String> = emptyList()) {
     internal val searchFields by lazy(LazyThreadSafetyMode.PUBLICATION) {
         (listOf(title, id, itemId.orEmpty(), detail) + searchMetadata).filter { it.isNotBlank() }
-            .map { SearchField(it.lowercase(Locale.ROOT).trim()) }
+            .map { SearchField(it.lowercase(Locale.ROOT).trim()) }.distinctBy { it.text }
     }
 }
 
@@ -47,19 +47,42 @@ object Fuzzy {
         recent: List<String>,
         limit: Int,
         cancelled: () -> Boolean,
+        includedAt: ((Int) -> Boolean)? = null,
         fieldsAt: (Int, Entry) -> List<SearchField>,
     ): List<Entry> {
         if (limit <= 0) return emptyList()
         val words = normalize(query).split(WHITESPACE).filter { it.isNotEmpty() }
+        fun checkCancelled() { if (cancelled()) throw java.util.concurrent.CancellationException() }
+        if (words.isEmpty()) {
+            val history = recent.withIndex().reversed().associate { it.value to it.index }
+            val ranked = favorites.isNotEmpty() || history.isNotEmpty()
+            val found = ArrayList<Entry>(minOf(limit, entries.size))
+            entries.forEachIndexed { index, entry ->
+                if (includedAt == null || includedAt(index)) {
+                    checkCancelled()
+                    if (ranked || found.size < limit) found.add(entry)
+                }
+            }
+            checkCancelled()
+            if (ranked) {
+                val order = compareBy<Entry> { if (it.id in favorites) 0 else 1 }
+                    .thenBy { history[it.id] ?: Int.MAX_VALUE }
+                found.sortWith { a, b -> checkCancelled(); order.compare(a, b) }
+            }
+            return if (found.size <= limit) found else found.take(limit)
+        }
+        val scoresByWord = HashMap<String, HashMap<String, Int>>()
+        var memoizedPairs = 0
         val rows = DistanceRows()
         val history = recent.withIndex().reversed().associate { it.value to it.index }
-        fun checkCancelled() { if (cancelled()) throw java.util.concurrent.CancellationException() }
         val order = compareBy<Ranked> { it.score }
             .thenBy { if (it.entry.id in favorites) 0 else 1 }
             .thenBy { history[it.entry.id] ?: Int.MAX_VALUE }
             .thenBy { it.index }
-        val bestEntries = java.util.PriorityQueue<Ranked>(order.reversed())
+        val allEntries = if (limit >= entries.size) ArrayList<Ranked>() else null
+        val bestEntries = if (allEntries == null) java.util.PriorityQueue<Ranked>(order.reversed()) else null
         entries.withIndex().forEach { indexed ->
+            if (includedAt != null && !includedAt(indexed.index)) return@forEach
             checkCancelled()
             val entry = indexed.value
             var total = 0
@@ -67,35 +90,58 @@ object Fuzzy {
                 checkCancelled()
                 var best: Int? = null
                 for (field in fieldsAt(indexed.index, entry)) {
-                    val value = score(word, field, rows, ::checkCancelled) ?: continue
+                    checkCancelled()
+                    val ceiling = best ?: Int.MAX_VALUE
+                    val cached = scoresByWord[word]?.get(field.text)
+                    // Negative values encode a proven lower bound, not an exact/no-match score.
+                    val value = if (cached != null && cached >= 0) cached.takeIf { it < ceiling }
+                    else if (cached != null && ceiling <= -cached) null
+                    else score(word, field, ceiling, rows, ::checkCancelled).also {
+                        // One budget across all tokens; new pairs beyond it use exact uncached scoring.
+                        if (cached != null || memoizedPairs < 4096) {
+                            scoresByWord.getOrPut(word) { HashMap() }[field.text] = it ?: -ceiling
+                            if (cached == null) memoizedPairs++
+                        }
+                    }
+                    if (value == null) continue
                     if (best == null || value < best) best = value
                     if (best == 0) break
                 }
                 total += best ?: return@forEach
             }
             val ranked = Ranked(indexed.index, entry, total)
-            if (bestEntries.size < limit) bestEntries.add(ranked)
-            else if (order.compare(ranked, bestEntries.peek()) < 0) {
-                bestEntries.poll()
-                bestEntries.add(ranked)
+            if (allEntries != null) allEntries.add(ranked)
+            else {
+                val best = requireNotNull(bestEntries)
+                if (best.size < limit) best.add(ranked)
+                else if (order.compare(ranked, best.peek()) < 0) {
+                    best.poll()
+                    best.add(ranked)
+                }
             }
         }
         checkCancelled()
-        return bestEntries.sortedWith { a, b -> checkCancelled(); order.compare(a, b) }.map { it.entry }
+        val sorted = allEntries ?: ArrayList(requireNotNull(bestEntries))
+        sorted.sortWith { a, b -> checkCancelled(); order.compare(a, b) }
+        return sorted.map { it.entry }
     }
 
     private data class Ranked(val index: Int, val entry: Entry, val score: Int)
     private fun normalize(text: String) = text.lowercase(Locale.ROOT).trim()
 
-    private fun score(query: String, field: SearchField, rows: DistanceRows, checkCancelled: () -> Unit): Int? {
-            checkCancelled()
+    private fun score(query: String, field: SearchField, ceiling: Int, rows: DistanceRows, checkCancelled: () -> Unit): Int? {
         val text = field.text
         if (query == text) return 0
+        if (ceiling <= 10) return null
         if (text.startsWith(query)) return 10
+        if (ceiling <= 15) return null
         val words = field.words
         if (query in words) return 15
+        if (ceiling <= 20) return null
         if (words.any { it.startsWith(query) }) return 20
+        if (ceiling <= 30) return null
         if (query in text) return 30
+        if (ceiling <= 40) return null
         var position = 0
         var first = -1
         var last = -1
@@ -106,18 +152,22 @@ object Fuzzy {
             if (first < 0) first = position
             last = position++
         }
-        if (position >= 0) return 40 + (last - first + 1 - query.length).coerceAtMost(15)
-        val tolerance = if (query.length >= 6) 2 else if (query.length >= 3) 1 else 0
+        if (position >= 0) return (40 + (last - first + 1 - query.length).coerceAtMost(15)).takeIf { it < ceiling }
+        // Exact word/text matches above rule out distance zero; typos cannot beat 61.
+        if (ceiling <= 61) return null
+        val tolerance = minOf(if (query.length >= 6) 2 else if (query.length >= 3) 1 else 0, ceiling - 61)
         if (tolerance == 0) return null
         var best = tolerance + 1
         for (word in words) {
             checkCancelled()
-            if (kotlin.math.abs(query.length - word.length) <= tolerance) {
-                best = minOf(best, editDistance(query, word, rows.of(word.length + 1), tolerance, checkCancelled))
+            val bound = best - 1
+            if (kotlin.math.abs(query.length - word.length) <= bound) {
+                best = minOf(best, editDistance(query, word, rows.of(word.length + 1), bound, checkCancelled))
+                if (best <= 1) return 60 + best
             }
         }
-        if (kotlin.math.abs(query.length - text.length) <= tolerance) {
-            best = minOf(best, editDistance(query, text, rows.of(text.length + 1), tolerance, checkCancelled))
+        if (kotlin.math.abs(query.length - text.length) < best && !(words.size == 1 && words[0] == text)) {
+            best = minOf(best, editDistance(query, text, rows.of(text.length + 1), best - 1, checkCancelled))
         }
         return if (best <= tolerance) 60 + best else null
     }

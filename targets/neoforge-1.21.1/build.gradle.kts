@@ -74,7 +74,7 @@ neoForge {
 }
 
 tasks.withType<JavaExec>().configureEach {
-    if (name.endsWith("Check")) {
+    if (name.endsWith("Check") && name !in setOf("timingToolsCheck", "clockPreferencesCheck", "alarmScheduleCheck", "contextToolsMathCheck")) {
         dependsOn(tasks.named("prepareNeoForgeTestFiles"))
         doFirst {
             val entrypoint = mainClass.get()
@@ -131,6 +131,18 @@ val checks = mapOf(
     "bannerStoreCheck" to "zone.hory.spotlight.platform.BannerStoreCheck",
     "enchantsMenuLayoutCheck" to "zone.hory.spotlight.ui.EnchantsMenuLayoutCheck",
     "neoForgeHooksCheck" to "zone.hory.spotlight.platform.NeoForgeHooksCheck",
+    "quickToolsCommandCheck" to "zone.hory.spotlight.commands.QuickToolsCommandCheck",
+    "clockInputCheck" to "zone.hory.spotlight.platform.ClockInputCheck",
+    "contextToolsHeadlessCheck" to "zone.hory.spotlight.ui.ContextToolsHeadlessCheck",
+    "confirmSpotlightCheck" to "zone.hory.spotlight.ui.ConfirmSpotlightCheck",
+    "itemComponentDraftCheck" to "zone.hory.spotlight.platform.ItemComponentDraftCheck",
+    "itemComponentRegistryCheck" to "zone.hory.spotlight.platform.ItemComponentRegistryCheck",
+    "itemQuickEditCheck" to "zone.hory.spotlight.ui.ItemQuickEditCheck",
+    "itemComponentFormsCheck" to "zone.hory.spotlight.ui.ItemComponentFormsCheck",
+    "itemComponentEditorCheck" to "zone.hory.spotlight.ui.ItemComponentEditorCheck",
+    "itemContainerDraftCheck" to "zone.hory.spotlight.platform.ItemContainerDraftCheck",
+    "itemContainerEditorCheck" to "zone.hory.spotlight.ui.ItemContainerEditorCheck",
+    "clockOverlayCheck" to "zone.hory.spotlight.ui.ClockOverlayCheck",
     "musicPreferencesCheck" to "zone.hory.spotlight.core.MusicPreferencesCheck",
     "musicNavigationCheck" to "zone.hory.spotlight.ui.MusicNavigationCheck",
     "nbtCompletionCheck" to "zone.hory.spotlight.core.NbtCompletionCheck",
@@ -283,4 +295,72 @@ mapOf(
 // Identical loader-independent code is compiled from one source tree.
 kotlin.sourceSets.named("main") { kotlin.srcDir("../../core/src/main/kotlin") }
 
+tasks.register<JavaExec>("timingToolsCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.TimingToolsCheckKt")
+    enableAssertions = true
+}
+tasks.check { dependsOn("timingToolsCheck") }
+
+listOf(
+    "contextToolsMathCheck" to "zone.hory.spotlight.platform.ContextToolsMathCheck",
+).forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.classes)
+        classpath = sourceSets.main.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
+tasks.register<JavaExec>("clockPreferencesCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.ClockPreferencesCheck")
+    enableAssertions = true
+}
+tasks.check { dependsOn("clockPreferencesCheck") }
+
 apply(from = "../../gradle/publishing.gradle")
+
+tasks.register<JavaExec>("alarmScheduleCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.AlarmScheduleCheck")
+    enableAssertions = true
+}
+tasks.check { dependsOn("alarmScheduleCheck") }
+
+listOf(
+    "itemNbtSchemaCheck" to "zone.hory.spotlight.core.ItemNbtSchemaCheck",
+    "nbtEditorTreeCheck" to "zone.hory.spotlight.core.NbtEditorTreeCheck",
+    "itemNbtNativeCheck" to "zone.hory.spotlight.platform.ItemNbtNativeCheck",
+).forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}
+listOf(
+    "completionPopupCheck" to "zone.hory.spotlight.ui.CompletionPopupFilter",
+    "itemNbtEditorCheck" to "zone.hory.spotlight.platform.ItemNbtInputGuard",
+).forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}

@@ -482,6 +482,21 @@ tasks.check {
 }
 
 mapOf(
+    "nativeClockInputCheck" to "zone.hory.spotlight.platform.ClockInputCheck",
+    "contextToolsHeadlessCheck" to "zone.hory.spotlight.ui.ContextToolsHeadlessCheck",
+    "confirmSpotlightCheck" to "zone.hory.spotlight.ui.ConfirmSpotlightCheck",
+    "itemQuickEditCheck" to "zone.hory.spotlight.ui.ItemQuickEditCheck",
+    "itemComponentDraftCheck" to "zone.hory.spotlight.platform.ItemComponentDraftCheck",
+    "itemComponentRegistryCheck" to "zone.hory.spotlight.platform.ItemComponentRegistryCheck",
+    "itemComponentFormsCheck" to "zone.hory.spotlight.ui.ItemComponentFormsCheck",
+    "itemComponentEditorCheck" to "zone.hory.spotlight.ui.ItemComponentEditorCheck",
+    "itemContainerDraftCheck" to "zone.hory.spotlight.platform.ItemContainerDraftCheck",
+    "itemContainerEditorCheck" to "zone.hory.spotlight.ui.ItemContainerEditorCheck",
+    "clockOverlayCheck" to "zone.hory.spotlight.ui.ClockOverlayCheck",
+    "clockPreferencesCheck" to "zone.hory.spotlight.core.ClockPreferencesCheck",
+    "quickToolsCommandCheck" to "zone.hory.spotlight.commands.QuickToolsCommandCheck",
+    "alarmScheduleCheck" to "zone.hory.spotlight.core.AlarmScheduleCheck",
+    "contextToolsMathCheck" to "zone.hory.spotlight.platform.ContextToolsMathCheck",
     "regionMaterialsCheck" to "zone.hory.spotlight.core.RegionMaterialsCheck",
     "miningEstimateCheck" to "zone.hory.spotlight.core.MiningEstimateCheck",
     "blockDropsCheck" to "zone.hory.spotlight.platform.BlockDropsCheck",
@@ -500,6 +515,10 @@ mapOf(
     "musicPreferencesCheck" to "zone.hory.spotlight.core.MusicPreferencesCheck",
     "musicNavigationCheck" to "zone.hory.spotlight.ui.MusicNavigationCheck",
     "nbtCompletionCheck" to "zone.hory.spotlight.core.NbtCompletionCheck",
+    "itemNbtSchemaCheck" to "zone.hory.spotlight.core.ItemNbtSchemaCheck",
+    "nbtEditorTreeCheck" to "zone.hory.spotlight.core.NbtEditorTreeCheck",
+    "itemNbtEditorCheck" to "zone.hory.spotlight.platform.ItemNbtInputGuard",
+    "completionPopupCheck" to "zone.hory.spotlight.ui.CompletionPopupFilter",
     "clientItemStorageCheck" to "zone.hory.spotlight.platform.ClientItemStorageCheck",
     "itemVaultStorageCheck" to "zone.hory.spotlight.platform.ItemVaultStorageCheck",
     "encryptedChatCheck" to "zone.hory.spotlight.platform.EncryptedChatCheck",
@@ -563,3 +582,12 @@ listOf("animationTimingCheck" to "zone.hory.spotlight.ui.AnimationTimingCheck", 
 kotlin.sourceSets.named("main") { kotlin.srcDir("../../core/src/main/kotlin") }
 
 apply(from = "../../gradle/publishing.gradle")
+
+tasks.register<JavaExec>("timingToolsCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.TimingToolsCheckKt")
+    enableAssertions = true
+}
+tasks.check { dependsOn("timingToolsCheck") }

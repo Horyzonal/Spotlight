@@ -14,7 +14,7 @@ import zone.hory.spotlight.platform.CraftingRecipes
 
 
 internal fun registerSmeltTime() {
-    registerCommand("smelt_time", "Smelting time", "Estimate smelting time by quantity and furnace type", unavailable = ::worldUnavailable) {
+    registerCommand("smelt_time", "Smelting time", "Estimate smelting time for an amount and furnace type.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         client.setScreen(FurnaceCalculatorScreen(client.screen))
     }

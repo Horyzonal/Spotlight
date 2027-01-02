@@ -16,7 +16,7 @@ public final class HeadlessInputClient implements AutoCloseable {
         previous = instance.get(null);
         Field access = Unsafe.class.getDeclaredField("theUnsafe");
         access.setAccessible(true);
-        Minecraft client = (Minecraft) ((Unsafe) access.get(null)).allocateInstance(Minecraft.class);
+        Minecraft client = (Minecraft) ((Unsafe) access.get(null)).allocateInstance(ContextHeadlessState.TestClient.class);
         Field input = Minecraft.class.getDeclaredField("lastInputType");
         input.setAccessible(true);
         input.set(client, InputType.MOUSE);

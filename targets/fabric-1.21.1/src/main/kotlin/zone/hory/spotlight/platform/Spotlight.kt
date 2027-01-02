@@ -38,15 +38,49 @@ internal class RegistryEntriesCache<T> {
 
     fun size(): Int = rows?.size ?: 0
 
+    private fun sameContext(context: List<Any?>): Boolean {
+        val previous = this.context
+        return previous != null && previous.size == context.size && previous.indices.all { previous[it] === context[it] }
+    }
+
     @Synchronized
     fun get(context: List<Any?>, values: List<Pair<Any, Any>> = emptyList(), valuesByEquality: Boolean = false, build: () -> List<T>): List<T> {
-        val previous = this.context
-        if (previous != null && previous.size == context.size && previous.indices.all { previous[it] === context[it] } &&
-            this.values.size == values.size && values.indices.all {
-                this.values[it].first == values[it].first &&
-                    (if (valuesByEquality) this.values[it].second == values[it].second else this.values[it].second === values[it].second)
+        if (sameContext(context) && this.values.size == values.size && values.indices.all {
+                this.values[it].first == values[it].first && (this.values[it].second === values[it].second ||
+                    (valuesByEquality && this.values[it].second is String && this.values[it].second == values[it].second))
             }) return rows!!
         return Collections.unmodifiableList(build().toList()).also { this.context = context.toList(); this.values = values.toList(); rows = it }
+    }
+
+    @Synchronized
+    fun <E> getFrom(context: List<Any?>, source: Iterator<E>, key: (E) -> Any, value: (E) -> Any, build: () -> List<T>): List<T> {
+        var snapshot: MutableList<Pair<Any, Any>>? = if (sameContext(context)) null else ArrayList()
+        var index = 0
+        while (source.hasNext()) {
+            val element = source.next()
+            val id = key(element)
+            val item = value(element)
+            if (snapshot == null && (index >= values.size || values[index].first != id || values[index].second !== item)) {
+                snapshot = ArrayList(values.subList(0, index))
+            }
+            snapshot?.add(id to item)
+            index++
+        }
+        if (snapshot == null && index == values.size) return rows!!
+        return get(context, snapshot ?: values.take(index), build = build)
+    }
+}
+
+internal class SortedEntriesCache<T>(private val key: (T) -> String) {
+    private var source: List<T>? = null
+    private var rows: List<T> = emptyList()
+
+    fun get(source: List<T>): List<T> {
+        if (this.source == source) return rows
+        val sorted = Collections.unmodifiableList(source.sortedBy(key))
+        this.source = source.toList()
+        rows = sorted
+        return sorted
     }
 }
 

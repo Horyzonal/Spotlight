@@ -4,7 +4,7 @@ import zone.hory.spotlight.ui.ClipboardHistoryScreen
 import net.minecraft.client.Minecraft
 
 internal fun registerClipboardHistory() {
-    registerCommand("clipboard_history", "Spotlight clipboard history", "Local history of Spotlight-origin copies only; external clipboard is never read") {
+    registerCommand("clipboard_history", "Spotlight clipboard history", "Browse Spotlight copies; external clipboard contents are never read.") {
         Minecraft.getInstance().gui.setScreen(ClipboardHistoryScreen(Minecraft.getInstance().gui.screen()))
     }
 }

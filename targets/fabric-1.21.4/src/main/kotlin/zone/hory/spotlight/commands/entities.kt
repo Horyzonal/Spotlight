@@ -5,7 +5,7 @@ import zone.hory.spotlight.platform.FindTargets
 import zone.hory.spotlight.platform.worldUnavailable
 
 internal fun registerEntities() {
-    registerCommand("find_entities", "Find entities", "Keep searching loaded entities across render distance; highlights nearest 64; stop in Tasks", CommandInput.ENTITY, ::worldUnavailable) {
+    registerCommand("find_entities", "Find entities", "Highlight up to 64 nearest loaded matches; stop through Tasks.", CommandInput.ENTITY, ::worldUnavailable) {
         FindTargets.entities(it.text)
     }
 }

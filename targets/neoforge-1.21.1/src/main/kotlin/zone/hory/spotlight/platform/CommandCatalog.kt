@@ -42,6 +42,7 @@ internal object CommandCatalog {
     private val entriesCache = HashMap<EntriesKey, RegistryEntriesCache<CommandSuggestion>>()
     private val tagEntriesCache = HashMap<EntriesKey, RegistryEntriesCache<CommandSuggestion>>()
     private val catalogCache = HashMap<SelectionKind, RegistryEntriesCache<CommandSuggestion>>()
+    private val sortedCatalogCache = HashMap<SelectionKind, SortedEntriesCache<CommandSuggestion>>()
     private var connection: Any? = null
 
     fun entries(registry: Registry<*>, kind: SelectionKind, tags: Boolean = false): List<CommandSuggestion> {
@@ -50,15 +51,17 @@ internal object CommandCatalog {
             entriesCache.clear()
             tagEntriesCache.clear()
             catalogCache.clear()
+            sortedCatalogCache.clear()
             connection = client?.connection
         }
         val key = EntriesKey(registry, kind)
-        val source: List<Pair<Any, Any>> = if (tags) registry.tags.map { it.first as Any to it.second as Any }.toList()
-            else registry.entrySet().map { it.key as Any to it.value as Any }
-        return (if (tags) tagEntriesCache else entriesCache).getOrPut(key) { RegistryEntriesCache() }.get(
-            listOf(registry, net.minecraft.locale.Language.getInstance(), client?.resourceManager, client?.connection),
-            source
-        ) { buildEntries(registry, kind, tags) }
+        val cache = (if (tags) tagEntriesCache else entriesCache).getOrPut(key) { RegistryEntriesCache() }
+        val context = listOf(registry, net.minecraft.locale.Language.getInstance(), client?.resourceManager, client?.connection)
+        return if (tags) registry.tags.use { source ->
+            cache.getFrom(context, source.iterator(), { it.first }, { it.second }) { buildEntries(registry, kind, tags) }
+        } else cache.getFrom(context, registry.entrySet().iterator(), { it.key }, { it.value }) {
+            buildEntries(registry, kind, tags)
+        }
     }
 
     private fun buildEntries(registry: Registry<*>, kind: SelectionKind, tags: Boolean): List<CommandSuggestion> {
@@ -145,7 +148,8 @@ internal object CommandCatalog {
             return rows
         }
         val rows = catalogCache.getOrPut(kind) { RegistryEntriesCache() }.get(
-            listOf(net.minecraft.locale.Language.getInstance(), client.resourceManager, client.connection),
+            listOf(net.minecraft.locale.Language.getInstance(), client.resourceManager, client.connection,
+                if (kind == SelectionKind.PLAYERS) client.player?.uuid else null),
             when (kind) {
                 SelectionKind.PLAYERS -> client.connection?.onlinePlayers?.map { it.profile.id to it.profile.name }.orEmpty()
                 SelectionKind.ADVANCEMENTS -> client.connection?.advancements?.tree?.nodes()?.map { it.holder().id() to it.holder() }.orEmpty()
@@ -192,8 +196,8 @@ internal object CommandCatalog {
             SelectionKind.RECIPES -> CraftingRecipes.catalog()
             else -> selectionRegistries[kind]?.let { registry(it) }?.let { entries(it, kind) }
                 ?: serverCatalog[kind].orEmpty()
-        }.sortedBy { it.value }
-        return java.util.Collections.unmodifiableList(rows.toList())
+        }
+        return sortedCatalogCache.getOrPut(kind) { SortedEntriesCache { it.value } }.get(rows)
     }
 
     internal fun gameRules(): List<CommandSuggestion> = buildList {

@@ -4,7 +4,7 @@ import zone.hory.spotlight.ui.EmojiScreen
 import net.minecraft.client.Minecraft
 
 internal fun registerEmoji() {
-    registerCommand("emoji", "Emoji", "Search emoji by name and copy them") {
+    registerCommand("emoji", "Emoji", "Find and copy emoji.") {
         val client = Minecraft.getInstance()
         client.setScreen(EmojiScreen(client.screen))
     }

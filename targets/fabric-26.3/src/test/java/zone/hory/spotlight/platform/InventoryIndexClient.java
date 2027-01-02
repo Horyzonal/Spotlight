@@ -50,6 +50,19 @@ public final class InventoryIndexClient implements AutoCloseable {
     private final Unsafe unsafe;
     private final Queue<Runnable> tasks = new ConcurrentLinkedQueue<>();
 
+    private static final class HeldItemPlayer extends LocalPlayer {
+        private HeldItemPlayer() { super(null, null, null, null, null, null, false, null, null); }
+        @Override public net.minecraft.world.item.ItemStack getItemBySlot(net.minecraft.world.entity.EquipmentSlot slot) {
+            return slot == net.minecraft.world.entity.EquipmentSlot.MAINHAND
+                ? getInventory().getSelectedItem() : super.getItemBySlot(slot);
+        }
+    }
+
+    private static final class SilentSoundManager extends net.minecraft.client.sounds.SoundManager {
+        private SilentSoundManager() { super(null); }
+        @Override public net.minecraft.client.sounds.SoundEngine.PlayResult play(net.minecraft.client.resources.sounds.SoundInstance sound) { return net.minecraft.client.sounds.SoundEngine.PlayResult.NOT_STARTED; }
+    }
+
     public InventoryIndexClient() throws ReflectiveOperationException {
         Field access = Unsafe.class.getDeclaredField("theUnsafe");
         access.setAccessible(true);
@@ -58,7 +71,8 @@ public final class InventoryIndexClient implements AutoCloseable {
         instance.setAccessible(true);
         previous = instance.get(null);
         client = (Minecraft) unsafe.allocateInstance(Minecraft.class);
-        player = (LocalPlayer) unsafe.allocateInstance(LocalPlayer.class);
+        put(client, "soundManager", unsafe.allocateInstance(SilentSoundManager.class));
+        player = (LocalPlayer) unsafe.allocateInstance(HeldItemPlayer.class);
         level = (ClientLevel) unsafe.allocateInstance(ClientLevel.class);
         connection = (ClientPacketListener) unsafe.allocateInstance(ClientPacketListener.class);
 

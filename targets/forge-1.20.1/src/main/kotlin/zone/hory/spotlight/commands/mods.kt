@@ -4,7 +4,7 @@ import zone.hory.spotlight.ui.ModsScreen
 import net.minecraft.client.Minecraft
 
 internal fun registerMods() {
-    registerCommand("mods", "Installed mods", "Search loaded mods; settings through native Forge config screens") {
+    registerCommand("mods", "Installed mods", "Browse installed mods and available settings.") {
         val client = Minecraft.getInstance()
         client.setScreen(ModsScreen(client.screen))
     }

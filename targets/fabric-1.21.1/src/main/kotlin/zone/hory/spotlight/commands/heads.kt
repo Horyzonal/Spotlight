@@ -5,15 +5,15 @@ import zone.hory.spotlight.ui.PlayerSkullScreen
 import net.minecraft.client.Minecraft
 
 fun registerHeads() {
-    registerCommand("head_database", "Head database", "Search Minecraft Heads online catalog by name, tag and category") {
+    registerCommand("head_database", "Head database", "Search the Minecraft Heads online catalog.") {
         val client = Minecraft.getInstance()
         client.setScreen(HeadDatabaseScreen(client.screen))
     }
-    registerCommand("server_heads", "Server heads", "Search client-visible player profiles, equipment and inventory heads") {
+    registerCommand("server_heads", "Server heads", "Browse heads from player data visible to your client.") {
         val client = Minecraft.getInstance()
         client.setScreen(HeadDatabaseScreen(client.screen, online = false))
     }
-    registerCommand("player_skull", "Get player skull", "Resolve username or UUID; explicit offline lookup uses Mojang; Creative copy") {
+    registerCommand("player_skull", "Get player skull", "Get a player head by name or UUID; offline lookups contact Mojang.") {
         val client = Minecraft.getInstance()
         client.setScreen(PlayerSkullScreen(client.screen))
     }

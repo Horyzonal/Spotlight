@@ -6,7 +6,7 @@ import zone.hory.spotlight.platform.worldUnavailable
 
 
 internal fun registerTeleport() {
-    registerCommand("tp", "tp", "Teleport to preset; server permissions required", CommandInput.LOCATION, ::worldUnavailable) { context ->
+    registerCommand("tp", "tp", "Teleport to a saved location.", CommandInput.LOCATION, ::worldUnavailable) { context ->
         val level = requireNotNull(net.minecraft.client.Minecraft.getInstance().level) { "Join a world first" }
         val location = Spotlight.locations().list(Spotlight.scope()).firstOrNull { it.id == context.text }
             ?: error("Choose a location from this world/server")

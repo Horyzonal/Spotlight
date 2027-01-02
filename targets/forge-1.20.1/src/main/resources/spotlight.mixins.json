@@ -4,6 +4,6 @@
   "package": "zone.hory.spotlight.mixin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "spotlight.refmap.json",
-  "client": ["InventoryWorldDeletionMixin", "SpotlightInputMixin", "OptionInstanceMixin", "OptionSliderMixin", "LightmapMixin", "RegionSelectionMouseMixin", "RegionSelectionAttackMixin", "SoundManagerAccessor", "SoundEngineAccessor", "MusicManagerMixin", "WorldSpawnMixin", "ClientSuggestionProviderAccessor", "VisualPingTestingMixin"],
+  "client": ["LocalContainerLifecycleMixin", "ClockKeyMixin", "InventoryWorldDeletionMixin", "SpotlightInputMixin", "OptionInstanceMixin", "OptionSliderMixin", "LightmapMixin", "RegionSelectionMouseMixin", "RegionSelectionAttackMixin", "SoundManagerAccessor", "SoundEngineAccessor", "MusicManagerMixin", "WorldSpawnMixin", "ClientSuggestionProviderAccessor", "VisualPingTestingMixin"],
   "injectors": { "defaultRequire": 1 }
 }

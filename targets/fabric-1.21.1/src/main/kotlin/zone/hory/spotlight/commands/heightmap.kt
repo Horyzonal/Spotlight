@@ -7,7 +7,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus
 import net.minecraft.world.level.levelgen.Heightmap
 
 internal fun registerHeightmap() {
-    registerCommand("heightmap", "Heightmap", "Current column WORLD_SURFACE, MOTION_BLOCKING and OCEAN_FLOOR highest occupied Y", unavailable = ::worldUnavailable) {
+    registerCommand("heightmap", "Heightmap", "Show surface, motion-blocking, and ocean-floor heights.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         val level = requireNotNull(client.level) { "Join a world first" }
         val pos = requireNotNull(client.player) { "Join a world first" }.blockPosition()

@@ -23,7 +23,7 @@ class AboutScreen(private val parent: Screen?) : Screen(catalogText("About Spotl
         top = ((height - 224) / 2).coerceAtLeast(8)
         fun link(label: String, row: Int, uri: URI?) {
             addRenderableWidget(catalogButton(label, left + 12, top + 112 + row * 24, panelWidth - 24) {
-                uri?.let { confirmExternalLink(it) }
+                uri?.let { confirmSpotlightLink(this, it) }
             }).active = uri != null
         }
         link("Personal website", 0, URI("https://hory.zone/"))

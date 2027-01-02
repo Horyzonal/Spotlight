@@ -4,7 +4,6 @@ import zone.hory.spotlight.platform.WikiSearch
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
-import net.minecraft.client.gui.screens.ConfirmLinkScreen
 import net.minecraft.client.gui.screens.Screen
 import java.util.concurrent.CompletableFuture
 
@@ -33,7 +32,7 @@ class WikiScreen(private val parent: Screen?) : Screen(catalogText("Minecraft Wi
         query.setResponder { draft = it; cancelRequest(); results = emptyList(); page = 0; status = "Search terms changed; press Search"; rebuildRows() }
         addRenderableWidget(catalogButton("Search in browser", left, 100, panelWidth) {
             try {
-                ConfirmLinkScreen.confirmLinkNow(this, WikiSearch.browserSearchUrl(query.value))
+                confirmSpotlightLink(this, WikiSearch.browserSearchUrl(query.value))
             } catch (failure: IllegalArgumentException) { status = failure.message ?: "Invalid search" }
         })
         addRenderableWidget(catalogButton("Search", left, 74, panelWidth / 2 - 2) { search() })
@@ -78,7 +77,7 @@ class WikiScreen(private val parent: Screen?) : Screen(catalogText("Minecraft Wi
         page = page.coerceIn(0, ((results.size - 1) / rowCount).coerceAtLeast(0))
         results.drop(page * rowCount).take(rowCount).forEachIndexed { index, result ->
             rows += addRenderableWidget(catalogButton(result.title, left, 128 + index * 24, panelWidth) {
-                WikiSearch.articleUrl(result.url.toString())?.let { ConfirmLinkScreen.confirmLinkNow(this, it) }
+                WikiSearch.articleUrl(result.url.toString())?.let { confirmSpotlightLink(this, it) }
             })
         }
     }

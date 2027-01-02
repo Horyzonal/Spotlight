@@ -6,7 +6,7 @@ import zone.hory.spotlight.platform.SpotlightClipboard
 import java.util.Locale
 
 internal fun registerCoordinates() {
-    registerCommand("copy_coordinates", "Copy coordinates", unavailable = ::worldUnavailable) {
+    registerCommand("copy_coordinates", "Copy coordinates", "Copy your current coordinates.", unavailable = ::worldUnavailable) {
         SpotlightClipboard.copy(coordinates())
     }
 }

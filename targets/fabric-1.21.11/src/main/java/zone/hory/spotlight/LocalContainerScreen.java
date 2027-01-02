@@ -11,13 +11,31 @@ public abstract class LocalContainerScreen extends AbstractContainerScreen<Clien
     protected LocalContainerScreen(ClientChestMenu menu, Component title) {
         super(menu, menu.getActor().getInventory(), title);
         imageWidth = 176;
-        imageHeight = 222;
+        imageHeight = menu.getImageHeight();
+        inventoryLabelY = menu.getRows() * 18 + 19;
     }
 
     @Override
     protected final void slotClicked(Slot slot, int slotId, int button, ClickType input) {
         localSlotClicked(slot == null ? slotId : slot.index, button, input);
     }
+
+    @Override
+    public void onClose() {
+        minecraft.setScreen(null);
+    }
+
+    @Override
+    public void removed() {
+        menu.removed(menu.getActor());
+    }
+
+    @Override
+    protected final void handleSlotStateChanged(int slotId, int containerId, boolean state) {}
+
+    // Bundle selection handlers send packets independently of slotClicked.
+    @Override
+    protected final void addItemSlotMouseAction(net.minecraft.client.gui.ItemSlotMouseAction action) {}
 
     protected abstract void localSlotClicked(int slotId, int button, ClickType input);
 }

@@ -61,6 +61,14 @@ abstract class StorageScreen(private val parent: Screen?, title: String) : Scree
         (focused as? AbstractWidget)?.let { if (it.y < 26) scrollBy(it.y - 26) else if (it.bottom > height - 20) scrollBy(it.bottom - height + 20) }
         return handled
     }
+    protected fun contentScroll(): Int = scrollOffset
+    protected fun restoreContentScroll(offset: Int) { scrollBy(offset - scrollOffset) }
+    protected fun revealFocusedControl() {
+        (focused as? AbstractWidget)?.let {
+            if (it.y < 26) scrollBy(it.y - 26)
+            else if (it.bottom > height - 20) scrollBy(it.bottom - height + 20)
+        }
+    }
     protected fun rebuild() { rebuildWidgets() }
     protected fun attempt(action: () -> Unit) { try { action() } catch (e: Exception) { notice = e.message ?: e.javaClass.simpleName; triggerImmediateNarration(true) } }
     protected fun prompt(title: String, value: String = "", hint: String = "", action: (String) -> Unit) { minecraft!!.setScreen(PromptScreen(this, title, value, hint, action)) }

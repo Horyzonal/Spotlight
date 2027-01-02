@@ -20,6 +20,7 @@ class SpotlightClient : ClientModInitializer {
         private var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun releaseOpenKey() { openKeyMapping?.let { it.setDown(false); while (it.consumeClick()) { } } }
         internal fun isOpenKeyDown(): Boolean = openKeyMapping?.isDown == true
         fun matchesOpenKey(event: net.minecraft.client.input.KeyEvent): Boolean = openKeyMapping?.matches(event) == true
     }
@@ -33,12 +34,14 @@ class SpotlightClient : ClientModInitializer {
         watch(BuiltInRegistries.BLOCK, BlockPalette::invalidateRegistry)
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(Identifier.parse("spotlight:toasts")) { graphics ->
             val client = net.minecraft.client.Minecraft.getInstance()
+            ClockTools.render(graphics)
             if (client.gui.screen() == null)
                 zone.hory.spotlight.ui.ToastManager.render(graphics, client.font, client.window.guiScaledWidth, client.window.guiScaledHeight)
         }
         net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
             zone.hory.spotlight.ui.InventoryStorageButtons.attach(screen)
             net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterExtract(screen).register { s, graphics ->
+                ClockTools.render(graphics, menus = true)
                 zone.hory.spotlight.ui.ToastManager.render(graphics, net.minecraft.client.Minecraft.getInstance().font, s.width, s.height)
             }
             net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.allowKeyPress(screen).register { s, event ->
@@ -60,6 +63,8 @@ class SpotlightClient : ClientModInitializer {
         ))
         openKeyMapping = key
         ClientTickEvents.END_CLIENT_TICK.register { client ->
+            ClockTools.tick()
+            ContextTools.tick()
             LocationActions.tick()
             FindTargets.tick()
             BackgroundTasks.tick()

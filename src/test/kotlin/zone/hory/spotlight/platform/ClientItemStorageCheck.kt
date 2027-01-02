@@ -34,6 +34,16 @@ object ClientItemStorageCheck {
         val stack = net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD)
         stack.damageValue = 7
         val encoded = net.minecraft.world.item.ItemStack.CODEC.encodeStart(ops, stack).getOrThrow() as CompoundTag
+        val archivedOriginal = encoded.copy()
+        val archivedEdited = encoded.copy().apply { putInt("count", 1) }
+        val archiveRoot = CompoundTag().apply { put("Archive", CompoundTag()) }
+        ClientItemStorage.appendArchive(archiveRoot, linkedMapOf("original" to archivedOriginal, "edited" to archivedEdited))
+        check(archiveRoot.getCompoundOrEmpty("Archive").keySet() == setOf("original", "edited"))
+        val archivedSnapshot = archiveRoot.copy()
+        ClientItemStorage.appendArchive(archiveRoot, mapOf("original" to archivedEdited))
+        check(archiveRoot == archivedSnapshot) // Repeated saves never overwrite an existing archive entry.
+        archivedOriginal.putString("outside", "changed")
+        check(!archiveRoot.getCompoundOrEmpty("Archive").getCompoundOrEmpty("original").contains("outside"))
         check(encoded.getCompoundOrEmpty("components").contains("minecraft:damage"))
         check(net.minecraft.world.item.ItemStack.matches(stack, net.minecraft.world.item.ItemStack.CODEC.parse(ops, encoded).getOrThrow()))
         check(!stack.componentsPatch.isEmpty)

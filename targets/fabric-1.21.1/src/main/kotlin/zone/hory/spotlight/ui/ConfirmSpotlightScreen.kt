@@ -1,12 +1,27 @@
 package zone.hory.spotlight.ui
 
 import com.mojang.blaze3d.platform.InputConstants
+import net.minecraft.Util
+import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
+import java.net.URI
+
+internal fun confirmSpotlightLink(parent: Screen?, uri: URI) {
+    require((uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true)) &&
+        uri.host != null && uri.rawUserInfo == null) { "Only HTTP(S) links with a host and no credentials are allowed" }
+    val client = Minecraft.getInstance()
+    client.setScreen(ConfirmSpotlightScreen(
+        parent,
+        "Open external link",
+        "$uri\n\nSecurity warning: Only open links you trust. External websites may be unsafe. Never share passwords or personal information.",
+        "Open link",
+    ) { Util.getPlatform().openUri(uri) })
+}
 
 internal class ConfirmSpotlightScreen(
-    private val parent: Screen,
+    private val parent: Screen?,
     question: String,
     private val explanation: String,
     private val confirmLabel: String = "Delete",

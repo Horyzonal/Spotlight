@@ -66,7 +66,7 @@ internal object EncryptedChatCheck {
             check(EncryptedChat.decryptPayload(EncryptedChat.encryptPayload(data, keys.public), keys.private).contentEquals(data)) { "CC chunk boundary $size" }
         }
         val maxCommand = "msg Steve CCΕNC:" + EncryptedChat.encodeBytes(EncryptedChat.encryptPayload(EncryptedChat.packMessage("x".repeat(256)), keys.public))
-        check(maxCommand.length < net.minecraft.SharedConstants.MAX_CHAT_LENGTH)
+        check(zone.hory.spotlight.core.checkedChatCommand(maxCommand, net.minecraft.SharedConstants.MAX_CHAT_LENGTH) == maxCommand)
         println("Encrypted chat checks passed: CC roundtrip, fail-closed TEST, Spotlight hybrid roundtrip, tamper/reorder/truncate/AAD/strict-parse rejection, exhaustive CC alphabet parity, Spotlight alphabet safety, chunk boundaries, chat capacity.")
     }
 }

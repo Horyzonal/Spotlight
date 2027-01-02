@@ -116,20 +116,20 @@ object NbtSuggestions {
     }
 
     @Suppress("UNCHECKED_CAST")
-        private fun <T : Any> componentShape(component: TypedDataComponent<T>, registries: net.minecraft.core.HolderLookup.Provider): NbtShape? {
-        val tag = component.type().codec()?.encodeStart(RegistryOps.create(NbtOps.INSTANCE, registries), component.value())?.result()?.orElse(null) ?: return null
+        internal fun <T : Any> componentShape(component: TypedDataComponent<T>, registries: net.minecraft.core.HolderLookup.Provider): NbtShape? {
+        val tag = component.type().codec()?.encodeStart(registries.createSerializationContext(NbtOps.INSTANCE), component.value())?.result()?.orElse(null) ?: return null
         val shape = shape(tag)
         val value = component.value()
         val choices = when (value) {
-            is Boolean -> listOf("false", "true")
+            is Boolean -> listOf("false", "true", "0b", "1b")
             is Enum<*> -> if (value is StringRepresentable) {
                 value.declaringJavaClass.enumConstants.mapNotNull { constant ->
-                    component.type().codec()?.encodeStart(RegistryOps.create(NbtOps.INSTANCE, registries), constant as T)?.result()?.orElse(null)?.toString()
+                    component.type().codec()?.encodeStart(registries.createSerializationContext(NbtOps.INSTANCE), constant as T)?.result()?.orElse(null)?.toString()
                 }
             } else emptyList()
             else -> emptyList()
         }
-        return shape.copy(choices = choices)
+        return shape.copy(type = if (value is Boolean) "boolean" else shape.type, choices = choices)
     }
 
     private fun target(tokens: List<String>): NbtShape? {

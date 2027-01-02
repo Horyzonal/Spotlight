@@ -124,7 +124,7 @@ class CatalogScreen(private val parent: Screen) : Screen(catalogText("Selection 
             page = 0
             refresh()
         })
-        search = addRenderableWidget(SpotlightEditBox(font, left, 38, panelWidth, 20, catalogText("Fuzzy search data list")))
+        search = addRenderableWidget(SpotlightEditBox(font, left, 38, panelWidth, 20, catalogText("Search")))
         search.setMaxLength(256)
         search.value = query
         search.setResponder { query = it; page = 0; refresh() }

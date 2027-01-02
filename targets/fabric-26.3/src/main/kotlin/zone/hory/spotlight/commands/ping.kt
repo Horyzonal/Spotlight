@@ -5,7 +5,7 @@ import zone.hory.spotlight.ui.VisualPingScreen
 import net.minecraft.client.Minecraft
 
 internal fun registerPing() {
-    registerCommand("ping", "Ping", "Show ping for all online players", unavailable = ::worldUnavailable) {
+    registerCommand("ping", "Ping", "Show latency for online players.", unavailable = ::worldUnavailable) {
         worldUnavailable()?.let { error(it) }
         val client = Minecraft.getInstance()
         client.gui.setScreen(VisualPingScreen(client.gui.screen()))

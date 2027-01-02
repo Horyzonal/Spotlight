@@ -126,9 +126,7 @@ internal object EncryptedChat {
             } else encodeBytes(encryptPayload(payload, publicKey))
         }
         val command = "msg $name $header$encoded"
-        require(command.length < SharedConstants.MAX_CHAT_LENGTH) {
-            "Encrypted message is too long for Minecraft chat (${command.length}/${SharedConstants.MAX_CHAT_LENGTH - 1} characters)"
-        }
+        zone.hory.spotlight.core.checkedChatCommand(command, SharedConstants.MAX_CHAT_LENGTH)
         connection.sendCommand(command)
         ChatHistory.addOutgoing(recipient.profile.id, if (testing) "[TEST / plaintext] $text" else text, encrypted = !testing)
     }

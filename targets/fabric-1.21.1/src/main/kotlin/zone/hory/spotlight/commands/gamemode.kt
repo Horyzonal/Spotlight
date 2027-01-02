@@ -12,7 +12,7 @@ internal fun registerGamemode() {
         "spectator" to "gmsp, gm3",
     )) {
         registerCommand("gamemode_$mode", "Gamemode: ${mode.replaceFirstChar { it.uppercaseChar() }}",
-            "Run /gamemode $mode ($aliases); server permission required", unavailable = ::worldUnavailable, access = CommandAccess(minPermission = 2)) {
+            "Switch to $mode ($aliases).", unavailable = ::worldUnavailable, access = CommandAccess(minPermission = 2)) {
             Spotlight.executeSlash("/gamemode $mode")
         }
     }

@@ -180,7 +180,7 @@ class SpotlightScreen(
     }
     private data class SearchInput(val query: String, val index: FuzzyIndex, val favorites: Set<String>, val recent: List<String>, val limit: Int, val filters: List<zone.hory.spotlight.core.SearchOperator>)
     private data class SearchCatalog(val stage: PaletteStage, val entries: List<Entry>, val connection: Any?, val language: Any, val resources: Any)
-    private var search: AdaptiveSearch<SearchInput, Pair<PaletteStage, String>, SearchCatalog, List<Entry>>? = null
+    private var search: AdaptiveSearch<SearchInput, Pair<PaletteStage, String>, Long, List<Entry>>? = null
     private var catalogGeneration: SearchCatalog? = null
     private var restoreSearchSelection: String? = null
     private var searchGeneration = 0L
@@ -454,7 +454,17 @@ class SpotlightScreen(
         return cachedHint
     }
 
-    private fun command(id: String?) = commands.firstOrNull { it.id == id }
+    private var indexedCommands: List<SpotlightCommand>? = null
+    private var commandsById = emptyMap<String, SpotlightCommand>()
+    private fun command(id: String?): SpotlightCommand? {
+        if (indexedCommands !== commands) {
+            commandsById = buildMap {
+                for (command in commands) putIfAbsent(command.id, command)
+            }
+            indexedCommands = commands
+        }
+        return commandsById[id]
+    }
     private fun commandEntry(command: SpotlightCommand, aliases: Map<String, String>, hotkeys: Map<String, String>): Entry {
         val alias = aliasesForCommand(command.id, aliases).takeIf { it.isNotEmpty() }?.joinToString(" / ")
         val hotkey = hotkeys[command.id]?.let(::displayChord)
@@ -711,7 +721,7 @@ class SpotlightScreen(
                     acceptSearchResults(initial)
                     return
                 }
-                val scheduler = search ?: AdaptiveSearch<SearchInput, Pair<PaletteStage, String>, SearchCatalog, List<Entry>>(2_000_000L, { request, cancelled ->
+                val scheduler = search ?: AdaptiveSearch<SearchInput, Pair<PaletteStage, String>, Long, List<Entry>>(2_000_000L, { request, cancelled ->
                     val started = SearchDiagnostics.start()
                     val found = request.index.search(request.query, request.favorites, request.recent, request.limit, cancelled,
                         include = { entry ->
@@ -723,7 +733,7 @@ class SpotlightScreen(
                 }).also { search = it }
                 searchPending = true
                 searchStartedAt = System.nanoTime()
-                scheduler.submit(AdaptiveSearch.Request(++searchGeneration, snapshot, state.stage to state.query, requireNotNull(catalogGeneration)))
+                scheduler.submit(AdaptiveSearch.Request(++searchGeneration, snapshot, state.stage to state.query, index.generation))
                 pollSearch()
             }
         } catch (failure: Exception) {
@@ -884,7 +894,7 @@ class SpotlightScreen(
         rows.clear()
         inlineSliders.forEach(::removeWidget)
         inlineSliders.clear()
-        results.drop(offset).take(visibleCapacity).forEachIndexed { index, entry ->
+        results.subList(offset.coerceAtMost(results.size), (offset + visibleCapacity).coerceAtMost(results.size)).forEachIndexed { index, entry ->
             if (listTop + (index / columns + 1) * rowHeight > footerTop - 4) return@forEachIndexed
             val absolute = offset + index
             val reason = entryReason(entry)
@@ -1161,13 +1171,13 @@ class SpotlightScreen(
                             client.connection !== connection || client.resourceManager !== resources))
                 }
                 calculationAnswer = null
-                error = "Calculating from native local data…"
+                error = "Calculating…"
                 updateSelection()
                 UtilityData.calculate(request.id, request.text, cancelled = cancelled) result@{ output ->
                     if (cancelled()) return@result
                     calculationAnswer = output.fold(
-                        { PaletteCalculations.Answer(it.lineSequence().first(), "Native local data · Enter to copy full result", copy = it) },
-                        { PaletteCalculations.Answer("Native calculation unavailable", "${it.message ?: it.javaClass.simpleName} · Enter to retry", native = request) })
+                        { PaletteCalculations.Answer(it.lineSequence().first(), "Enter to copy", copy = it) },
+                        { PaletteCalculations.Answer("Calculation unavailable", "${it.message ?: it.javaClass.simpleName} · Enter to retry", native = request) })
                     val updated = requireNotNull(calculationAnswer)
                     if (output.isSuccess) completedCalculation = NativeCalculation(query, connection, resources, updated)
                     searchCalculation = Entry("calculator:copy", updated.title, updated.detail)

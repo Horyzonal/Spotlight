@@ -35,8 +35,10 @@ A: idk
 ## Development
 ```sh
 scripts/dev --list
+scripts/dev --all build
 scripts/dev --all assemble
 scripts/dev build --targets fabric-26.4 fabric-26.3
+scripts/dev --all build --offline --timeout 1800
 scripts/dev --check
 ```
 
@@ -52,8 +54,6 @@ scripts/dev --benchmark fuzzy
 scripts/dev --benchmark synthetic
 ```
 
-Release notes on Modrinth use the tagged commit's full message (subject and body),
-including multiline Markdown. The workflow no longer reads `RELEASE_NOTES`.
 
 ## Attributions
 
