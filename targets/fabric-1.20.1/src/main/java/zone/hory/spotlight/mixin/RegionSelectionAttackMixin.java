@@ -12,16 +12,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class RegionSelectionAttackMixin {
     @Inject(method = "startAttack()Z", at = @At("HEAD"), cancellable = true)
     private void spotlight$blockAttack(CallbackInfoReturnable<Boolean> ci) {
-        if (RegionSelection.INSTANCE.active()) ci.setReturnValue(false);
+        if (RegionSelection.INSTANCE.active() || zone.hory.spotlight.platform.ContextTools.INSTANCE.active()) ci.setReturnValue(false);
     }
 
     @Inject(method = "startUseItem()V", at = @At("HEAD"), cancellable = true)
     private void spotlight$blockUse(CallbackInfo ci) {
-        if (RegionSelection.INSTANCE.active()) ci.cancel();
+        if (RegionSelection.INSTANCE.active() || zone.hory.spotlight.platform.ContextTools.INSTANCE.active()) ci.cancel();
     }
 
     @Inject(method = "continueAttack(Z)V", at = @At("HEAD"), cancellable = true)
     private void spotlight$blockHeldAttack(boolean attacking, CallbackInfo ci) {
-        if (RegionSelection.INSTANCE.active()) ci.cancel();
+        if (RegionSelection.INSTANCE.active() || zone.hory.spotlight.platform.ContextTools.INSTANCE.active()) ci.cancel();
     }
 }

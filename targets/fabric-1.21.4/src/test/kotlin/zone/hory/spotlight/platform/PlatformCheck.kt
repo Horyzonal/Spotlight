@@ -49,6 +49,30 @@ internal object PlatformCheck {
         zone.hory.spotlight.ui.SoundMenuCheck.main(emptyArray())
         zone.hory.spotlight.ui.CurrentSongCheck.run()
         val registries = VanillaRegistries.createLookup()
+        val nbtOps = registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE)
+        val rawItem = """{id:"minecraft:stone",count:1,components:{"minecraft:custom_data":{flag:true}}}"""
+        ItemNbtInputGuard.validate(rawItem)
+        val nbtStack = ItemStack.CODEC.parse(nbtOps, net.minecraft.nbt.TagParser.parseTag(rawItem)).getOrThrow()
+        ItemStack.STRICT_CODEC.encodeStart(nbtOps, nbtStack).getOrThrow()
+        check(nbtStack.`is`(Items.STONE) && nbtStack.count == 1)
+        val encodedItem = ItemStack.CODEC.encodeStart(nbtOps, nbtStack).getOrThrow().toString()
+        check(ItemStack.matches(nbtStack, ItemStack.CODEC.parse(nbtOps,
+            net.minecraft.nbt.TagParser.parseTag(encodedItem)).getOrThrow()))
+        check(runCatching { net.minecraft.nbt.TagParser.parseTag("$rawItem trailing") }.isFailure)
+        val booleanShape = requireNotNull(NbtSuggestions.componentShape(net.minecraft.core.component.TypedDataComponent(
+            net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true), registries))
+        check(booleanShape.type == "boolean")
+        check(zone.hory.spotlight.core.NbtCompletion.complete("", 0, booleanShape).map { it.value } == listOf("false", "true", "0b", "1b"))
+        for (animation in net.minecraft.world.item.ItemUseAnimation.values()) {
+            val tag = net.minecraft.nbt.StringTag.valueOf(animation.serializedName)
+            check(net.minecraft.world.item.ItemUseAnimation.CODEC.parse(net.minecraft.nbt.NbtOps.INSTANCE, tag).getOrThrow() == animation)
+        }
+        check(!net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_TYPE.containsKey(
+            net.minecraft.resources.ResourceLocation.withDefaultNamespace("attack_animation")))
+        val nameTag = net.minecraft.network.chat.ComponentSerialization.CODEC.encodeStart(nbtOps,
+            net.minecraft.network.chat.Component.literal("Draft only")).getOrThrow()
+        check(nameTag is net.minecraft.nbt.StringTag)
+
         val formatted = StyledText(listOf(ColoredRun("red\n", 0xFF0000), ColoredRun("blue\n\n", 0x0000FF)),
             TextStyle(bold = true, italic = false, underlined = true, strikethrough = true, obfuscated = true))
         val component = CreativeText.component(formatted)
@@ -170,7 +194,14 @@ internal object PlatformCheck {
         check(runCatching { creativePlan(existing, ItemStack.EMPTY, 1) { 64 } }.isFailure)
         check(creativePlan(listOf(ItemStack.EMPTY, ItemStack.EMPTY), stone, 32) { 16 }.all { it.second.count == 16 })
         registerBuiltIns()
-        check(Spotlight.commands.drop(1).map { it.id.removePrefix("spotlight:") } == listOf(
+        check(Spotlight.commands.none { command ->
+            listOf("creative only", "creative apply", "requires creative", "creative mode required").any { it in command.description.lowercase() }
+        })
+        check(Spotlight.commands.single { it.id == "spotlight:copy_coordinates" }.description == "Copy your current coordinates.")
+
+        val actualIDs = Spotlight.commands.drop(1).map { it.id.removePrefix("spotlight:") }
+        val expected = listOf(
+            "quick_clear", "quick_marker_clear", "quick_inspect", "quick_find_held", "quick_find_dropped", "quick_copy_coords", "quick_copy_block_id", "quick_return_marker", "quick_hotbar_tool", "alarms", "alarm_real", "alarm_minecraft", "clock_settings", "stopwatch", "abandon_clock_capture", "abandon_all_clocks", "timer", "timer_duration", "timer_pause", "timer_resume", "timer_reset", "timer_restart", "timer_cancel", "timer_copy", "compare_items", "measure", "measure_swap", "measure_change_a", "measure_change_b", "measure_copy",
             "inspector", "registry", "components", "keybinds", "translations", "resources",
             "performance", "diagnostics", "report", "safe_mode",
             "death_history", "screenshots", "player_notes", "world_notes", "copy_location_formats",
@@ -179,9 +210,10 @@ internal object PlatformCheck {
                         "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "settings", "custom_commands", "minecraft_settings", "extensions_catalog",
             "light_level", "biome", "moon_phase", "local_difficulty", "smelt_time", "chunk_info", "dimension_info", "world_time", "heightmap",
             "facing", "position", "fps", "memory", "player_info", "targeted_block", "targeted_entity", "effects", "connection", "server_plugins",
-            "text_editor", "copy_item_data", "clear_item_name", "clear_item_lore", "fill", "clone",
+            "item_dyed_color", "item_glint", "make_edible", "item_model", "item_stack_size", "item_durability", "item_gliding", "item_tooltip", "item_always_edible", "item_consume_particles", "nbt_editor", "text_editor", "copy_item_data", "clear_item_name", "clear_item_lore", "fill", "clone",
                         "snake", "dino", "2048", "tetris", "banner_editor", "recipes", "sound_manager", "music_player", "current_song", "themes", "unbreakable", "kits", "client_chest", "item_archive", "mods", "wiki", "chat", "emoji", "head_database", "server_heads", "player_skull", "enchants",
-        ))
+        )
+        check(actualIDs == expected) { "Expected: $expected\nActual: $actualIDs" }
         val about = Spotlight.commands.single { it.id == "spotlight:about" }
         check(about.title == "About Spotlight" && about.input == CommandInput.NONE && about.unavailable() == null)
         check(Spotlight.commands.single { it.id == "spotlight:settings" }.title == "Settings")
@@ -194,7 +226,7 @@ internal object PlatformCheck {
             check(audio.title == title && audio.input == CommandInput.NONE)
             check(audio.unavailable() == null)
         }
-        check(Spotlight.commands.single { it.id == "spotlight:sound_manager" }.description == "Manage playing sounds stop instance or manually play")
+        check(Spotlight.commands.single { it.id == "spotlight:sound_manager" }.description == "Browse, preview, and stop sounds.")
         val themes = Spotlight.commands.single { it.id == "spotlight:themes" }
         check(themes.title == "Themes" && themes.input == CommandInput.NONE && themes.unavailable() == null)
         val themeProperties = java.util.Properties().apply {

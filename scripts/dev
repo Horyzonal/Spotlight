@@ -8,6 +8,8 @@ import subprocess
 import sys
 import re
 import tempfile
+import time
+from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,6 +20,9 @@ def environment(target):
     home = env.get(f"JAVA{version}_HOME") or env.get("JAVA_HOME")
     if not home:
         candidates = [ROOT / ".jdk/Contents/Home", ROOT / ".jdk"]
+        cellar = Path.home() / f".local/wax/Cellar/openjdk@{version}"
+        for installation in sorted(cellar.glob("*"), reverse=True):
+            candidates.extend([installation / "libexec/openjdk.jdk/Contents/Home", installation])
         if sys.platform == "darwin":
             found = subprocess.run(["/usr/libexec/java_home", "-v", str(version)], capture_output=True, text=True)
             if found.returncode == 0:
@@ -59,27 +64,56 @@ def inventory(directory):
 
 
 def batch_build(selected, tasks, args):
-    failures = []
+    log_root = Path(getattr(args, "logs", None) or ROOT / "logs/builds").resolve()
+    log_root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-")
+    output_dir = Path(tempfile.mkdtemp(prefix=stamp, dir=log_root))
+    summary = {"tasks": tasks, "timeout_seconds": args.timeout, "results": []}
+
+    def record(result):
+        summary["results"].append(result)
+        (output_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        rows = ["target\tstatus\texit_code\tseconds\tlog"]
+        rows += ["\t".join(str(item[key]) for key in ("target", "status", "exit_code", "seconds", "log"))
+                 for item in summary["results"]]
+        (output_dir / "summary.tsv").write_text("\n".join(rows) + "\n")
+
+    print("Build logs: " + str(output_dir), flush=True)
     for target in selected:
-        try:
-            env = environment(target)
-        except ValueError as error:
-            failures.append(target["id"] + ": " + str(error))
-            continue
+        started = time.monotonic()
         directory = ROOT / target["directory"]
-        log = directory / "build/target-build.log"
-        log.parent.mkdir(parents=True, exist_ok=True)
+        log = output_dir / (target["id"] + ".log")
+        result = {"target": target["id"], "status": "failed", "exit_code": None, "log": str(log)}
+        interrupted = False
+        cmd = [str(directory / "gradlew"), *tasks, TOOLCHAINS,
+               "--no-daemon", "--max-workers=2", "--console=plain", "--continue"]
         print(target["id"] + ": " + str(log), flush=True)
-        try:
-            with log.open("w") as output:
-                result = subprocess.run(
-                    [str(directory / "gradlew"), *(tasks), TOOLCHAINS, "--offline", "--console=plain"],
-                    cwd=directory, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=args.timeout,
-                )
-            if result.returncode:
-                failures.append(target["id"])
-        except subprocess.TimeoutExpired:
-            failures.append(target["id"] + " (timeout)")
+        with log.open("w", buffering=1) as output:
+            output.write("Target: " + target["id"] + "\nDirectory: " + str(directory) + "\n")
+            output.write("Command: " + repr(cmd) + "\n\n")
+            try:
+                env = environment(target)
+                completed = subprocess.run(cmd, cwd=directory, env=env, stdout=output,
+                                           stderr=subprocess.STDOUT, timeout=args.timeout)
+                result["exit_code"] = completed.returncode
+                result["status"] = "passed" if completed.returncode == 0 else "failed"
+            except subprocess.TimeoutExpired:
+                result["status"] = "timeout"
+                output.write(f"\nTimed out after {args.timeout} seconds\n")
+            except (ValueError, OSError) as error:
+                result["error"] = str(error)
+                output.write("\n" + str(error) + "\n")
+            except KeyboardInterrupt:
+                result["status"] = "interrupted"
+                interrupted = True
+                output.write("\nInterrupted\n")
+        result["seconds"] = round(time.monotonic() - started, 2)
+        record(result)
+        print(f"{target['id']}: {result['status']} ({result['seconds']}s)", flush=True)
+        if interrupted:
+            raise SystemExit(130)
+    print("Summary: " + str(output_dir / "summary.tsv"), flush=True)
+    failures = [item["target"] for item in summary["results"] if item["status"] != "passed"]
     if failures:
         raise SystemExit("Failed: " + ", ".join(failures))
     print("Passed: " + ", ".join(t["id"] for t in selected))
@@ -131,12 +165,32 @@ def self_check(targets):
             return {}
         with patch.dict(batch_build.__globals__, environment=fixture_environment), patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
             try:
-                batch_build(fixtures, ["help"], SimpleNamespace(timeout=10))
+                batch_build(fixtures, ["help"], SimpleNamespace(timeout=10, logs=Path(temporary) / "logs"))
             except SystemExit as error:
                 assert "missing-jdk" in str(error)
             else:
                 raise AssertionError("Missing JDK not reported")
             assert run.call_count == 1
+        summary = json.loads(next((Path(temporary) / "logs").glob("*/summary.json")).read_text())
+        assert [item["status"] for item in summary["results"]] == ["failed", "passed"]
+        assert all(Path(item["log"]).is_file() for item in summary["results"])
+        cases = [{"id": name, "directory": temporary} for name in ("failed", "timeout", "passed")]
+        results = [SimpleNamespace(returncode=2), subprocess.TimeoutExpired("gradlew", 10), SimpleNamespace(returncode=0)]
+        with patch.dict(batch_build.__globals__, environment=lambda target: {}), patch.object(subprocess, "run", side_effect=results) as run:
+            try:
+                batch_build(cases, ["clean", "build", "--offline"], SimpleNamespace(timeout=10, logs=Path(temporary) / "cases"))
+            except SystemExit as error:
+                assert str(error) == "Failed: failed, timeout"
+            else:
+                raise AssertionError("Failed builds reported success")
+            assert run.call_count == 3
+            assert "--offline" in run.call_args.args[0]
+        summary = json.loads(next((Path(temporary) / "cases").glob("*/summary.json")).read_text())
+        assert [item["status"] for item in summary["results"]] == ["failed", "timeout", "passed"]
+        assert [item["exit_code"] for item in summary["results"]] == [2, None, 0]
+        with patch.dict(batch_build.__globals__, environment=lambda target: {}), patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+            batch_build(cases[-1:], ["build"], SimpleNamespace(timeout=10, logs=Path(temporary) / "cases"))
+        assert len(list((Path(temporary) / "cases").glob("*/summary.json"))) == 2
     print(f"Passed: {len(targets)} targets; {len(shared)} shared core files; routing and shared source checks")
 
 
@@ -159,9 +213,10 @@ def main():
     targets = json.loads((ROOT / "targets/manifest.json").read_text())
     parser = argparse.ArgumentParser(description=__doc__, epilog="Examples: scripts/dev --target fabric-26.2; scripts/dev --all build; scripts/dev --check")
     parser.add_argument("--target", choices=[t["id"] for t in targets], default="fabric-26.4")
-    parser.add_argument("--all", action="store_true", help="Run bounded offline Gradle tasks across all targets")
-    parser.add_argument("--targets", nargs="+", choices=[t["id"] for t in targets], help="Subset for bounded offline builds; put Gradle tasks before this option")
-    parser.add_argument("--timeout", type=int, default=900, help="Seconds per target with --all")
+    parser.add_argument("--all", action="store_true", help="Build/test all targets with per-target logs; continue after failures")
+    parser.add_argument("--targets", nargs="+", choices=[t["id"] for t in targets], help="Subset for logged builds; put Gradle tasks before this option")
+    parser.add_argument("--timeout", type=int, default=900, help="Seconds per target with --all or --targets")
+    parser.add_argument("--logs", type=Path, help="Batch log parent directory (default: logs/builds)")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--hotswap", action="store_true")
@@ -173,6 +228,8 @@ def main():
         remaining = remaining[1:]
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    if args.logs and not (args.all or args.targets):
+        parser.error("--logs requires --all or --targets")
     if sum([args.list, args.check, args.parity, args.hotswap, bool(args.benchmark)]) > 1:
         parser.error("Choose one of --list, --check, --parity, --hotswap, --benchmark")
     if args.list:
@@ -190,8 +247,8 @@ def main():
     if args.all or args.targets:
         if args.hotswap or args.benchmark or args.dry_run:
             parser.error("--all supports Gradle tasks or --parity")
-        if any(t in remaining for t in ("runClient", "runClient2")):
-            parser.error("Launch clients individually with --target")
+        if any(t in remaining for t in ("runClient", "runClient2", "--continuous", "-t")):
+            parser.error("Launch clients or continuous tasks individually with --target")
         batch_build(selected, remaining or ["build"], args)
         return
     directory = ROOT / target["directory"]

@@ -5,7 +5,7 @@ import zone.hory.spotlight.ui.LookScreen
 import net.minecraft.client.Minecraft
 
 internal fun registerLook() {
-    registerCommand("look", "Look", "Face saved locations, exact coordinates, player heads or exact directions", unavailable = ::worldUnavailable) {
+    registerCommand("look", "Look", "Face a location, coordinates, player head, or direction.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         client.gui.setScreen(LookScreen(client.gui.screen()))
     }

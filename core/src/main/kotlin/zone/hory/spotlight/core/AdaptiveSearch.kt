@@ -15,7 +15,9 @@ class AdaptiveSearch<I, W, C, R>(
     data class Request<I, W, C>(val generation: Long, val input: I, val workload: W, val catalog: C)
     data class State<R>(val generation: Long?, val result: Result<R>?, val searching: Boolean)
 
-    private class Job<I, W, C>(val request: Request<I, W, C>, val submitted: Long)
+    private class Job<I, W, C>(val request: Request<I, W, C>, val submitted: Long) {
+        @Volatile var cancelled = false
+    }
     private data class Evidence(var fast: Int = 0)
 
     private val lock = Any()
@@ -38,6 +40,7 @@ class AdaptiveSearch<I, W, C, R>(
         val job = Job(request, nanoTime())
         val synchronous = synchronized(lock) {
             check(!closed) { "AdaptiveSearch is closed" }
+            current?.cancelled = true
             current = job
             result = null
             if (running != null) {
@@ -61,6 +64,7 @@ class AdaptiveSearch<I, W, C, R>(
 
     /** Cancels current work, clears timing evidence and discards any pending request. */
     fun reset() = synchronized(lock) {
+        current?.cancelled = true
         current = null
         pending = null
         result = null
@@ -71,6 +75,7 @@ class AdaptiveSearch<I, W, C, R>(
         synchronized(lock) {
             if (closed) return
             closed = true
+            current?.cancelled = true
             current = null
             pending = null
             result = null
@@ -85,7 +90,7 @@ class AdaptiveSearch<I, W, C, R>(
             return
         }
         val start = nanoTime()
-        val outcome = runCatching { search(job.request.input) { synchronized(lock) { current !== job || closed } } }
+        val outcome = runCatching { search(job.request.input) { job.cancelled } }
         val elapsed = nanoTime() - start
         finish(job, outcome, elapsed)
     }

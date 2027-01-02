@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.core.BlockPos
 
 internal fun registerChunk() {
-    registerCommand("chunk_info", "Chunk info", "Chunk coordinates, section Y, local block and region file coordinates", unavailable = ::worldUnavailable) {
+    registerCommand("chunk_info", "Chunk info", "Show chunk, section, local, and region-file coordinates.", unavailable = ::worldUnavailable) {
         val player = requireNotNull(Minecraft.getInstance().player) { "Join a world first" }
         reportDebug("Chunk info", chunkInfo(player.blockPosition()))
     }

@@ -87,7 +87,6 @@ object ItemNbtSchema {
                 "strings" to list(string), "colors" to list(int))
         )
         fun nested(depth: Int): Map<String, NbtShape> {
-            // ponytail: two nested ItemStacks; increase this bound for deeper advisory completion.
             val stack = compound("id" to items, "count" to int,
                 "components" to NbtShape("compound", if (depth > 0) nested(depth - 1) else emptyMap()))
             return base + mapOf(
@@ -106,7 +105,6 @@ object ItemNbtSchema {
         val keys = LinkedHashMap(left.keys)
         for ((key, value) in right.keys) {
             val previous = keys[key]
-            // ponytail: stop recursive merging after 32 edges; keep the right subtree at the ceiling.
             keys[key] = if (previous != null && remaining > 0) merge(previous, value, remaining - 1) else value
         }
         val element = when {

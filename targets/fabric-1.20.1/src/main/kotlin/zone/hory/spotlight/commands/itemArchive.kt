@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.world.level.GameType
 
 fun registerItemArchive() {
-    registerCommand("item_archive", "Item archive", "Observed stacks with modified components; raw registry data preserved", access = CommandAccess(gamemode = GameType.CREATIVE)) {
+    registerCommand("item_archive", "Item archive", "Browse saved copies of modified items.", access = CommandAccess(gamemode = GameType.CREATIVE)) {
         val client = Minecraft.getInstance()
         client.setScreen(ArchiveScreen(client.screen))
     }

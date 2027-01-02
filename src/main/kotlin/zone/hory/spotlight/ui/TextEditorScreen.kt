@@ -144,7 +144,7 @@ class TextEditorScreen(private val parent: Screen?, initialText: String = "", pr
         applies += macroButton("Apply lore", 0, 0, 100) { itemAction("Applied item lore") { CreativeText.applyLore(requireNotNull(formatted)) } }
         clears += macroButton("Clear name", 0, 0, 100) { itemAction("Cleared item name", CreativeText::clearName) }
         clears += macroButton("Clear lore", 0, 0, 100) { itemAction("Cleared item lore", CreativeText::clearLore) }
-        if (useDraft == null) rows += Row("Held main-hand item · explicit clicks only", applies + clears, 20)
+        if (useDraft == null) rows += Row("Held item", applies + clears, 20)
         else rows += Row("NBT draft only · replaces this text's formatting", listOf(macroButton("Use in draft", 0, 0, 100) {
             perform("Updated NBT draft") {
                 useDraft.invoke(requireNotNull(formatted) { validation ?: "Invalid formatted text" })

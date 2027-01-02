@@ -100,9 +100,9 @@ class SelectorScreen(
             focusValuePending = true
         })
         addRenderableWidget(catalogButton("Add / replace flag", left + panelWidth / 2 + 2, top + 48, panelWidth / 2 - 2) { setFlag() })
-        value = addRenderableWidget(SpotlightEditBox(font, left, top + 74, panelWidth, 20, catalogText("Flag value / fuzzy search")))
+        value = addRenderableWidget(SpotlightEditBox(font, left, top + 74, panelWidth, 20, catalogText("Value")))
         value.setMaxLength(32768)
-        value.setHint(catalogText("Flag value / fuzzy search · ! negates"))
+        value.setHint(catalogText("Value · ! to negate"))
         value.value = valueDraft
         value.setResponder { valueDraft = it; page = 0; rebuildChoices() }
         addRenderableWidget(catalogButton("Previous", left, height - 106, panelWidth / 2 - 2) { page = (page - 1).coerceAtLeast(0); rebuildChoices() })

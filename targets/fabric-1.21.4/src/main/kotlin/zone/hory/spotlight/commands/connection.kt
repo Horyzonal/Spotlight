@@ -5,7 +5,7 @@ import zone.hory.spotlight.platform.worldUnavailable
 import net.minecraft.client.Minecraft
 
 internal fun registerConnection() {
-    registerCommand("connection", "Connection information", "F3 local player server-supplied latency, connection kind and server brand; no IP or network requests", unavailable = ::worldUnavailable) {
+    registerCommand("connection", "Connection information", "Show server latency, connection type, and brand.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         val player = requireNotNull(client.player) { "Join a world first" }
         val connection = requireNotNull(client.connection) { "No active connection" }

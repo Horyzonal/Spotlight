@@ -4,7 +4,7 @@ import zone.hory.spotlight.platform.reportDebug
 import net.minecraft.client.Minecraft
 
 internal fun registerFps() {
-    registerCommand("fps", "FPS frame rate", "F3 current client frames per second; available outside worlds") {
+    registerCommand("fps", "FPS frame rate", "Show frames per second.") {
         reportDebug("FPS", "${Minecraft.getInstance().fps} frames/s")
     }
 }

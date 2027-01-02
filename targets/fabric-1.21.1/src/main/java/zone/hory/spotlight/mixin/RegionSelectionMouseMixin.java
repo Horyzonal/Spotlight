@@ -19,6 +19,7 @@ public abstract class RegionSelectionMouseMixin {
     private void spotlight$select(long window, int button, int action, int modifiers, CallbackInfo ci) {
         Minecraft client = Minecraft.getInstance();
         if (window == 0 || window != client.getWindow().getWindow()) return;
+        if (zone.hory.spotlight.platform.ContextTools.INSTANCE.mouseSelect(button, action)) { ci.cancel(); return; }
         boolean left = button == InputConstants.MOUSE_BUTTON_LEFT;
         if (!left && button != InputConstants.MOUSE_BUTTON_RIGHT) return;
         boolean held = left ? spotlight$leftDown : spotlight$rightDown;

@@ -35,8 +35,10 @@ A: idk
 ## Development
 ```sh
 scripts/dev --list
-scripts/dev --all assemble
+scripts/dev --all build                 # All targets, including tests
+scripts/dev --all assemble              # Compile/package without checks
 scripts/dev build --targets fabric-26.4 fabric-26.3
+scripts/dev --all build --offline --timeout 1800
 scripts/dev --check
 ```
 

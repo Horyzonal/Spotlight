@@ -8,11 +8,11 @@ import zone.hory.spotlight.ui.AddLocationScreen
 import net.minecraft.client.Minecraft
 
 internal fun registerLocation() {
-    registerCommand("add_location", "Add location", "Save current, looked-at, or entered coordinates", unavailable = ::worldUnavailable) {
+    registerCommand("add_location", "Add location", "Save your position, targeted block, or entered coordinates.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         client.setScreen(AddLocationScreen(client.screen))
     }
-    registerCommand("spawn_location", "Spawn location", "Teleport to saved world spawn; not a bed or respawn anchor", unavailable = {
+    registerCommand("spawn_location", "Spawn location", "Teleport to saved world spawn, not your bed or anchor.", unavailable = {
         worldUnavailable() ?: if (LocationActions.spawn() == null) LocationActions.spawnStatus() else null
     }) {
         val teleport = Spotlight.commands.firstOrNull { it.id == "spotlight:tp" } ?: error("Teleport command unavailable")

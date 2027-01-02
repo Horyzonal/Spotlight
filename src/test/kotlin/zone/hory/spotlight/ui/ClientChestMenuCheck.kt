@@ -72,6 +72,99 @@ object ClientChestMenuCheck {
         menu.readOnly = true
         click(0); click(0, 0, ContainerInput.QUICK_MOVE); click(0, 0, ContainerInput.SWAP)
         check(menu.slots[0].item.count == 2 && menu.carried.isEmpty)
-        println("ClientChestMenuCheck passed: legacy vanilla slot coordinates, native pickup/half/drag/shift/SWAP, detached inventory, drop blocking, atomic rollback, cursor recovery, opaque NBT, read-only search")
+        check(menu.containerSlots == 54 && menu.columns == 9 && menu.rows == 6 && menu.imageHeight == 222)
+        for (size in listOf(1, 3, 5, 6, 9, 27, 54)) for (width in listOf(9, 3)) {
+            var savedPage = emptyMap<Int, CompoundTag>()
+            var savedInventory = emptyMap<Int, CompoundTag>()
+            var savedCursor: CompoundTag? = null
+            var failSave = false
+            val sized = ClientChestMenu(actor, decode, encode, containerSlots = size, columns = width) { p, i, c ->
+                check(!failSave) { "disk full" }
+                savedPage = p; savedInventory = i; savedCursor = c
+            }
+            val rows = (size + width - 1) / width
+            check(sized.slots.size == size + 36 && sized.rows == rows && sized.imageHeight == rows * 18 + 114)
+            for (index in 0 until size) {
+                val slot = sized.slots[index]
+                check(slot.containerSlot == index && slot.x == 8 + index % width * 18 && slot.y == 18 + index / width * 18)
+            }
+            ((9..35).toList() + (0..8).toList()).forEachIndexed { index, key ->
+                val slot = sized.slots[size + index]
+                check(slot.containerSlot == key && slot.x == 8 + index % 9 * 18)
+                check(slot.y == rows * 18 + 31 + index / 9 * 18 + if (index >= 27) 4 else 0)
+            }
+            fun sizedClick(slot: Int, input: ContainerInput = ContainerInput.PICKUP) = sized.clicked(slot, 0, input, outsider)
+            sized.load(mapOf(0 to piston(2)), mapOf(0 to piston(7)), null)
+            sizedClick(0, ContainerInput.SWAP)
+            check(decode(savedPage.getValue(0)).count == 7 && decode(savedInventory.getValue(0)).count == 2)
+            check(sized.slots[size + 27].item.count == 2 && savedCursor == null)
+            sized.load(mapOf(0 to piston(2)), mapOf(0 to unknown), null)
+            sizedClick(0, ContainerInput.SWAP)
+            check(size + 27 in sized.unavailable && sized.slots[0].item.count == 2)
+
+            val padding = size - 1
+            sized.blockedSlots += padding
+            val original = mapOf(padding to piston(3))
+            sized.load(original, mapOf(0 to piston(4)), null)
+            check(padding in sized.blockedSlots && padding !in sized.unavailable)
+            check(!sized.slots[padding].mayPlace(ItemStack(Items.PISTON)) && !sized.slots[padding].mayPickup(actor))
+            sizedClick(padding); sizedClick(padding, ContainerInput.SWAP)
+            sizedClick(padding, ContainerInput.QUICK_MOVE)
+            check(sized.carried.isEmpty && sized.slots[padding].item.count == 3)
+            sizedClick(size + 27, ContainerInput.QUICK_MOVE)
+            check(sized.slots[padding].item.count == 3) // Occupied blocked targets must not merge.
+            if (size > 1) check(decode(savedPage.getValue(padding)).count == 3 && sized.slots[size + 27].item.isEmpty)
+            else check(sized.slots[size + 27].item.count == 4)
+            sized.blockedSlots += size + 27
+            sized.load(mapOf(0 to piston(2)), mapOf(0 to piston(4)), null)
+            sizedClick(0, ContainerInput.SWAP)
+            check(sized.slots[0].item.count == 2 && sized.slots[size + 27].item.count == 4)
+            sized.blockedSlots -= size + 27
+            sized.load(original, emptyMap(), piston(5))
+            sizedClick(-999, ContainerInput.THROW)
+            sizedClick(padding)
+            sizedClick(-999, ContainerInput.QUICK_CRAFT)
+            sized.clicked(padding, AbstractContainerMenu.getQuickcraftMask(1, 0), ContainerInput.QUICK_CRAFT, outsider)
+            sized.clicked(-999, AbstractContainerMenu.getQuickcraftMask(2, 0), ContainerInput.QUICK_CRAFT, outsider)
+            check(sized.slots[padding].item.count == 3 && sized.carried.count == 5)
+            failSave = true
+            check(runCatching { sizedClick(size + 27) }.isFailure)
+            check(sized.slots[size + 27].item.isEmpty && sized.carried.count == 5 && padding in sized.blockedSlots)
+            failSave = false
+            sizedClick(size + 27)
+            check(savedPage == original && decode(savedInventory.getValue(0)).count == 5 && savedCursor == null)
+            check(runCatching { sized.load(mapOf(size to piston(1)), emptyMap(), null) }.isFailure)
+            check(runCatching { sized.load(emptyMap(), mapOf(36 to piston(1)), null) }.isFailure)
+            check(sized.slots[size + 27].item.count == 5)
+            check(outsider.inventory.getItem(0).`is`(Items.DIAMOND) && outsider.inventory.getItem(0).count == 17)
+        }
+        val raw = ClientChestMenu(actor, decode, encode, containerSlots = 9, preserveRaw = true) { p, i, c ->
+            page = p; inventory = i; cursor = c
+        }
+        fun stone(mark: String, count: Int = 8) = encode(ItemStack(Items.STONE, count)).apply { putString("opaque", mark) }
+        fun rawClick(slot: Int, button: Int = 0, input: ContainerInput = ContainerInput.PICKUP) = raw.clicked(slot, button, input, actor)
+        val a = stone("a"); val b = stone("b")
+        raw.load(mapOf(0 to a, 1 to b, 2 to piston(2)), emptyMap(), null)
+        rawClick(2); rawClick(3)
+        check(page[0] == a && page[1] == b)
+        rawClick(1)
+        check(cursor == b && page[0] == a && 1 !in page)
+        rawClick(0) // Incompatible opaque payloads cannot share a native stack.
+        check(raw.carried.count == 8 && raw.slots[0].item.count == 8 && cursor == b && page[0] == a)
+        rawClick(2); rawClick(2, 1)
+        check(page[2] == stone("b", 4) && cursor == stone("b", 4) && page[0] == a)
+        rawClick(-999, AbstractContainerMenu.getQuickcraftMask(0, 0), ContainerInput.QUICK_CRAFT)
+        for (slot in 4..5) rawClick(slot, AbstractContainerMenu.getQuickcraftMask(1, 0), ContainerInput.QUICK_CRAFT)
+        rawClick(-999, AbstractContainerMenu.getQuickcraftMask(2, 0), ContainerInput.QUICK_CRAFT)
+        check(cursor == null && page[4] == stone("b", 2) && page[5] == stone("b", 2))
+        rawClick(2, 0, ContainerInput.QUICK_MOVE)
+        check(2 !in page && inventory.values.single() == stone("b", 4) && page[0] == a)
+        raw.load(mapOf(0 to a), mapOf(0 to b), null)
+        rawClick(0, 0, ContainerInput.SWAP)
+        check(page[0] == b && inventory[0] == a && cursor == null)
+        for ((size, width) in listOf(0 to 9, 55 to 9, 9 to 0, 9 to 10)) {
+            check(runCatching { ClientChestMenu(actor, decode, encode, size, width) { _, _, _ -> } }.isFailure)
+        }
+        println("ClientChestMenuCheck passed: variable pages/columns, persistent padding, dynamic SWAP/shift ranges, invalid dimensions/keys, legacy vanilla slot coordinates, native pickup/half/drag/shift/SWAP, detached inventory, drop blocking, atomic rollback, cursor recovery, opaque NBT, read-only search")
     }
 }

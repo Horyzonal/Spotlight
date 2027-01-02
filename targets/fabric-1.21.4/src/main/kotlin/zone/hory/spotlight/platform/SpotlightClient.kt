@@ -19,6 +19,7 @@ class SpotlightClient : ClientModInitializer {
         private var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun releaseOpenKey() { openKeyMapping?.let { it.setDown(false); while (it.consumeClick()) { } } }
         internal fun isOpenKeyDown(): Boolean = openKeyMapping?.isDown == true
         internal fun matchesOpenKey(event: zone.hory.spotlight.ui.KeyEvent): Boolean = openKeyMapping?.matches(event.key(), event.scancode()) == true
     }
@@ -33,12 +34,14 @@ class SpotlightClient : ClientModInitializer {
 
         net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback.EVENT.register { graphics, _ ->
             val client = net.minecraft.client.Minecraft.getInstance()
+            ClockTools.render(graphics)
             if (client.screen == null)
                 zone.hory.spotlight.ui.ToastManager.render(graphics, client.font, client.window.guiScaledWidth, client.window.guiScaledHeight)
         }
         net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
             zone.hory.spotlight.ui.InventoryStorageButtons.attach(screen)
             net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterRender(screen).register { s, graphics, _, _, _ ->
+                ClockTools.render(graphics, menus = true)
                 zone.hory.spotlight.ui.ToastManager.render(graphics, net.minecraft.client.Minecraft.getInstance().font, s.width, s.height)
             }
             net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents.allowKeyPress(screen).register { s, key, scancode, modifiers ->
@@ -70,6 +73,8 @@ class SpotlightClient : ClientModInitializer {
             InventorySearchIndex.tick()
             CustomCommands.tick()
             LocalUtilities.tick()
+            ClockTools.tick()
+            ContextTools.tick()
 
             while (key.consumeClick()) {
                 if (client.screen !is SpotlightScreen) Spotlight.open(openedByKey = true)

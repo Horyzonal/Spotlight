@@ -5,7 +5,7 @@ import zone.hory.spotlight.platform.worldUnavailable
 import net.minecraft.client.Minecraft
 
 internal fun registerPlayerInfo() {
-    registerCommand("player_info", "Player information", "Health, max health, armor, absorption, hunger, saturation, XP and gamemode", unavailable = ::worldUnavailable) {
+    registerCommand("player_info", "Player information", "Show health, armor, hunger, experience, and gamemode.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         val player = requireNotNull(client.player) { "Join a world first" }
         val food = player.foodData

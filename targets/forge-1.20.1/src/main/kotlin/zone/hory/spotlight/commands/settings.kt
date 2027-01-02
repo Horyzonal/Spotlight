@@ -9,15 +9,15 @@ import net.minecraft.client.gui.screens.TitleScreen
 import net.minecraft.client.gui.screens.OptionsScreen
 
 internal fun registerSettings() {
-    registerCommand("settings", "Spotlight settings", "Configure Spotlight", access = CommandAccess(menuSafe = true)) {
+    registerCommand("settings", "Spotlight settings", "Configure Spotlight.", access = CommandAccess(menuSafe = true)) {
         val client = Minecraft.getInstance()
         client.setScreen(SpotlightSettingsScreen(client.screen))
     }
-    registerCommand("custom_commands", "Custom command bundles", "Enable, reload or remove custom command bundles from config/spotlight/commands", access = CommandAccess(menuSafe = true)) {
+    registerCommand("custom_commands", "Custom command bundles", "Enable, reload, or remove installed command bundles.", access = CommandAccess(menuSafe = true)) {
         val client = Minecraft.getInstance()
         client.setScreen(CustomCommandsScreen(client.screen))
     }
-    registerCommand("minecraft_settings", "Minecraft settings", access = CommandAccess(menuSafe = true)) {
+    registerCommand("minecraft_settings", "Minecraft settings", "Open Minecraft settings.", access = CommandAccess(menuSafe = true)) {
         val client = Minecraft.getInstance()
         val parent = client.screen ?: if (client.level == null) TitleScreen() else PauseScreen(false)
         client.setScreen(OptionsScreen(parent, client.options))

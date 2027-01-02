@@ -5,7 +5,7 @@ import zone.hory.spotlight.platform.worldUnavailable
 import net.minecraft.client.Minecraft
 
 internal fun registerChat() {
-    registerCommand("chat", "Chat", "Apple messages looking ahh", unavailable = ::worldUnavailable) {
+    registerCommand("chat", "Chat", "Browse chat and conversations.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         client.setScreen(ChatScreen(client.screen))
     }

@@ -23,7 +23,8 @@ class SpotlightClient {
         internal var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
-        internal fun isOpenKeyDown(): Boolean = openKeyMapping?.isDown == true
+        internal fun releaseOpenKey() { openKeyMapping?.let { it.setDown(false); while (it.consumeClick()) { } } }
+                internal fun isOpenKeyDown(): Boolean = openKeyMapping?.isDown == true
         internal fun matchesOpenKey(event: zone.hory.spotlight.ui.KeyEvent): Boolean = matchesOpenKey(event.key(), event.scancode())
         fun matchesOpenKey(keyCode: Int, scanCode: Int): Boolean = openKeyMapping?.matches(keyCode, scanCode) == true
     }
@@ -68,10 +69,12 @@ class SpotlightClient {
             }
             MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.RenderGuiEvent.Post> { event ->
                 val client = Minecraft.getInstance()
-                if (client.screen == null)
+                ClockTools.render(event.guiGraphics)
+                if (client.screen == null && !client.options.hideGui)
                     zone.hory.spotlight.ui.ToastManager.render(event.guiGraphics, client.font, client.window.guiScaledWidth, client.window.guiScaledHeight)
             }
             MinecraftForge.EVENT_BUS.addListener<net.minecraftforge.client.event.ScreenEvent.Render.Post> { event ->
+                ClockTools.render(event.guiGraphics, menus = true)
                 zone.hory.spotlight.ui.ToastManager.render(event.guiGraphics, Minecraft.getInstance().font, event.screen.width, event.screen.height)
             }
             MinecraftForge.EVENT_BUS.addListener<TickEvent.ClientTickEvent> { event ->
@@ -81,6 +84,8 @@ class SpotlightClient {
                     BackgroundTasks.tick()
                     BlockPalette.tick()
                     RegionSelection.tick()
+                    ClockTools.tick()
+                    ContextTools.tick()
                     CommandHotkeys.tick()
                     ClientItemStorage.tick()
                     InventorySearchIndex.tick()

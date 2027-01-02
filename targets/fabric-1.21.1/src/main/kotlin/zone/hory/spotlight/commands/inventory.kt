@@ -8,11 +8,11 @@ import zone.hory.spotlight.ui.InventorySearchScreen
 import zone.hory.spotlight.ui.PaletteInventoryScreen
 
 internal fun registerInventory() {
-    registerCommand("inventory_search", "Search inventory and storage", "Search live inventory and open containers, plus optional locally remembered container history", unavailable = ::worldUnavailable) {
+    registerCommand("inventory_search", "Search inventory and storage", "Search inventory, open containers, and remembered contents.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         client.setScreen(InventorySearchScreen(client.screen))
     }
-    registerCommand("find_inventory", "Find item in inventory", "Visibly highlights matching slots in your inventory", CommandInput.ITEM, ::worldUnavailable) { context ->
+    registerCommand("find_inventory", "Find item in inventory", "Highlight matching inventory slots.", CommandInput.ITEM, ::worldUnavailable) { context ->
         val client = Minecraft.getInstance()
         val id = requireNotNull(context.itemId) { "Choose an item" }
         Spotlight.stack(id)

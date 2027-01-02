@@ -587,3 +587,106 @@ listOf("animationTimingCheck" to "zone.hory.spotlight.ui.AnimationTimingCheck", 
 kotlin.sourceSets.named("main") { kotlin.srcDir("core/src/main/kotlin") }
 
 apply(from = "gradle/publishing.gradle")
+
+ tasks.register<JavaExec>("timingToolsCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.TimingToolsCheckKt")
+    enableAssertions = true
+}
+tasks.check { dependsOn("timingToolsCheck") }
+
+listOf("contextToolsMathCheck" to "zone.hory.spotlight.platform.ContextToolsMathCheck").forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
+listOf("clockPreferencesCheck" to "zone.hory.spotlight.core.ClockPreferencesCheck", "quickToolsCommandCheck" to "zone.hory.spotlight.commands.QuickToolsCommandCheck").forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
+listOf("clockInputCheck" to "zone.hory.spotlight.platform.ClockInputCheck", "contextToolsHeadlessCheck" to "zone.hory.spotlight.ui.ContextToolsHeadlessCheck").forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+        workingDir = temporaryDir
+        systemProperty("java.awt.headless", "true")
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
+
+
+tasks.register<JavaExec>("clockOverlayCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.ui.ClockOverlayCheck")
+    enableAssertions = true
+    workingDir = temporaryDir
+    systemProperty("java.awt.headless", "true")
+}
+tasks.check { dependsOn("clockOverlayCheck") }
+
+tasks.register<JavaExec>("alarmScheduleCheck") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.AlarmScheduleCheck")
+    enableAssertions = true
+}
+tasks.check { dependsOn("alarmScheduleCheck") }
+
+tasks.register<JavaExec>("confirmSpotlightCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.ui.ConfirmSpotlightCheck")
+    enableAssertions = true
+}
+tasks.check { dependsOn("confirmSpotlightCheck") }
+
+tasks.register<JavaExec>("itemComponentDraftCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.platform.ItemComponentDraftCheck")
+    enableAssertions = true
+    workingDir = temporaryDir
+}
+tasks.check { dependsOn("itemComponentDraftCheck") }
+
+mapOf(
+    "itemQuickEditCheck" to "zone.hory.spotlight.ui.ItemQuickEditCheck",
+    "itemComponentRegistryCheck" to "zone.hory.spotlight.platform.ItemComponentRegistryCheck",
+    "itemComponentFormsCheck" to "zone.hory.spotlight.ui.ItemComponentFormsCheck",
+    "itemComponentEditorCheck" to "zone.hory.spotlight.ui.ItemComponentEditorCheck",
+    "itemContainerDraftCheck" to "zone.hory.spotlight.platform.ItemContainerDraftCheck",
+    "itemContainerEditorCheck" to "zone.hory.spotlight.ui.ItemContainerEditorCheck",
+).forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+        workingDir = temporaryDir
+    }
+    tasks.check { dependsOn(taskName) }
+}

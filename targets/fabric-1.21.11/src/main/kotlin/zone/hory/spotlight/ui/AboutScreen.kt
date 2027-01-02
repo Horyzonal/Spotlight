@@ -3,7 +3,6 @@ package zone.hory.spotlight.ui
 import zone.hory.spotlight.platform.InstalledMods
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.gui.GuiGraphics
-import net.minecraft.client.gui.screens.ConfirmLinkScreen
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.resources.Identifier
@@ -24,7 +23,7 @@ class AboutScreen(private val parent: Screen?) : Screen(catalogText("About Spotl
         top = ((height - 224) / 2).coerceAtLeast(8)
         fun link(label: String, row: Int, uri: URI?) {
             addRenderableWidget(catalogButton(label, left + 12, top + 112 + row * 24, panelWidth - 24) {
-                uri?.let { ConfirmLinkScreen.confirmLinkNow(this, it) }
+                uri?.let { confirmSpotlightLink(this, it) }
             }).active = uri != null
         }
         link("Personal website", 0, URI("https://hory.zone/"))

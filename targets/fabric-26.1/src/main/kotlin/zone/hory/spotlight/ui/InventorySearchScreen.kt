@@ -13,7 +13,6 @@ import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.components.events.GuiEventListener
 import net.minecraft.client.gui.narration.NarrationElementOutput
 import net.minecraft.client.gui.components.Tooltip
-import net.minecraft.client.gui.screens.ConfirmScreen
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
@@ -144,13 +143,12 @@ class InventorySearchScreen(
             val title = if (recover) "Set unreadable history aside?" else "Clear remembered inventories?"
             val details = if (recover) "Move this world/server's entire unreadable cache to a recovery folder. Recording will be off. The backup stays on disk until you remove it manually."
                 else "Deletes remembered snapshots across all dimensions in this world/server only. Keeps your history persistence choice. Does not remove items or change containers; live search remains available."
-            minecraft.setScreen(ConfirmScreen({ confirmed ->
-                minecraft.setScreen(this)
-                if (confirmed) action(if (recover) "Set aside unreadable history" else "Clear remembered inventories") {
+            minecraft.setScreen(ConfirmSpotlightScreen(this, title, details, confirmLabel = if (recover) "Set aside" else "Clear") {
+                action(if (recover) "Set aside unreadable history" else "Clear remembered inventories") {
                     check(InventorySearchIndex.scopeToken() == scope) { "World/server changed; confirm again" }
                     InventorySearchIndex.clear(recover)
                 }
-            }, catalogText(title), catalogText(details)))
+            })
         })
         open = addRenderableWidget(catalogButton("Result actions", left + quarter * 2, searchY + 24, quarter - 2) { openSelected() })
         open.setTooltip(Tooltip.create(catalogText("Find / glow containers with the selected item; highlight, look, save/copy location, or open an already-live source.")))
@@ -191,25 +189,23 @@ class InventorySearchScreen(
             return
         }
         val scope = InventorySearchIndex.scopeToken()
-        minecraft.setScreen(ConfirmScreen({ confirmed ->
-            minecraft.setScreen(this)
-            if (confirmed) action("Enable history persistence") {
+        minecraft.setScreen(ConfirmSpotlightScreen(this, "Enable local inventory history?", INVENTORY_HISTORY_CONSENT, confirmLabel = "Enable history") {
+            action("Enable history persistence") {
                 check(InventorySearchIndex.scopeToken() == scope) { "World/server changed; confirm again" }
                 InventorySearchIndex.setHistoryEnabled(true)
             }
-        }, catalogText("Enable local inventory history?"), catalogText(INVENTORY_HISTORY_CONSENT)))
+        })
     }
 
     private fun confirmLegacyImport() {
         val scope = InventorySearchIndex.scopeToken()
-        minecraft.setScreen(ConfirmScreen({ confirmed ->
-            minecraft.setScreen(this)
-            if (confirmed) action("Import legacy history; persistence stays off") {
+        minecraft.setScreen(ConfirmSpotlightScreen(this, "Import legacy inventory history?", INVENTORY_LEGACY_CONSENT, confirmLabel = "Import legacy") {
+            action("Import legacy history; persistence stays off") {
                 check(InventorySearchIndex.scopeToken() == scope) { "World/server changed; confirm again" }
                 check(!InventorySearchIndex.historyEnabled()) { "Disable history persistence before importing" }
                 InventorySearchIndex.importLegacy()
             }
-        }, catalogText("Import legacy inventory history?"), catalogText(INVENTORY_LEGACY_CONSENT)))
+        })
     }
 
     private fun action(label: String, operation: () -> Unit) {

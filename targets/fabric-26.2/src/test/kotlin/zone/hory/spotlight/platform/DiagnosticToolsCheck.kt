@@ -31,7 +31,7 @@ object DiagnosticToolsCheck {
         val privatePath = "/Users/alice/private"
         val scrubbed = diagnosticReportLines(privatePath, privatePath, privatePath, privatePath, false, "Counts only")
         check(!scrubbed.contains(privatePath) && !scrubbed.contains("alice") && scrubbed.contains("OS: Other"))
-        val directory = Files.createTempDirectory("spotlight-report-check")
+        val directory = Files.createTempDirectory("spotlight-report-check").toRealPath()
         try {
             val first = writeDiagnosticReport(directory.resolve("reports"), report)
             val second = writeDiagnosticReport(directory.resolve("reports"), report)

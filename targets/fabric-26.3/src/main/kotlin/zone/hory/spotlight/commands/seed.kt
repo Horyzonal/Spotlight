@@ -6,7 +6,7 @@ import zone.hory.spotlight.platform.SpotlightClipboard
 import net.minecraft.client.Minecraft
 
 internal fun registerSeed() {
-    registerCommand("seed", "seed", "Copy full world seed; integrated server only", unavailable = ::seedUnavailable) {
+    registerCommand("seed", "seed", "Copy the full world seed. Singleplayer only.", unavailable = ::seedUnavailable) {
         seedUnavailable()?.let { error(it) }
         val client = Minecraft.getInstance()
         val server = requireNotNull(client.singleplayerServer) { "Integrated server unavailable" }

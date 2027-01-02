@@ -13,6 +13,7 @@ class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component,
     /** Persistent selection highlight, independent of hover/focus, so list screens
      *  always show which row an action targets. */
     var selected = false
+    var subdued = false
     private val hover = AnimFloat(120f)
     override fun renderContents(graphics: GuiGraphics, mouseX: Int, mouseY: Int, delta: Float) {
         val highlighted = active && (isHovered || isFocused)
@@ -39,7 +40,7 @@ class SpotlightButton(x: Int, y: Int, width: Int, height: Int, label: Component,
         }
         graphics.themeText(font, label, this.x + (this.width - font.width(label)) / 2,
             this.y + (this.height - font.lineHeight) / 2,
-            fade(if (active) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF91A0B5)))
+            fade(if (active && !subdued) SpotlightTheme.color(0xFFF2F5FC) else SpotlightTheme.color(0xFF91A0B5)))
         graphics.disableScissor()
         if (animDy != 0f) graphics.pose().translate(0f, -animDy)
     }

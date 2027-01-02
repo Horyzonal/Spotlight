@@ -49,15 +49,31 @@ public final class InventoryIndexClient implements AutoCloseable {
     private final Unsafe unsafe;
     private final Queue<Runnable> tasks = new ConcurrentLinkedQueue<>();
 
-    public InventoryIndexClient() throws ReflectiveOperationException {
+    private static final class HeldItemPlayer extends LocalPlayer {
+        private HeldItemPlayer() { super(null, null, null, null, null, null, false); }
+        @Override public net.minecraft.world.item.ItemStack getItemBySlot(net.minecraft.world.entity.EquipmentSlot slot) {
+            return slot == net.minecraft.world.entity.EquipmentSlot.MAINHAND
+                ? getInventory().getSelectedItem() : super.getItemBySlot(slot);
+        }
+    }
+
+    private static final class SilentSoundManager extends net.minecraft.client.sounds.SoundManager {
+        private SilentSoundManager() { super(null); }
+        @Override public net.minecraft.client.sounds.SoundEngine.PlayResult play(net.minecraft.client.resources.sounds.SoundInstance sound) { return net.minecraft.client.sounds.SoundEngine.PlayResult.NOT_STARTED; }
+    }
+
+    public InventoryIndexClient() throws ReflectiveOperationException { this(Minecraft.class); }
+
+    public InventoryIndexClient(Class<? extends Minecraft> clientType) throws ReflectiveOperationException {
         Field access = Unsafe.class.getDeclaredField("theUnsafe");
         access.setAccessible(true);
         unsafe = (Unsafe) access.get(null);
         instance = Minecraft.class.getDeclaredField("instance");
         instance.setAccessible(true);
         previous = instance.get(null);
-        client = (Minecraft) unsafe.allocateInstance(Minecraft.class);
-        player = (LocalPlayer) unsafe.allocateInstance(LocalPlayer.class);
+        client = (Minecraft) unsafe.allocateInstance(clientType);
+        put(client, "soundManager", unsafe.allocateInstance(SilentSoundManager.class));
+        player = (LocalPlayer) unsafe.allocateInstance(HeldItemPlayer.class);
         level = (ClientLevel) unsafe.allocateInstance(ClientLevel.class);
         connection = (ClientPacketListener) unsafe.allocateInstance(ClientPacketListener.class);
 

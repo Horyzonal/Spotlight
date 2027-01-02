@@ -1,5 +1,7 @@
 package zone.hory.spotlight.ui
 
+import com.mojang.blaze3d.platform.InputConstants
+
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.MultiLineEditBox
@@ -14,6 +16,7 @@ internal class ItemNbtEditorScreen(private val parent: Screen?, private val sess
     private val dropdown = NbtSuggestionsDropdown()
     private var draft = initial
     private var error: String? = null
+    private var completed = false
     private var valid = false
     private var dirty = true
     private var checkedAt = 0L
@@ -68,7 +71,7 @@ internal class ItemNbtEditorScreen(private val parent: Screen?, private val sess
 
         val half = ((panelWidth - 4) / 2).coerceAtLeast(1)
         apply = addRenderableWidget(catalogButton(if (saveDraft == null) "Apply to held item" else "Use draft", left, height - 54, half) {
-                    if (saveDraft == null) confirmApply() else { saveDraft.invoke(draft); minecraft.gui.setScreen(parent) }
+                    if (saveDraft == null) confirmApply() else useDraft()
                 })
         apply.active = false
         addRenderableWidget(catalogButton("Back", left + half + 4, height - 54, half) { onClose() })
@@ -110,22 +113,41 @@ internal class ItemNbtEditorScreen(private val parent: Screen?, private val sess
     }
 
 
+    private fun useDraft() {
+        if (completed || !valid || !apply.active || minecraft.gui.screen() !== this) return
+        try {
+            session.validate(draft)
+            saveDraft?.invoke(draft)
+            completed = true
+            minecraft.gui.setScreen(parent)
+        } catch (failure: Exception) {
+            error = failure.message ?: "Could not use item draft"
+        }
+    }
+
     private fun confirmApply() {
-        if (!valid || !apply.active) return
-        val submitted = draft
-        minecraft.gui.setScreen(ConfirmSpotlightScreen(this, "Replace held item data?", "Creative only. Replaces the captured hotbar item; server rules still apply. Copy SNBT first to keep a backup.", "Apply") {
-            try {
-                session.apply(submitted)
-                minecraft.gui.setScreen(parent)
-            } catch (failure: Exception) {
-                error = failure.message ?: "Could not apply item"
-                minecraft.gui.setScreen(this)
-            }
-        })
+        if (completed || !valid || !apply.active || minecraft.gui.screen() !== this) return
+        apply.active = false
+        try {
+            session.apply(draft)
+            completed = true
+            ToastManager.show("Item editor", "Item archived; update sent")
+            minecraft.gui.setScreen(parent)
+        } catch (failure: Exception) {
+            error = failure.message ?: "Could not apply item; draft preserved"
+            dirty = true
+        }
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
+        if (completed || minecraft.gui.screen() !== this) return false
         refreshDropdown()
+        if ((event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER) && primaryModifier(event) && !event.hasAltDown() && !event.hasShiftDown()) {
+            try { session.validate(draft); valid = true; apply.active = saveDraft != null || minecraft.player?.abilities?.instabuild == true }
+            catch (failure: Exception) { error = failure.message ?: "Invalid item data"; return true }
+            if (saveDraft == null) confirmApply() else useDraft()
+            return true
+        }
         if (dropdown.key(event)) return true
         if (event.isEscape) { onClose(); return true }
         return super.keyPressed(event)
@@ -148,7 +170,7 @@ internal class ItemNbtEditorScreen(private val parent: Screen?, private val sess
         super.extractRenderState(graphics)
         val message = error ?: runCatching { session.hint(draft, field().cursor()) }.getOrDefault("SNBT draft · changes stay local until Apply")
         graphics.themeText(font, catalogClip(font, message, panelWidth), left, height - 76, SpotlightTheme.color(if (error == null) 0xFF9DADC3 else 0xFFFFB4A9))
-        catalogHints(graphics, font, width, height, "Tab Complete/cycle · ↑↓ Select · Enter Accept · Esc Dismiss/back")
+        catalogHints(graphics, font, width, height, "${primaryModifierLabel}+Enter Save · Enter New line / suggestion · Esc Back")
         dropdown.render(graphics, font, editor.x, editor.y + 20, width, height)
         menuEnd(graphics)
     }

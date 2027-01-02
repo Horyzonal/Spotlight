@@ -4,7 +4,7 @@ import zone.hory.spotlight.commands.creativePlan
 import zone.hory.spotlight.core.storage.ItemVault
 import net.minecraftforge.fml.loading.FMLPaths
 import net.minecraft.client.Minecraft
-import net.minecraft.client.gui.screens.ConfirmScreen
+import zone.hory.spotlight.ui.ConfirmSpotlightScreen
 import net.minecraft.network.chat.Component
 import net.minecraft.nbt.*
 import net.minecraft.world.item.ItemStack
@@ -56,6 +56,12 @@ object ClientItemStorage {
     }
     fun kits(): Map<String, CompoundTag> = section("Kits")
     fun archive(): Map<String, CompoundTag> = section("Archive")
+    fun archiveEditedItems(vararg stacks: ItemStack) {
+        check(client.isSameThread) { "Item archive requires the client thread" }
+        val saved = currentArchiveIds()
+        val additions = stacks.map { encode(it.copy()) }.associateBy(::digest).filterKeys { it !in saved }
+        if (additions.isNotEmpty()) store().mutate { root -> appendArchive(root, additions) }
+    }
     private fun section(key: String): Map<String, CompoundTag> = store().snapshot().getCompound(key).let { section -> section.allKeys.associateWith { section.getCompound(it).copy() } }
     fun pages(query: String = ""): List<Pair<Int, String>> = section("Pages").map { (key, tag) -> key.toInt() to (if (tag.contains("Name", 8)) tag.getString("Name") else "Page $key") }.filter { query.isBlank() || it.second.contains(query, true) || it.first.toString() == query }.sortedBy { it.first }
     fun page(number: Int): CompoundTag { ItemVault.page(number); return section("Pages")[number.toString()] ?: CompoundTag().apply { putString("Name", "Page $number"); put("Items", ListTag()) } }
@@ -267,15 +273,14 @@ object ClientItemStorage {
         val parent = client.screen
         val snapshot = readKit().copy()
         val scope = if (isFullKit(snapshot)) "all 41 inventory, armor and offhand slots" else "36 main slots and any explicitly saved equipment; unsaved legacy armor/offhand stay unchanged"
-        client.setScreen(ConfirmScreen({ accepted ->
-            client.setScreen(parent)
-            if (accepted) try {
+        client.setScreen(ConfirmSpotlightScreen(parent ?: net.minecraft.client.gui.screens.TitleScreen(), "Overwrite inventory: ${(if (snapshot.contains("Name", 8)) snapshot.getString("Name") else "kit")}?",
+            "Replaces $scope, including empty slots. Current inventory is saved as last rollback backup before sending. Creative only. Server may reject some packets; this is not atomic.",
+            "Overwrite inventory") {
+            try {
                 check(client.player === player && client.level === level && client.connection === connection) { "World changed; request restore again" }
                 performKitRestore(snapshot)
             } catch (e: Exception) { notifySpotlight("Kit restore stopped: ${e.message}") }
-        }, Component.literal("Overwrite inventory: ${(if (snapshot.contains("Name", 8)) snapshot.getString("Name") else "kit")}?"),
-            Component.literal("Replaces $scope, including empty slots. Current inventory is saved as last rollback backup before sending. Creative only. Server may reject some packets; this is not atomic."),
-            Component.literal("Overwrite inventory"), Component.literal("Cancel")))
+        })
     }
     private fun performKitRestore(kit: CompoundTag) {
         check(client.isSameThread) { "Client thread required" }

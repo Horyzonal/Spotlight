@@ -6,7 +6,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.world.level.chunk.status.ChunkStatus
 
 internal fun registerBiome() {
-    registerCommand("biome", "Biome", "Current biome registry ID at player block position", unavailable = ::worldUnavailable) {
+    registerCommand("biome", "Biome", "Show the biome at your position.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         val level = requireNotNull(client.level) { "Join a world first" }
         val pos = requireNotNull(client.player) { "Join a world first" }.blockPosition()

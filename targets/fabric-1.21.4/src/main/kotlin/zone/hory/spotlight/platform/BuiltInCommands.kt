@@ -72,6 +72,9 @@ import zone.hory.spotlight.commands.registerCurrentSong
 import zone.hory.spotlight.commands.registerThemes
 
 internal fun registerBuiltIns() {
+    zone.hory.spotlight.commands.registerQuickTools()
+    zone.hory.spotlight.commands.registerClocks()
+    zone.hory.spotlight.commands.registerContextTools()
     zone.hory.spotlight.commands.registerDeveloperTools()
     zone.hory.spotlight.commands.registerDiagnostics()
 

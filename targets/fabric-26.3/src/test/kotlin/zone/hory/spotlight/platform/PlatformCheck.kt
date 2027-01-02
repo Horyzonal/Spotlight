@@ -43,6 +43,8 @@ internal object PlatformCheck {
         LookActionsCheck.main(emptyArray())
         SharedConstants.tryDetectVersion()
         Bootstrap.bootStrap()
+        val animationChoices = zone.hory.spotlight.core.NbtCompletion.complete("{type:", 0, ItemNbtEditor.animationShape()).map { it.value }
+        check(animationChoices.toSet() == setOf("\"none\"", "\"whack\"", "\"stab\""))
         // Main-menu registries exist before default components are initialized.
         val menuGeneration = Spotlight.operatorGeneration()
         val menuItems = Spotlight.items()
@@ -121,9 +123,13 @@ internal object PlatformCheck {
         check(cached(id = "two") !== cached())
         check(cached(item = Any()) !== cached())
         val playerName = String(charArrayOf('p', 'l', 'a', 'y', 'e', 'r'))
-        val playerRows = cached(item = playerName)
-        check(cached(item = String(playerName.toCharArray())) === playerRows)
-        check(cached(item = "renamed") !== playerRows)
+        val identityRows = cached(item = playerName)
+        check(cached(item = String(playerName.toCharArray())) !== identityRows)
+        val playerCache = RegistryEntriesCache<Any>()
+        fun cachedPlayer(name: String) = playerCache.get(listOf(connection), listOf("id" to name), valuesByEquality = true) { listOf(Any()) }
+        val playerRows = cachedPlayer(playerName)
+        check(cachedPlayer(String(playerName.toCharArray())) === playerRows)
+        check(cachedPlayer("renamed") !== playerRows)
         check(Spotlight.blocks().any { it.detail == "minecraft:stone" })
         check(Spotlight.blocks() === Spotlight.blocks())
         val beforeTags = Spotlight.operatorGeneration()
@@ -167,7 +173,13 @@ internal object PlatformCheck {
         check(runCatching { creativePlan(existing, ItemStack.EMPTY, 1) { 64 } }.isFailure)
         check(creativePlan(listOf(ItemStack.EMPTY, ItemStack.EMPTY), stone, 32) { 16 }.all { it.second.count == 16 })
         registerBuiltIns()
+        check(Spotlight.commands.none { command ->
+            listOf("creative only", "creative apply", "requires creative", "creative mode required").any { it in command.description.lowercase() }
+        })
+        check(Spotlight.commands.single { it.id == "spotlight:copy_coordinates" }.description == "Copy your current coordinates.")
+
         check(Spotlight.commands.drop(1).map { it.id.removePrefix("spotlight:") } == listOf(
+            "quick_clear", "quick_marker_clear", "quick_inspect", "quick_find_held", "quick_find_dropped", "quick_copy_coords", "quick_copy_block_id", "quick_return_marker", "quick_hotbar_tool", "alarms", "alarm_real", "alarm_minecraft", "clock_settings", "stopwatch", "abandon_clock_capture", "abandon_all_clocks", "timer", "timer_duration", "timer_pause", "timer_resume", "timer_reset", "timer_restart", "timer_cancel", "timer_copy", "compare_items", "measure", "measure_swap", "measure_change_a", "measure_change_b", "measure_copy",
             "inspector", "registry", "components", "keybinds", "translations", "resources",
             "performance", "diagnostics", "report", "safe_mode",
             "death_history", "screenshots", "player_notes", "world_notes", "copy_location_formats",
@@ -176,7 +188,7 @@ internal object PlatformCheck {
                         "gamemode_survival", "gamemode_creative", "gamemode_adventure", "gamemode_spectator", "settings", "custom_commands", "minecraft_settings", "extensions_catalog",
             "light_level", "biome", "moon_phase", "local_difficulty", "smelt_time", "chunk_info", "dimension_info", "world_time", "heightmap",
             "facing", "position", "fps", "memory", "player_info", "targeted_block", "targeted_entity", "effects", "connection", "server_plugins",
-            "text_editor", "copy_item_data", "clear_item_name", "clear_item_lore", "fill", "clone",
+            "item_dyed_color", "item_glint", "make_edible", "item_model", "item_stack_size", "item_durability", "item_gliding", "item_tooltip", "item_always_edible", "item_consume_particles", "nbt_editor", "text_editor", "copy_item_data", "clear_item_name", "clear_item_lore", "fill", "clone",
                         "snake", "dino", "2048", "tetris", "banner_editor", "recipes", "sound_manager", "music_player", "current_song", "themes", "unbreakable", "kits", "client_chest", "item_archive", "mods", "wiki", "chat", "emoji", "head_database", "server_heads", "player_skull", "enchants",
         ))
         check(Spotlight.commands.single { it.id == "spotlight:settings" }.title == "Settings")
@@ -189,7 +201,7 @@ internal object PlatformCheck {
             check(audio.title == title && audio.input == CommandInput.NONE)
             check(audio.unavailable() == null)
         }
-        check(Spotlight.commands.single { it.id == "spotlight:sound_manager" }.description == "Manage playing sounds stop instance or manually play")
+        check(Spotlight.commands.single { it.id == "spotlight:sound_manager" }.description == "Browse, preview, and stop sounds.")
         val themes = Spotlight.commands.single { it.id == "spotlight:themes" }
         check(themes.title == "Themes" && themes.input == CommandInput.NONE && themes.unavailable() == null)
         val themeProperties = java.util.Properties().apply {

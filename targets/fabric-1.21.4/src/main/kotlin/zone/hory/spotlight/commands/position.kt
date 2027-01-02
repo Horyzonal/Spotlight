@@ -5,7 +5,7 @@ import zone.hory.spotlight.platform.worldUnavailable
 import net.minecraft.client.Minecraft
 
 internal fun registerPosition() {
-    registerCommand("position", "Position details", "F3 precise XYZ, block coordinates and eye position; no clipboard changes", unavailable = ::worldUnavailable) {
+    registerCommand("position", "Position details", "Show precise, block, and eye coordinates.", unavailable = ::worldUnavailable) {
         val player = requireNotNull(Minecraft.getInstance().player) { "Join a world first" }
         val pos = player.position()
         val block = player.blockPosition()

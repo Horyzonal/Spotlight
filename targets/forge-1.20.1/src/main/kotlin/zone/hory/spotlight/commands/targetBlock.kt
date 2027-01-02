@@ -10,7 +10,7 @@ import net.minecraft.world.level.chunk.ChunkStatus
 import net.minecraft.world.phys.Vec3
 
 internal fun registerTargetBlock() {
-    registerCommand("targeted_block", "Targeted block details", "F3 looked-at block ID, state properties, coordinates and distance; loaded only, 256-block range", unavailable = ::worldUnavailable) {
+    registerCommand("targeted_block", "Targeted block details", "Inspect a loaded block within 256 blocks.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         val level = requireNotNull(client.level) { "Join a world first" }
         val player = requireNotNull(client.player) { "Join a world first" }

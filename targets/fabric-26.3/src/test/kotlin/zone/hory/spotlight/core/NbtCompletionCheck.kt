@@ -34,6 +34,25 @@ object NbtCompletionCheck {
         check(NbtCompletion.complete("nested.\"quo", 0, root, path = true).single().value == "\"quoted key\"")
         val many = NbtShape("compound", (0..200).associate { "key$it" to flag })
         check(NbtCompletion.complete("{", 0, many).size == 128)
+        check(complete("{name:\"kept\",").none { it.value == "name:" })
+        check(complete("{list:[{flag:true}, {").any { it.value == "flag:" })
+        check(complete("{nested:{flag:true,").none { it.value == "flag:" })
+        val later = "{,name:\"kept\"}"
+        check(complete(later, 1).none { it.value == "name:" })
+        val editing = "{name:\"kept\"}"
+        check(complete(editing, 3).any { it.value == "name" })
+        val numeric = NbtShape("compound", mapOf("amount" to NbtShape("float"), "label" to NbtShape("string")))
+        check(NbtCompletion.expectedType("{amount:", numeric) == "float")
+        check(NbtCompletion.expectedType("{label:\"hel", numeric) == "string")
+        check(NbtCompletion.typeHint("float").contains("decimal"))
+        check(NbtCompletion.typeHint("string").contains("quoted"))
+        check(NbtCompletion.typeHint("int").contains("whole"))
+        val stringShape = NbtShape("string")
+        check(NbtCompletion.complete("", 0, stringShape, structures = true).single().value == "\"")
+        check(NbtCompletion.complete("\"hello", 0, stringShape, structures = true).single().value == "\"")
+        check(NbtCompletion.complete("'hello", 0, stringShape, structures = true).single().value == "'")
+        check(NbtCompletion.complete("{name:\"hello\"", 0, root, structures = true).single().value == "}")
+        check(NbtCompletion.complete("", 0, NbtShape("list"), structures = true).single().value == "[")
         println("NbtCompletionCheck passed")
     }
 }

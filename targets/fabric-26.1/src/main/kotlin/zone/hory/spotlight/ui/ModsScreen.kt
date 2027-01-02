@@ -4,7 +4,6 @@ import zone.hory.spotlight.platform.InstalledMods
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.Tooltip
-import net.minecraft.client.gui.screens.ConfirmLinkScreen
 import net.minecraft.client.gui.screens.Screen
 
 class ModsScreen(private val parent: Screen?) : Screen(catalogText("Installed mods")) {
@@ -31,21 +30,21 @@ class ModsScreen(private val parent: Screen?) : Screen(catalogText("Installed mo
         search.setMaxLength(200)
         search.value = draft
         search.setResponder { draft = it; mods = InstalledMods.search(it); page = 0; rebuildRows() }
-        settings = addRenderableWidget(catalogButton("Native settings", left, height - 100, panelWidth / 3 - 2) {
+        settings = addRenderableWidget(catalogButton("Settings", left, height - 100, panelWidth / 3 - 2) {
             selected?.let { mod ->
                 try {
                     val screen = InstalledMods.configScreen(mod.id, this)
-                    if (screen == null) status = "${mod.name}: no native config screen exposed through Mod Menu"
+                    if (screen == null) status = "${mod.name}: no settings screen available"
                     else minecraft.setScreen(screen)
                 } catch (failure: Exception) { status = "Config screen failed: ${failure.cause?.message ?: failure.message ?: failure.javaClass.simpleName}" }
                 catch (failure: LinkageError) { status = "Mod Menu public API unavailable: ${failure.message}" }
             }
         })
         homepage = addRenderableWidget(catalogButton("Homepage…", left + panelWidth / 3, height - 100, panelWidth / 3 - 2) {
-            selected?.homepage?.takeIf { it.scheme == "http" || it.scheme == "https" }?.let { ConfirmLinkScreen.confirmLinkNow(this, it) }
+            selected?.homepage?.takeIf { it.scheme == "http" || it.scheme == "https" }?.let { confirmSpotlightLink(this, it) }
         })
         issues = addRenderableWidget(catalogButton("Issues…", left + panelWidth * 2 / 3, height - 100, panelWidth / 3) {
-            selected?.issues?.takeIf { it.scheme == "http" || it.scheme == "https" }?.let { ConfirmLinkScreen.confirmLinkNow(this, it) }
+            selected?.issues?.takeIf { it.scheme == "http" || it.scheme == "https" }?.let { confirmSpotlightLink(this, it) }
         })
         addRenderableWidget(catalogButton("Previous", left, height - 48, panelWidth / 3 - 2) { page = (page - 1).coerceAtLeast(0); rebuildRows() })
         addRenderableWidget(catalogButton("Next", left + panelWidth / 3, height - 48, panelWidth / 3 - 2) { page++; rebuildRows() })

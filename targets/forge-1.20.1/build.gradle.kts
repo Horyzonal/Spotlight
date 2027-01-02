@@ -603,6 +603,18 @@ mapOf(
     "utilityCalculatorsCheck" to "zone.hory.spotlight.core.UtilityCalculatorsCheckKt",
     "developerToolsCheck" to "zone.hory.spotlight.platform.DeveloperToolsCheck",
     "diagnosticToolsCheck" to "zone.hory.spotlight.platform.DiagnosticToolsCheck",
+    "quickToolsCommandCheck" to "zone.hory.spotlight.commands.QuickToolsCommandCheck",
+    "clockInputCheck" to "zone.hory.spotlight.platform.ClockInputCheck",
+    "contextToolsHeadlessCheck" to "zone.hory.spotlight.ui.ContextToolsHeadlessCheck",
+    "confirmSpotlightCheck" to "zone.hory.spotlight.ui.ConfirmSpotlightCheck",
+    "itemQuickEditCheck" to "zone.hory.spotlight.ui.ItemQuickEditCheck",
+    "itemComponentFormsCheck" to "zone.hory.spotlight.ui.ItemComponentFormsCheck",
+    "itemComponentEditorCheck" to "zone.hory.spotlight.ui.ItemComponentEditorCheck",
+    "itemContainerDraftCheck" to "zone.hory.spotlight.platform.ItemContainerDraftCheck",
+    "itemContainerEditorCheck" to "zone.hory.spotlight.ui.ItemContainerEditorCheck",
+    "itemComponentDraftCheck" to "zone.hory.spotlight.platform.ItemComponentDraftCheck",
+    "itemComponentRegistryCheck" to "zone.hory.spotlight.platform.ItemComponentRegistryCheck",
+    "clockOverlayCheck" to "zone.hory.spotlight.ui.ClockOverlayCheck",
 ).forEach { (taskName, entrypoint) ->
     tasks.register<JavaExec>(taskName) {
         group = "verification"
@@ -620,8 +632,23 @@ tasks.withType<JavaExec>().configureEach {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) })
 }
 
+// Legacy item editor checks; native JSON/SNBT on the 1.20.1 runtime.
+mapOf(
+    "nbtEditorTreeCheck" to "zone.hory.spotlight.core.NbtEditorTreeCheck",
+    "itemNbtNativeCheck" to "zone.hory.spotlight.platform.ItemNbtNativeCheck",
+).forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.testClasses)
+        classpath = sourceSets.test.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
 tasks.withType<JavaExec>().configureEach {
-    if (name.endsWith("Check")) {
+    if (name.endsWith("Check") && name !in setOf("timingToolsCheck", "clockPreferencesCheck", "alarmScheduleCheck", "contextToolsMathCheck")) {
         val checkMain = mainClass.get()
         dependsOn("prepareClientRun", launcherJar)
         mainClass.set("cpw.mods.bootstraplauncher.BootstrapLauncher")
@@ -660,4 +687,44 @@ tasks.named("check") { dependsOn("adaptiveSearchCheck", "plaintextReconnectGuard
 // Identical loader-independent code is compiled from one source tree.
 kotlin.sourceSets.named("main") { kotlin.srcDir("../../core/src/main/kotlin") }
 
+tasks.register<JavaExec>("timingToolsCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.TimingToolsCheckKt")
+    enableAssertions = true
+}
+tasks.check { dependsOn("timingToolsCheck") }
+
+listOf(
+    "contextToolsMathCheck" to "zone.hory.spotlight.platform.ContextToolsMathCheck",
+).forEach { (taskName, entrypoint) ->
+    tasks.register<JavaExec>(taskName) {
+        group = "verification"
+        dependsOn(tasks.classes)
+        classpath = sourceSets.main.get().runtimeClasspath
+        mainClass.set(entrypoint)
+        enableAssertions = true
+    }
+    tasks.check { dependsOn(taskName) }
+}
+
+tasks.register<JavaExec>("clockPreferencesCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.ClockPreferencesCheck")
+    enableAssertions = true
+}
+tasks.check { dependsOn("clockPreferencesCheck") }
+
 apply(from = "../../gradle/publishing.gradle")
+
+tasks.register<JavaExec>("alarmScheduleCheck") {
+    group = "verification"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("zone.hory.spotlight.core.AlarmScheduleCheck")
+    enableAssertions = true
+}
+tasks.check { dependsOn("alarmScheduleCheck") }

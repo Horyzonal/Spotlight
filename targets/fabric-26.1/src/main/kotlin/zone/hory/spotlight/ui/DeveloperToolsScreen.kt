@@ -428,7 +428,7 @@ private fun registryScreen(parent: Screen, kind: String): Screen {
                         preview = requireNotNull(SoundControls.play(id.toString())) { "Sound could not start: $id" }
                         previewSound = id.toString()
                     }
-                } else showDetails(screen, "Registry · $kind", "$id\n$name\nLoaded client registry · read-only")
+                } else showDetails(screen, "Registry · $kind", "$id\n$name")
             }
         }
     }, extraLabel = "Stop preview", onLeave = { stopPreview() }, extra = if (kind == "sounds") ({ stopPreview() }) else null)
@@ -491,7 +491,7 @@ private fun languageData(): Map<String, String> {
 
 private fun translations(): List<DeveloperRow> = languageData().entries.sortedBy { it.key }.map { (key, value) ->
     DeveloperRow("$key · $value") { parent ->
-        Minecraft.getInstance().setScreen(DeveloperDetailsScreen(parent, "Translation", Component.literal("$key\n\n$value\n\nCurrent client Language snapshot"), "Resource pack provenance") { screen ->
+        Minecraft.getInstance().setScreen(DeveloperDetailsScreen(parent, "Translation", Component.literal("$key\n\n$value"), "Resource pack provenance") { screen ->
             showDetails(screen, "Translation providers", translationProviders(key))
         })
     }

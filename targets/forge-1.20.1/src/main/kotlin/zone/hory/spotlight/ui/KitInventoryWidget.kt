@@ -31,10 +31,6 @@ internal class KitInventoryWidget(x: Int, y: Int, private val stack: ItemStack, 
     override fun updateWidgetNarration(output: NarrationElementOutput) { defaultButtonNarrationText(output) }
 }
 
-internal fun net.minecraft.client.gui.screens.Screen.confirmExternalLink(uri: java.net.URI) {
-    net.minecraft.client.gui.screens.ConfirmLinkScreen.confirmLinkNow(uri.toString(), this, false)
-}
-
 internal fun GuiGraphics.blitSprite(id: ResourceLocation, x: Int, y: Int, width: Int, height: Int) {
     if (id.path == "container/slot") {
         blit(ResourceLocation("minecraft", "textures/gui/container/generic_54.png"), x, y, width, height, 7f, 17f, 18, 18, 256, 256)

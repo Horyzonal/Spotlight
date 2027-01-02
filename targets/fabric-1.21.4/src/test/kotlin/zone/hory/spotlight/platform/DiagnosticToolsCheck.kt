@@ -9,7 +9,7 @@ object DiagnosticToolsCheck {
         check(SafeMode.blocked("macro:example"))
         check(SafeMode.blocked("custom:example:name"))
         check(!SafeMode.blocked("spotlight:safe_mode"))
-        val optionDirectory = Files.createTempDirectory("spotlight-safe-mode-check")
+        val optionDirectory = Files.createTempDirectory("spotlight-safe-mode-check").toRealPath()
         try {
             val options = ExtendedOptionsStore(optionDirectory.resolve("options.properties"))
             check(runCatching { options.previewGamma(0.5, 1) }.isFailure)

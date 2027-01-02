@@ -5,7 +5,7 @@ import zone.hory.spotlight.ui.UuidScreen
 import net.minecraft.client.Minecraft
 
 internal fun registerUuid() {
-    registerCommand("uuid", "uuid", "Copy an online player or loaded entity UUID", unavailable = ::worldUnavailable) {
+    registerCommand("uuid", "uuid", "Copy an online player’s or loaded entity’s UUID.", unavailable = ::worldUnavailable) {
         worldUnavailable()?.let { error(it) }
         val client = Minecraft.getInstance()
         client.setScreen(UuidScreen(client.screen))

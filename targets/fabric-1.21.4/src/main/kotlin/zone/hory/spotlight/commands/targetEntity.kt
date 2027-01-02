@@ -8,7 +8,7 @@ import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.world.entity.LivingEntity
 
 internal fun registerTargetEntity() {
-    registerCommand("targeted_entity", "Targeted entity details", "F3 looked-at entity name, UUID, type, XYZ and health; loaded only, 256-block range", unavailable = ::worldUnavailable) {
+    registerCommand("targeted_entity", "Targeted entity details", "Inspect a loaded entity within 256 blocks.", unavailable = ::worldUnavailable) {
         val client = Minecraft.getInstance()
         val level = requireNotNull(client.level) { "Join a world first" }
         val id = MacroTargeting.capture(client, true).entity

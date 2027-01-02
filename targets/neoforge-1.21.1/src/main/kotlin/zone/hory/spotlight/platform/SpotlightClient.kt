@@ -19,7 +19,9 @@ class SpotlightClient(modEventBus: IEventBus) {
         internal var openKeyMapping: KeyMapping? = null
         @JvmStatic
         fun shouldReplaceCommandKey(): Boolean = Spotlight.spotlightSettings?.replaceCommandKey == true
+        internal fun releaseOpenKey() { openKeyMapping?.let { it.setDown(false); while (it.consumeClick()) { } } }
         internal fun isOpenKeyDown(): Boolean = openKeyMapping?.isDown == true
+        internal fun matchesOpenKey(event: zone.hory.spotlight.ui.KeyEvent): Boolean = matchesOpenKey(event.key(), event.scancode())
         fun matchesOpenKey(keyCode: Int, scanCode: Int): Boolean = openKeyMapping?.matches(keyCode, scanCode) == true
     }
     private val key by lazy {
@@ -58,10 +60,12 @@ class SpotlightClient(modEventBus: IEventBus) {
         }
         NeoForge.EVENT_BUS.addListener { event: net.neoforged.neoforge.client.event.RenderGuiEvent.Post ->
             val client = Minecraft.getInstance()
-            if (client.screen == null)
+            ClockTools.render(event.guiGraphics)
+            if (client.screen == null && !client.options.hideGui)
                 zone.hory.spotlight.ui.ToastManager.render(event.guiGraphics, client.font, client.window.guiScaledWidth, client.window.guiScaledHeight)
         }
         NeoForge.EVENT_BUS.addListener { event: ScreenEvent.Render.Post ->
+            ClockTools.render(event.guiGraphics, menus = true)
             zone.hory.spotlight.ui.ToastManager.render(event.guiGraphics, Minecraft.getInstance().font, event.screen.width, event.screen.height)
         }
     }
@@ -92,6 +96,8 @@ class SpotlightClient(modEventBus: IEventBus) {
         BackgroundTasks.tick()
         BlockPalette.tick()
         RegionSelection.tick()
+        ClockTools.tick()
+        ContextTools.tick()
         CommandHotkeys.tick()
         ClientItemStorage.tick()
         InventorySearchIndex.tick()

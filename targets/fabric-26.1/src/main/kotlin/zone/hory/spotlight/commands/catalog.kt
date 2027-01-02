@@ -1,12 +1,12 @@
 package zone.hory.spotlight.commands
 
 import net.minecraft.client.Minecraft
-import net.minecraft.client.gui.screens.ConfirmLinkScreen
+import zone.hory.spotlight.ui.confirmSpotlightLink
 import java.net.URI
 
 internal fun registerCatalog() {
-    registerCommand("extensions_catalog", "Browse Fabric extensions", "Open Modrinth Fabric mod catalog in browser; no downloads or code loading") {
+    registerCommand("extensions_catalog", "Browse Fabric extensions", "Open the Modrinth Fabric catalog in your browser.") {
         val client = Minecraft.getInstance()
-        ConfirmLinkScreen.confirmLinkNow(client.screen, URI.create("https://modrinth.com/mods?g=categories:fabric"))
+        confirmSpotlightLink(client.screen, URI.create("https://modrinth.com/mods?g=categories:fabric"))
     }
 }

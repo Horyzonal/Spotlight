@@ -25,11 +25,11 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 enum class LocalUtilitiesTab(val command: String, val title: String, val description: String) {
-    DEATHS("death_history", "Death history", "Client-observed deaths: local position, dimension, cause and time"),
-    SCREENSHOTS("screenshots", "Screenshots", "Search, preview, rename and open local PNG screenshots"),
-    PLAYERS("player_notes", "Player notes", "Private UUID-keyed notes; labels never resolve identities online"),
-    WORLD("world_notes", "World notes", "Per-world notes with explicit coordinate actions"),
-    LOCATIONS("copy_location_formats", "Copy location formats", "Coordinates, dimension, Xaero and JourneyMap clipboard exports"),
+    DEATHS("death_history", "Death history", "Review recorded deaths, locations, causes, and times."),
+    SCREENSHOTS("screenshots", "Screenshots", "Find, preview, rename, and open screenshots."),
+    PLAYERS("player_notes", "Player notes", "Keep private notes linked to player UUIDs."),
+    WORLD("world_notes", "World notes", "Keep notes for this world or server."),
+    LOCATIONS("copy_location_formats", "Copy location formats", "Copy coordinates for commands, Xaero, or JourneyMap."),
 }
 
 class LocalUtilitiesScreen(parent: Screen?, private var tab: LocalUtilitiesTab = LocalUtilitiesTab.DEATHS) :

@@ -154,9 +154,9 @@ class MusicPlayerScreen(private val parent: Screen?) : Screen(catalogText("Music
         super.extractRenderState(graphics, mouseX, mouseY, delta)
         fun text(value: String, y: Int, color: Int) = graphics.themeText(font, catalogClip(font, value, panelWidth), left, y, color)
         text(current, search.y - 12, foreground)
-        text("Endless skips native music gaps; keeps biome and dimension choices", bottom - 78, muted)
-        text("Client-only · Selected track loops · ↑↓ Select", bottom - 64, muted)
-        text("Native background music suspended while player owns music", bottom - 50, muted)
+        text("Endless: skip gaps; keep biome and dimension choices", bottom - 78, muted)
+        text("Track repeats · ↑↓ Select", bottom - 64, muted)
+        text("Background music paused", bottom - 50, muted)
         text(status.ifEmpty { "${list.children().size} loaded music matches" }, bottom - 36, foreground)
         menuEnd(graphics)
     }
